@@ -1,0 +1,576 @@
+import { useState } from 'react';
+import { api } from '../api.js';
+import { useAuth } from '../auth.jsx';
+import { Badge, Bouton, Select, Tableau, useCharge } from '../components/ui.jsx';
+
+export default function Dispatching() {
+  const { compte } = useAuth();
+  const today = new Date().toISOString().slice(0, 10);
+  const [date, setDate] = useState(today);
+  const [villeId, setVilleId] = useState(compte.ville_id ? String(compte.ville_id) : '');
+  const [onglet, setOnglet] = useState('jour'); // 'jour' | 'anterieurs'
+
+  const villes = useCharge(() => api.get('/villes'));
+  const dispatch = useCharge(
+    () => api.get(`/dispatching?date=${date}${villeId ? `&ville_id=${villeId}` : ''}`),
+    [date, villeId]
+  );
+
+  const [selectionEquipe, setSelectionEquipe] = useState({});
+  const [reassignEquipe, setReassignEquipe] = useState({});
+  const [motifNonTraite, setMotifNonTraite] = useState({});
+  const [modalNonTraite, setModalNonTraite] = useState(null);
+  const [actionEnCours, setActionEnCours] = useState(false);
+
+  // État de sélection groupée / distribution en masse
+  const [selectionMultiple, setSelectionMultiple] = useState([]);
+  const [equipeGroupee, setEquipeGroupee] = useState('');
+
+  const data = dispatch.data;
+  const aDispatcher = data?.a_dispatcher ?? [];
+  const dispatches = data?.dispatches ?? [];
+  const equipes = data?.equipes ?? [];
+  const anterieurs = data?.anterieurs_non_termines ?? [];
+  const totaux = data?.totaux ?? { a_dispatcher: 0, dispatches: 0, anterieurs: 0 };
+
+  async function assigner(dossierId) {
+    const eqId = selectionEquipe[dossierId];
+    if (!eqId) {
+      alert('Veuillez sélectionner une équipe pour ce dossier.');
+      return;
+    }
+    setActionEnCours(true);
+    try {
+      await api.post(`/dispatching/${dossierId}/assigner`, {
+        equipe_id: Number(eqId),
+      });
+      dispatch.recharger();
+    } catch (err) {
+      alert(err.corps?.error ?? 'Erreur lors du dispatching.');
+    } finally {
+      setActionEnCours(false);
+    }
+  }
+
+  async function assignerGroupe() {
+    if (!equipeGroupee || selectionMultiple.length === 0) return;
+    setActionEnCours(true);
+    try {
+      for (const dId of selectionMultiple) {
+        await api.post(`/dispatching/${dId}/assigner`, {
+          equipe_id: Number(equipeGroupee),
+        });
+      }
+      setSelectionMultiple([]);
+      setEquipeGroupee('');
+      dispatch.recharger();
+    } catch (err) {
+      alert(err.corps?.error ?? "Erreur lors de l'affectation groupée.");
+    } finally {
+      setActionEnCours(false);
+    }
+  }
+
+  async function lancerDispatchingAutomatique() {
+    if (equipes.length === 0 || aDispatcher.length === 0) return;
+    if (!confirm(`Lancer le dispatching automatique de ${aDispatcher.length} dossier(s) sur les ${equipes.length} équipe(s) disponible(s) ?`)) return;
+    setActionEnCours(true);
+    try {
+      const res = await api.post('/dispatching/auto', {
+        date,
+        ville_id: villeId ? Number(villeId) : null,
+      });
+      alert(res.message || 'Dispatching automatique effectué avec succès.');
+      setSelectionMultiple([]);
+      dispatch.recharger();
+    } catch (err) {
+      alert(err.corps?.error ?? err.message ?? 'Erreur lors du dispatching automatique.');
+    } finally {
+      setActionEnCours(false);
+    }
+  }
+
+  async function reassigner(dossierId, reprogrammerAujourdhui = false) {
+    const eqId = reassignEquipe[dossierId];
+    if (!eqId) {
+      alert('Veuillez sélectionner la nouvelle équipe.');
+      return;
+    }
+    setActionEnCours(true);
+    try {
+      await api.post(`/dispatching/${dossierId}/reassigner`, {
+        equipe_id: Number(eqId),
+        reprogrammer_aujourdhui: reprogrammerAujourdhui,
+      });
+      dispatch.recharger();
+    } catch (err) {
+      alert(err.corps?.error ?? 'Erreur lors de la réattribution.');
+    } finally {
+      setActionEnCours(false);
+    }
+  }
+
+  async function soumettreNonTraite(e) {
+    e.preventDefault();
+    if (!modalNonTraite) return;
+    const motif = motifNonTraite[modalNonTraite.id];
+    if (!motif || !motif.trim()) {
+      alert('Le motif de non-traitement est obligatoire.');
+      return;
+    }
+    setActionEnCours(true);
+    try {
+      await api.post(`/dispatching/${modalNonTraite.id}/declarer-non-traite`, {
+        motif: motif.trim(),
+      });
+      setModalNonTraite(null);
+      dispatch.recharger();
+    } catch (err) {
+      alert(err.corps?.error ?? 'Erreur.');
+    } finally {
+      setActionEnCours(false);
+    }
+  }
+
+  const listeVilles = villes.data ?? [];
+
+  return (
+    <div className="space-y-6">
+      {/* En-tête */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Dispatching des dossiers</h1>
+          <p className="text-xs text-slate-500">
+            Affectation des interventions aux équipes terrain en temps réel (§6 bis)
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {aDispatcher.length > 0 && equipes.length > 0 && (
+            <Bouton
+              variante="primaire"
+              disabled={actionEnCours}
+              onClick={lancerDispatchingAutomatique}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+              title="Répartit automatiquement tous les dossiers en attente entre les équipes selon leur charge du jour"
+            >
+              ⚡ Dispatching Automatique ({aDispatcher.length})
+            </Bouton>
+          )}
+          <label className="text-xs font-semibold text-slate-600">
+            Date :
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="ml-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 shadow-sm outline-none focus:border-sky-500"
+            />
+          </label>
+
+          {!compte.ville_id && (
+            <label className="text-xs font-semibold text-slate-600">
+              Ville :
+              <select
+                value={villeId}
+                onChange={(e) => setVilleId(e.target.value)}
+                className="ml-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 shadow-sm outline-none focus:border-sky-500"
+              >
+                <option value="">Toutes les villes</option>
+                {listeVilles.map((v) => (
+                  <option key={v.id} value={v.id}>{v.nom}</option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      </div>
+
+      {/* Charges des équipes disponibles */}
+      <div className="space-y-2">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          Équipes disponibles & Charge du jour ({date})
+        </h2>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {equipes.length === 0 && (
+            <p className="col-span-full text-xs text-slate-400 italic">
+              Aucune équipe active trouvée pour cette sélection.
+            </p>
+          )}
+          {equipes.map((eq) => {
+            const charge = eq.charge_jour ?? 0;
+            const badgeColor =
+              charge === 0
+                ? 'text-emerald-800 border-emerald-200 bg-emerald-50/60'
+                : charge <= 3
+                ? 'text-sky-800 border-sky-200 bg-sky-50/60'
+                : 'text-amber-800 border-amber-200 bg-amber-50/60';
+
+            return (
+              <div
+                key={eq.id}
+                className={`rounded-xl border p-3 flex flex-col justify-between shadow-sm ${badgeColor}`}
+              >
+                <div>
+                  <p className="font-semibold text-sm truncate">{eq.nom}</p>
+                  <p className="text-xs opacity-80 truncate">
+                    Chef : {eq.chef?.nom ?? 'Non assigné'}
+                  </p>
+                </div>
+                <div className="mt-2 flex items-center justify-between border-t border-slate-200/60 pt-2">
+                  <span className="text-xs font-medium">Dossiers :</span>
+                  <span className="font-bold text-sm">{charge}</span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Onglets Jour vs Antérieurs */}
+      <div className="flex border-b border-slate-200 space-x-4">
+        <button
+          onClick={() => setOnglet('jour')}
+          className={`pb-2 text-sm font-semibold border-b-2 transition-colors ${
+            onglet === 'jour'
+              ? 'border-[#142D4E] text-[#142D4E]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Dossiers du jour ({totaux.a_dispatcher} à dispatcher / {totaux.dispatches} attribués)
+        </button>
+
+        <button
+          onClick={() => setOnglet('anterieurs')}
+          className={`pb-2 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
+            onglet === 'anterieurs'
+              ? 'border-amber-600 text-amber-700'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Reliquats antérieurs non clôturés
+          {totaux.anterieurs > 0 && (
+            <span className="rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-xs font-bold text-amber-800">
+              {totaux.anterieurs}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {dispatch.chargement && <p className="text-slate-500">Chargement…</p>}
+
+      {onglet === 'jour' && data && (
+        <div className="space-y-6">
+          {/* 1. Dossiers en attente de dispatching */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                <span>Dossiers en attente de dispatching ({aDispatcher.length})</span>
+              </h3>
+
+              {/* Barre d'action groupée & répartition équitable */}
+              {aDispatcher.length > 0 && (
+                <div className="flex flex-wrap items-center gap-3">
+                  {selectionMultiple.length > 0 && (
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={equipeGroupee}
+                        onChange={(e) => setEquipeGroupee(e.target.value)}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-900 shadow-sm outline-none focus:border-sky-500"
+                      >
+                        <option value="">— Affecter sélection à l'équipe —</option>
+                        {equipes.map((eq) => (
+                          <option key={eq.id} value={eq.id}>
+                            {eq.nom} ({eq.charge_jour} dossiers)
+                          </option>
+                        ))}
+                      </select>
+                      <Bouton
+                        variante="primaire"
+                        disabled={actionEnCours || !equipeGroupee}
+                        onClick={assignerGroupe}
+                      >
+                        Assigner {selectionMultiple.length} dossier{selectionMultiple.length > 1 ? 's' : ''}
+                      </Bouton>
+                    </div>
+                  )}
+
+                  {aDispatcher.length > 0 && equipes.length > 0 && (
+                    <Bouton
+                      variante="neutre"
+                      disabled={actionEnCours}
+                      onClick={lancerDispatchingAutomatique}
+                      title="Distribue automatiquement tous les dossiers en attente entre les équipes disponibles"
+                    >
+                      ⚡ Répartir automatiquement ({aDispatcher.length} dossiers sur {equipes.length} équipe{equipes.length > 1 ? 's' : ''})
+                    </Bouton>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <Tableau
+              lignes={aDispatcher}
+              vide="Aucun dossier en attente d'affectation pour cette journée."
+              colonnes={[
+                {
+                  cle: 'selection',
+                  label: (
+                    <input
+                      type="checkbox"
+                      checked={selectionMultiple.length === aDispatcher.length && aDispatcher.length > 0}
+                      onChange={(e) => {
+                        if (e.target.checked) setSelectionMultiple(aDispatcher.map((d) => d.id));
+                        else setSelectionMultiple([]);
+                      }}
+                      className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                      title="Tout sélectionner"
+                    />
+                  ),
+                  rendu: (d) => (
+                    <input
+                      type="checkbox"
+                      checked={selectionMultiple.includes(d.id)}
+                      onChange={(e) => {
+                        if (e.target.checked) setSelectionMultiple([...selectionMultiple, d.id]);
+                        else setSelectionMultiple(selectionMultiple.filter((id) => id !== d.id));
+                      }}
+                      className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                    />
+                  ),
+                },
+                { cle: 'client_nom', label: 'Client', rendu: (d) => (
+                  <div>
+                    <p className="font-semibold text-slate-900">{d.client_nom}</p>
+                    <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '—'}</p>
+                  </div>
+                )},
+                { cle: 'fat_msan', label: 'FAT & MSAN', rendu: (d) => (
+                  <div className="text-xs">
+                    {d.fat_ref && <span className="font-mono font-semibold text-amber-700">{d.fat_ref}</span>}
+                    {d.msan && <span className="font-mono font-semibold text-sky-700 ml-1.5">({d.msan})</span>}
+                    {!d.fat_ref && !d.msan && <span className="text-slate-400">—</span>}
+                  </div>
+                )},
+                { cle: 'ville', label: 'Ville', rendu: (d) => d.ville?.nom ?? '—' },
+                { cle: 'adresse', label: 'Adresse / Zone', rendu: (d) => (
+                  <span className="text-xs text-slate-600">{d.adresse || '—'}</span>
+                )},
+                { cle: 'action', label: 'Affecter à une équipe', rendu: (d) => (
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectionEquipe[d.id] ?? ''}
+                      onChange={(e) => setSelectionEquipe({ ...selectionEquipe, [d.id]: e.target.value })}
+                      className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 shadow-sm outline-none focus:border-sky-500"
+                    >
+                      <option value="">— Choisir l'équipe —</option>
+                      {equipes.map((eq) => (
+                        <option key={eq.id} value={eq.id}>
+                          {eq.nom} ({eq.charge_jour} dossiers)
+                        </option>
+                      ))}
+                    </select>
+                    <Bouton
+                      variante="primaire"
+                      disabled={actionEnCours || !selectionEquipe[d.id]}
+                      onClick={() => assigner(d.id)}
+                    >
+                      Dispatcher
+                    </Bouton>
+                  </div>
+                )},
+              ]}
+            />
+          </div>
+
+          {/* 2. Dossiers déjà dispatchés */}
+          <div className="space-y-3 pt-4 border-t border-slate-200">
+            <h3 className="text-base font-semibold text-slate-900">
+              Dossiers déjà dispatchés ({dispatches.length})
+            </h3>
+
+            <Tableau
+              lignes={dispatches}
+              vide="Aucun dossier encore dispatché aujourd'hui."
+              colonnes={[
+                { cle: 'client_nom', label: 'Client', rendu: (d) => (
+                  <div>
+                    <p className="font-semibold text-slate-900">{d.client_nom}</p>
+                    <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '—'}</p>
+                  </div>
+                )},
+                { cle: 'fat_msan', label: 'FAT / MSAN', rendu: (d) => (
+                  <div className="text-xs">
+                    {d.fat_ref && <span className="font-mono font-semibold text-amber-700">{d.fat_ref}</span>}
+                    {d.msan && <span className="font-mono font-semibold text-sky-700 ml-1.5">({d.msan})</span>}
+                    {!d.fat_ref && !d.msan && <span className="text-slate-400">—</span>}
+                  </div>
+                )},
+                { cle: 'equipe', label: 'Équipe attribuée', rendu: (d) => (
+                  <div>
+                    <span className="font-semibold text-sky-700">{d.equipe?.nom ?? '—'}</span>
+                    <p className="text-xs text-slate-500">Chef : {d.chef_nom ?? '—'}</p>
+                  </div>
+                )},
+                { cle: 'statut_distribution', label: 'Statut', rendu: (d) => (
+                  <div>
+                    <Badge valeur={d.statut_distribution} />
+                    {d.motif_non_traite && (
+                      <p className="text-xs font-medium text-rose-600 mt-1 max-w-xs">{d.motif_non_traite}</p>
+                    )}
+                  </div>
+                )},
+                { cle: 'reassigner', label: 'Changer d’équipe', rendu: (d) => (
+                  d.statut_distribution !== 'termine' && (
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={reassignEquipe[d.id] ?? ''}
+                        onChange={(e) => setReassignEquipe({ ...reassignEquipe, [d.id]: e.target.value })}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 shadow-sm outline-none focus:border-sky-500"
+                      >
+                        <option value="">— Nouvelle équipe —</option>
+                        {equipes.map((eq) => (
+                          <option key={eq.id} value={eq.id}>
+                            {eq.nom} ({eq.charge_jour} dossiers)
+                          </option>
+                        ))}
+                      </select>
+                      <Bouton
+                        variante="neutre"
+                        disabled={actionEnCours || !reassignEquipe[d.id]}
+                        onClick={() => reassigner(d.id, false)}
+                      >
+                        Réaffecter
+                      </Bouton>
+                    </div>
+                  )
+                )},
+                { cle: 'non_traite', label: '', rendu: (d) => (
+                  d.statut_distribution !== 'termine' && d.statut_distribution !== 'non_traite' && (
+                    <Bouton
+                      variante="danger"
+                      onClick={() => {
+                        setModalNonTraite(d);
+                        setMotifNonTraite({ ...motifNonTraite, [d.id]: '' });
+                      }}
+                    >
+                      Non traité
+                    </Bouton>
+                  )
+                )},
+              ]}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* 3. Onglet Reliquats antérieurs non terminés */}
+      {onglet === 'anterieurs' && data && (
+        <div className="space-y-3">
+          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-800 shadow-sm">
+            Ces dossiers proviennent de journées passées et n'ont pas été clôturés (non traités ou en cours).
+            Vous pouvez les reprogrammer pour la journée d'aujourd'hui ({today}) en un clic en sélectionnant l'équipe d'affectation.
+          </div>
+
+          <Tableau
+            lignes={anterieurs}
+            vide="Aucun reliquat antérieur en souffrance. Tout est à jour !"
+            colonnes={[
+              { cle: 'date_dossier', label: 'Date initiale', rendu: (d) => (
+                <span className="font-mono text-xs font-semibold text-amber-800">{d.date_dossier}</span>
+              )},
+              { cle: 'client_nom', label: 'Client', rendu: (d) => (
+                <div>
+                  <p className="font-semibold text-slate-900">{d.client_nom}</p>
+                  <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '—'}</p>
+                </div>
+              )},
+              { cle: 'ville', label: 'Ville', rendu: (d) => d.ville?.nom ?? '—' },
+              { cle: 'equipe_precedente', label: 'Dernière équipe', rendu: (d) => (
+                <span className="text-xs text-slate-600">{d.equipe?.nom ?? 'Non assignée'}</span>
+              )},
+              { cle: 'statut_distribution', label: 'Statut', rendu: (d) => (
+                <div>
+                  <Badge valeur={d.statut_distribution} />
+                  {d.motif_non_traite && (
+                    <p className="text-xs font-medium text-rose-600 mt-1 max-w-xs">{d.motif_non_traite}</p>
+                  )}
+                </div>
+              )},
+              { cle: 'action', label: 'Réattribuer pour aujourd’hui', rendu: (d) => (
+                <div className="flex items-center gap-2">
+                  <select
+                    value={reassignEquipe[d.id] ?? ''}
+                    onChange={(e) => setReassignEquipe({ ...reassignEquipe, [d.id]: e.target.value })}
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 shadow-sm outline-none focus:border-sky-500"
+                  >
+                    <option value="">— Choisir équipe —</option>
+                    {equipes.map((eq) => (
+                      <option key={eq.id} value={eq.id}>
+                        {eq.nom} ({eq.charge_jour} dossiers aujourd'hui)
+                      </option>
+                    ))}
+                  </select>
+                  <Bouton
+                    variante="primaire"
+                    disabled={actionEnCours || !reassignEquipe[d.id]}
+                    onClick={() => reassigner(d.id, true)}
+                  >
+                    Reprogrammer
+                  </Bouton>
+                </div>
+              )},
+            ]}
+          />
+        </div>
+      )}
+
+      {/* Modal Déclarer Non Traité */}
+      {modalNonTraite && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <form
+            onSubmit={soumettreNonTraite}
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
+          >
+            <h3 className="text-lg font-bold text-slate-900">
+              Déclarer le dossier comme Non Traité
+            </h3>
+            <p className="text-xs text-slate-600">
+              Client : <span className="text-slate-900 font-semibold">{modalNonTraite.client_nom}</span>
+              <br />
+              Ce dossier ne décrémentera aucun stock de matériel et sera conservé dans l'historique pour réaffectation.
+            </p>
+
+            <label className="block">
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">Motif du non traitement * :</span>
+              <textarea
+                required
+                rows={3}
+                placeholder="ex: Client injoignable, client absent, refus d'installation..."
+                value={motifNonTraite[modalNonTraite.id] ?? ''}
+                onChange={(e) => setMotifNonTraite({ ...motifNonTraite, [modalNonTraite.id]: e.target.value })}
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-900 shadow-sm outline-none focus:border-rose-500 focus:bg-white"
+              />
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Bouton
+                type="button"
+                variante="neutre"
+                onClick={() => setModalNonTraite(null)}
+              >
+                Annuler
+              </Bouton>
+              <Bouton
+                type="submit"
+                variante="danger"
+                disabled={actionEnCours}
+              >
+                Confirmer Non Traité
+              </Bouton>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
