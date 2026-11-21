@@ -58,6 +58,9 @@ class LegacyFibreTrackController extends Controller
             case 'intervention_save':
                 return $this->interventionSave($request);
 
+            case 'intervention_etape':
+                return $this->interventionEtape($request);
+
             case 'intervention_delete':
                 return $this->interventionDelete($request);
 
@@ -388,6 +391,11 @@ class LegacyFibreTrackController extends Controller
                 'statut_sav' => $d['statut_sav'] ?? 'ouvert',
                 'dossier_origine_id' => $d['dossier_origine_id'] ?? null,
                 'materiel_pose' => is_array($d['materiel_pose'] ?? null) ? $d['materiel_pose'] : [],
+                'etape_terrain' => $d['etape_terrain'] ?? ($statut === 'termine' ? 'cloture' : 'accepte'),
+                'accepte_a' => !empty($d['accepte_a']) ? date('Y-m-d H:i:s', strtotime($d['accepte_a'])) : null,
+                'en_route_a' => !empty($d['en_route_a']) ? date('Y-m-d H:i:s', strtotime($d['en_route_a'])) : null,
+                'sur_place_a' => !empty($d['sur_place_a']) ? date('Y-m-d H:i:s', strtotime($d['sur_place_a'])) : null,
+                'cloture_a' => !empty($d['cloture_a']) ? date('Y-m-d H:i:s', strtotime($d['cloture_a'])) : ($statut === 'termine' ? now() : null),
             ]
         );
 
@@ -439,6 +447,50 @@ class LegacyFibreTrackController extends Controller
             'id' => $intv->id,
             'modifie_le' => now()->format('Y-m-d H:i:s'),
             'updated_at' => now()->format('Y-m-d H:i:s'),
+        ]);
+    }
+
+    private function interventionEtape(Request $request)
+    {
+        $id = $request->input('id') ?? $request->query('id');
+        $etape = trim((string)($request->input('etape') ?? $request->query('etape') ?? ''));
+
+        if (!$id || !$etape) {
+            return response()->json(['error' => 'id et etape requis'], 400);
+        }
+
+        $intv = Intervention::withoutGlobalScopes()->where('id', $id)->first();
+        if (!$intv) {
+            return response()->json(['error' => 'Intervention introuvable'], 404);
+        }
+
+        $now = now();
+        $updates = ['etape_terrain' => $etape];
+
+        if ($etape === 'accepte') {
+            $updates['accepte_a'] = $now;
+        } elseif ($etape === 'en_route') {
+            $updates['en_route_a'] = $now;
+        } elseif ($etape === 'sur_place') {
+            $updates['sur_place_a'] = $now;
+        } elseif ($etape === 'cloture') {
+            $updates['cloture_a'] = $now;
+            $updates['statut'] = 'termine';
+            $updates['statut_distribution'] = 'termine';
+        }
+
+        $intv->update($updates);
+
+        return response()->json([
+            'ok' => true,
+            'id' => $intv->id,
+            'etape_terrain' => $etape,
+            'statut' => $intv->statut,
+            'accepte_a' => $intv->accepte_a ? $intv->accepte_a->format('Y-m-d H:i:s') : null,
+            'en_route_a' => $intv->en_route_a ? $intv->en_route_a->format('Y-m-d H:i:s') : null,
+            'sur_place_a' => $intv->sur_place_a ? $intv->sur_place_a->format('Y-m-d H:i:s') : null,
+            'cloture_a' => $intv->cloture_a ? $intv->cloture_a->format('Y-m-d H:i:s') : null,
+            'updated_at' => $now->format('Y-m-d H:i:s'),
         ]);
     }
 
@@ -933,6 +985,11 @@ class LegacyFibreTrackController extends Controller
             'tournee_du_jour' => ($isTourneeWait || $isCorrection) ? $dateDossierStr : null,
             'tournee_verrouille' => $isTourneeWait && !$isCorrection,
             'statut' => $mobileStatut,
+            'etape_terrain' => $i->etape_terrain ?: ($i->statut === 'termine' ? 'cloture' : 'accepte'),
+            'accepte_a' => $i->accepte_a ? $i->accepte_a->format('Y-m-d H:i:s') : null,
+            'en_route_a' => $i->en_route_a ? $i->en_route_a->format('Y-m-d H:i:s') : null,
+            'sur_place_a' => $i->sur_place_a ? $i->sur_place_a->format('Y-m-d H:i:s') : null,
+            'cloture_a' => $i->cloture_a ? $i->cloture_a->format('Y-m-d H:i:s') : null,
             'motif_non_traite' => $i->motif_non_traite,
             'motif_correction' => $isCorrection ? ($i->motif_non_traite ?: ($i->notes ?: 'Veuillez corriger le dossier')) : null,
             'type_intervention' => $i->type_intervention ?: 'raccordement',

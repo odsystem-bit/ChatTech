@@ -405,7 +405,7 @@ export default function Stock() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Gestion du Stock</h1>
           <p className="text-xs text-slate-500">
-            Stock Central &rarr; Dépôts par Ville &rarr; Dotations d'Équipes terrain (§3, §5 PLAN.md)
+            Stock Central &rarr; Dépôts par Ville &rarr; Dotations d'Équipes terrain
           </p>
         </div>
 
@@ -462,7 +462,7 @@ export default function Stock() {
           }`}
         >
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          <span>Journal d'Audit & Traçabilité (Anti-Détournement)</span>
+          <span>Historique des Mouvements</span>
           {mouvementsListe.length > 0 && (
             <span className="ml-1 text-[11px] px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 font-bold">
               {mouvementsListe.length}
@@ -528,14 +528,11 @@ export default function Stock() {
                   </svg>
                 </span>
                 <h2 className="text-base font-bold tracking-tight text-white">
-                  Registre d'Audit & Surveillance des Mouvements de Stock
+                  Historique des Mouvements de Stock
                 </h2>
-                <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 border border-emerald-500/30">
-                  Anti-Détournement Actif
-                </span>
               </div>
               <p className="text-xs text-slate-300">
-                Journal immuable infalsifiable : chaque dotation de camionnette, sortie de stock, retour d'intervention et ajustement d'inventaire est signé par son auteur, horodaté à la seconde et audité en temps réel (§5 PLAN.md).
+                Traçabilité des entrées, sorties et transferts de matériel par équipe et gestionnaire.
               </p>
             </div>
 
@@ -961,7 +958,7 @@ export default function Stock() {
                 Importation d'inventaire vers le Stock Central
               </h2>
               <p className="text-xs text-slate-500">
-                Alimente le Stock Central à partir d'un fichier fournisseur CSV ou Excel (§2 & §5 PLAN.md).
+                Alimente le Stock Central à partir d'un fichier fournisseur CSV ou Excel.
               </p>
             </div>
 

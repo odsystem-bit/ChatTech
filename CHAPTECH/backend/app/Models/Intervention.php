@@ -58,12 +58,17 @@ class Intervention extends TenantModel
         'accepte_recontact', 'qualite', 'delais', 'professionnalisme',
         'nom_client_declaration', 'signature_client', 'signature_technicien',
         'revision', 'materiel_deduit', 'modifie_par',
+        'etape_terrain', 'accepte_a', 'en_route_a', 'sur_place_a', 'cloture_a',
     ];
 
     protected $casts = [
         'date' => 'datetime',
         'date_dossier' => 'date',
         'dispatche_le' => 'datetime',
+        'accepte_a' => 'datetime',
+        'en_route_a' => 'datetime',
+        'sur_place_a' => 'datetime',
+        'cloture_a' => 'datetime',
         'materiel_deduit' => 'boolean',
         'materiel_pose' => 'array',
         'revision' => 'integer',
