@@ -941,7 +941,7 @@ class LegacyFibreTrackController extends Controller
 
     private function mediaUpload(Request $request)
     {
-        $interventionId = $request->input('intervention_id');
+        $interventionId = $request->input('intervention_id', 'general');
         $type = $request->input('type', 'photo');
         $file = $request->file('file');
 
@@ -949,12 +949,26 @@ class LegacyFibreTrackController extends Controller
             return response()->json(['error' => 'Fichier requis'], 400);
         }
 
-        $path = $file->store("uploads/1/{$interventionId}", 'public');
+        $localPath = $file->store("uploads/1/{$interventionId}", 'public');
+        $filename = basename($localPath);
+        $finalUrl = "/storage/{$localPath}";
+
+        try {
+            $r2Key = "uploads/1/{$interventionId}/{$filename}";
+            $content = file_get_contents($file->getRealPath());
+            $mime = $file->getClientMimeType() ?: 'image/jpeg';
+            $r2Url = \App\Services\CloudflareR2::upload($r2Key, $content, $mime);
+            if ($r2Url) {
+                $finalUrl = $r2Url;
+            }
+        } catch (\Throwable $e) {
+            \Log::warning("Cloudflare R2 upload fallback to local: " . $e->getMessage());
+        }
 
         return response()->json([
             'ok' => true,
-            'url' => "/storage/{$path}",
-            'filename' => basename($path),
+            'url' => $finalUrl,
+            'filename' => $filename,
         ]);
     }
 

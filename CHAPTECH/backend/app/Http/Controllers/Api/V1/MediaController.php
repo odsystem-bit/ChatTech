@@ -60,6 +60,16 @@ class MediaController extends Controller
             'local'
         );
 
+        // Réplication automatique vers Cloudflare R2
+        try {
+            $r2Key = "uploads/" . Tenant::entrepriseId() . "/{$intervention->id}/" . basename($path);
+            $content = file_get_contents($request->file('fichier')->getRealPath());
+            $mime = $request->file('fichier')->getClientMimeType() ?: 'image/jpeg';
+            \App\Services\CloudflareR2::upload($r2Key, $content, $mime);
+        } catch (\Throwable $e) {
+            \Log::warning("R2 sync error: " . $e->getMessage());
+        }
+
         $photo = Photo::create([
             'id' => $request->id,
             'entreprise_id' => Tenant::entrepriseId(),
