@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Badge, Bouton, Champ, Select, Tableau, useCharge } from '../components/ui.jsx';
+import { Badge, EtapePraxedoBadge, Bouton, Champ, Select, Tableau, useCharge } from '../components/ui.jsx';
 import { parseTourneeListing, parseClientInfo } from '../lib/parsers.js';
 import FicheDossierModal from '../components/FicheDossierModal.jsx';
 
@@ -18,6 +18,7 @@ function getNomClient(d) {
 
 export default function Dossiers() {
   const { compte } = useAuth();
+  const peutSupprimerDossier = ['admin', 'super_admin', 'coordonnateur', 'superviseur'].includes(compte?.role);
   const today = new Date().toISOString().slice(0, 10);
   const [date, setDate] = useState(today);
   const [villeId, setVilleId] = useState(compte.ville_id ? String(compte.ville_id) : '');
@@ -609,7 +610,10 @@ export default function Dossiers() {
                         </p>
                       )}
                     </div>
-                    <Badge valeur={d.statut_distribution || d.statut} />
+                    <div className="flex flex-col items-end gap-1">
+                      <Badge valeur={d.statut_distribution || d.statut} />
+                      <EtapePraxedoBadge intervention={d} />
+                    </div>
                   </div>
 
                   {/* Localisation & Boîtier FAT */}
@@ -665,7 +669,7 @@ export default function Dossiers() {
                     >
                       Consulter &rarr;
                     </button>
-                    {d.statut_distribution === 'a_dispatcher' && (
+                    {peutSupprimerDossier && (
                       <button
                         type="button"
                         onClick={() => supprimerDossier(d)}
@@ -727,7 +731,7 @@ export default function Dossiers() {
                 >
                   Consulter &rarr;
                 </button>
-                {d.statut_distribution === 'a_dispatcher' && (
+                {peutSupprimerDossier && (
                   <Bouton variante="danger" onClick={() => supprimerDossier(d)}>
                     Supprimer
                   </Bouton>

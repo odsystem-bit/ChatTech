@@ -67,7 +67,7 @@ export default function SuperAdminDashboard() {
               <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
             </span>
             <h1 className="text-2xl font-black tracking-tight text-slate-900">
-              Tour de Contrôle SaaS · IA Sentinelle
+              Tour de Contrôle Globale · IA Sentinelle
             </h1>
             <span className="rounded-full bg-indigo-50 px-3 py-0.5 text-xs font-bold text-indigo-700 border border-indigo-200">
               Super Admin Platform

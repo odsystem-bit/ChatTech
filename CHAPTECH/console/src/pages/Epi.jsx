@@ -161,7 +161,7 @@ export default function Epi() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Photos EPI du jour</h1>
           <p className="text-xs text-slate-500">
-            Contrôle de conformité des équipements de protection individuelle et déblocage matinal (§6 bis)
+            Contrôle de conformité des équipements de protection individuelle et déblocage matinal
           </p>
         </div>
 

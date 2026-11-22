@@ -2,7 +2,7 @@ import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../auth.jsx';
 
 const NAV_SUPER_ADMIN = [
-  { vers: '/superadmin', label: 'Tour de Contrôle SaaS' },
+  { vers: '/superadmin', label: 'Tour de Contrôle Globale' },
   { vers: '/entreprises', label: 'Entreprises Clientes (Tenants)' },
   { vers: '/abonnements', label: 'Abonnements & Moneroo' },
   { vers: '/audit', label: 'Télémétrie & Audit Global' },
@@ -51,7 +51,7 @@ export default function Layout() {
             <span>CHAPTECH</span>
             {isSuperAdmin && (
               <span className="text-[10px] bg-indigo-100 text-indigo-800 font-extrabold px-1.5 py-0.5 rounded">
-                SaaS Boss
+                Super Admin
               </span>
             )}
           </p>
@@ -65,7 +65,7 @@ export default function Layout() {
           {isSuperAdmin && (
             <div className="mb-4">
               <p className="px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-indigo-600">
-                Plateforme SaaS
+                Administration Système
               </p>
               {NAV_SUPER_ADMIN.map((l) => (
                 <NavLink

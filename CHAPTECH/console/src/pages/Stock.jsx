@@ -770,7 +770,7 @@ export default function Stock() {
                 Attribution rapide de matériel à une équipe
               </h2>
               <p className="text-xs text-slate-500">
-                Alimente en 1 clic l'équipe depuis le Stock Central pour ses interventions (§5).
+                Alimente en 1 clic l'équipe depuis le Stock Central pour ses interventions.
               </p>
             </div>
 
@@ -1237,7 +1237,7 @@ export default function Stock() {
       {mouvementsHist.data && mouvementsHist.data.length > 0 && (
         <div className="space-y-3 pt-6 border-t border-slate-200">
           <h3 className="text-base font-bold text-slate-900">
-            Derniers mouvements de stock tracés (§5)
+            Derniers mouvements de stock tracés
           </h3>
           <Tableau
             lignes={mouvementsHist.data}

@@ -84,7 +84,7 @@ export default function Abonnements() {
     setResultatPaiement(null);
   }
 
-  // Calcul du tarif (§6 PLAN.md) : 10 000 FCFA/mois par palier de 5 équipes
+  // Calcul du tarif : 10 000 FCFA/mois par palier de 5 équipes
   const montantCalcule = Math.ceil(Math.max(1, nbEquipes) / 5) * 10000 * Math.max(1, mois);
 
   async function genererLienPaiement(e) {
@@ -124,9 +124,9 @@ export default function Abonnements() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Abonnements des entreprises (SaaS)</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Abonnements des entreprises</h1>
         <p className="text-xs text-slate-500">
-          Gestion des paliers tarifaires (10 000 FCFA/mois par tranche de 5 équipes), échéances et paiements Moneroo (§6 PLAN.md)
+          Gestion des paliers tarifaires, échéances et paiements
         </p>
       </div>
 

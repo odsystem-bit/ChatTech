@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
-import { Badge, Bouton, useCharge } from '../components/ui.jsx';
+import { Badge, EtapePraxedoBadge, Bouton, useCharge } from '../components/ui.jsx';
 import FicheDossierModal from '../components/FicheDossierModal.jsx';
 
 function getNomClient(d) {
@@ -122,7 +122,7 @@ export default function Supervision() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Cockpit de Supervision</h1>
           <p className="text-xs text-slate-500">
-            Suivi opérationnel en temps réel des équipes terrain, conformité EPI et avancement des dossiers (§11 & §12 PLAN.md)
+            Suivi opérationnel en temps réel des équipes terrain, conformité EPI et avancement des dossiers
           </p>
         </div>
 
@@ -150,7 +150,7 @@ export default function Supervision() {
               Génération des Rapports & Points d'Activité
             </h3>
             <p className="text-xs text-slate-500">
-              Téléchargez le PDF officiel ou le classeur Excel certifié de chaque équipe ou global (§11 PLAN.md)
+              Téléchargez le rapport officiel (PDF) ou l'export de données (Excel) par équipe ou consolidé
             </p>
           </div>
 
@@ -470,6 +470,7 @@ export default function Supervision() {
                           </span>
                         )}
                         <Badge valeur={d.statut === 'termine' ? 'termine' : (d.statut === 'en_cours' ? 'en_cours' : (d.statut === 'a_corriger' ? 'a_corriger' : 'a_dispatcher'))} />
+                        <EtapePraxedoBadge intervention={d} />
                         <button
                           type="button"
                           onClick={() => setDossierConsultation(d)}

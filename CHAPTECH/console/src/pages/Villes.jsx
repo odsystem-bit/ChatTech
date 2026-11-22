@@ -40,7 +40,7 @@ export default function Villes() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Villes d'intervention</h1>
         <p className="text-xs text-slate-500">
-          Configuration des secteurs géographiques et rattachement des équipes et acteurs locaux (§2, §3 PLAN.md)
+          Configuration des secteurs géographiques et rattachement des équipes et acteurs locaux
         </p>
       </div>
 

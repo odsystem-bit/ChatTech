@@ -56,7 +56,7 @@ export default function Comptes() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Comptes utilisateurs</h1>
         <p className="text-xs text-slate-500">
-          Gestion des acteurs : Superviseurs, Coordonnateurs, Chefs, Techniciens, Gestionnaires et Conformités (§2, §3)
+          Gestion des acteurs : Superviseurs, Coordonnateurs, Chefs, Techniciens, Gestionnaires et Conformités
         </p>
       </div>
 

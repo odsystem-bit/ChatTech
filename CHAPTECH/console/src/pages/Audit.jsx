@@ -47,7 +47,7 @@ export default function Audit() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Journal d'Audit & Sécurité</h1>
           <p className="text-xs text-slate-500">
-            Traçabilité intégrale des opérations sensibles et sauvegarde de continuité d'activité (§8 PLAN.md, §13 ARCHITECTURE.md)
+            Traçabilité intégrale des opérations sensibles et sauvegarde de continuité d'activité
           </p>
         </div>
 

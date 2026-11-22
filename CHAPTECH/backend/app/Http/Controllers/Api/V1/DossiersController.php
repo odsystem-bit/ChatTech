@@ -175,18 +175,22 @@ class DossiersController extends Controller
     public function destroy(string $id)
     {
         $compte = Tenant::compte();
+        if (!in_array($compte->role, ['admin', 'super_admin', 'coordonnateur', 'superviseur'], true)) {
+            return response()->json([
+                'error' => 'Action refusée : seuls les administrateurs, coordinateurs et superviseurs peuvent supprimer un dossier.',
+            ], 403);
+        }
+
         $dossier = Intervention::findOrFail($id);
 
         if ($compte->isDeVille() && (int) $dossier->ville_id !== (int) $compte->ville_id) {
             return response()->json(['error' => 'Dossier hors de votre ville'], 403);
         }
 
-        if (!in_array($dossier->statut_distribution, ['a_dispatcher', 'non_traite'], true)) {
-            return response()->json(['error' => 'Impossible de supprimer un dossier déjà pris en charge'], 422);
-        }
-
+        $dossier->pointsGps()->delete();
+        $dossier->photos()->delete();
         $dossier->delete();
 
-        return response()->json(['ok' => true]);
+        return response()->json(['ok' => true, 'message' => 'Dossier supprimé définitivement.']);
     }
 }

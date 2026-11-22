@@ -54,8 +54,8 @@ export default function PlateformeLogin() {
             <div className="inline-block px-2.5 py-0.5 mb-2 rounded-full border border-indigo-500/30 bg-indigo-500/10 text-[11px] font-bold tracking-wider uppercase text-indigo-300">
               Console Maître Multi-Tenant
             </div>
-            <h1 className="text-2xl font-black tracking-tight text-white">CHAPTECH SaaS</h1>
-            <p className="mt-1 text-xs text-slate-400 font-medium">Administration Centrale & Gestion des Tenants</p>
+            <h1 className="text-2xl font-black tracking-tight text-white">CHAPTECH</h1>
+            <p className="mt-1 text-xs text-slate-400 font-medium">Administration Centrale & Gestion des Systèmes</p>
           </div>
 
           <div>
@@ -113,7 +113,7 @@ export default function PlateformeLogin() {
         </form>
 
         <p className="text-center text-[11px] text-slate-500">
-          Système sécurisé à étanchéité multi-tenant strict (§1 PLAN.md)
+          Système sécurisé d'entreprise à étanchéité stricte
         </p>
       </div>
     </div>

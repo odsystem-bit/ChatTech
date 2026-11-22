@@ -554,8 +554,11 @@ class LegacyFibreTrackController extends Controller
         }
 
         [$compte] = $this->resolveCompteAndEquipe($request);
-        if ($compte && in_array($compte->role, ['technicien', 'ouvrier'], true)) {
-            return response()->json(['error' => 'Action interdite aux techniciens'], 403);
+        $role = $compte?->role ?? '';
+        if (!in_array($role, ['admin', 'super_admin', 'coordonnateur', 'superviseur'], true)) {
+            return response()->json([
+                'error' => 'Action refusée : seuls les administrateurs, coordinateurs et superviseurs peuvent supprimer une intervention.'
+            ], 403);
         }
 
         Intervention::withoutGlobalScopes()->where('id', $id)->delete();

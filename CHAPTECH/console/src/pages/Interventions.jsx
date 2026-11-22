@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api.js';
-import { Badge, Bouton, Champ, Select, Tableau, useCharge } from '../components/ui.jsx';
+import { useAuth } from '../auth.jsx';
+import { Badge, EtapePraxedoBadge, Bouton, Champ, Select, Tableau, useCharge } from '../components/ui.jsx';
 
 // Utilitaires de formatage sécurisés contre [object Object]
 function formatNom(val) {
@@ -48,6 +49,8 @@ function normaliserMaterielPose(val) {
 }
 
 export default function Interventions() {
+  const { compte } = useAuth();
+  const peutSupprimer = ['admin', 'super_admin', 'coordonnateur', 'superviseur'].includes(compte?.role);
   const [statut, setStatut] = useState('');
   const [typeIntervention, setTypeIntervention] = useState('');
   const [page, setPage] = useState(1);
@@ -215,6 +218,19 @@ export default function Interventions() {
       setModalRapportCloture(true);
     } catch (err) {
       alert('Impossible de générer le rapport de clôture pour cette intervention.');
+    }
+  }
+
+  async function supprimerIntervention(i) {
+    const client = formatNom(i.client_nom);
+    if (!window.confirm(`Supprimer définitivement l'intervention de « ${client} » (ID: #${i.id}) ?\nCette suppression est irréversible et effacera également les photos et points GPS associés.`)) {
+      return;
+    }
+    try {
+      await api.delete(`/interventions/${i.id}`);
+      interventions.recharger();
+    } catch (err) {
+      alert(err.corps?.error || err.corps?.message || err.message || 'Impossible de supprimer cette intervention.');
     }
   }
 
@@ -391,8 +407,13 @@ export default function Interventions() {
               },
               {
                 cle: 'statut',
-                label: 'Statut',
-                rendu: (i) => <Badge valeur={i.statut} />,
+                label: 'Statut & Étape Terrain',
+                rendu: (i) => (
+                  <div className="flex flex-col gap-1 items-start">
+                    <Badge valeur={i.statut} />
+                    <EtapePraxedoBadge intervention={i} />
+                  </div>
+                ),
               },
               {
                 cle: 'actions',
@@ -432,6 +453,15 @@ export default function Interventions() {
                     >
                       CelPros
                     </button>
+                    {peutSupprimer && (
+                      <button
+                        onClick={() => supprimerIntervention(i)}
+                        className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700 shadow-sm hover:bg-rose-100"
+                        title="Supprimer définitivement cette intervention"
+                      >
+                        Supprimer
+                      </button>
+                    )}
                   </div>
                 ),
               },
@@ -699,7 +729,7 @@ export default function Interventions() {
                   Fiche Prête à Saisir — Celtiis CelPros
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Champs formatés selon le standard du formulaire opérateur Celtiis (§8 PLAN.md)
+                  Champs formatés selon le standard du formulaire opérateur Celtiis
                 </p>
               </div>
               <button
@@ -1081,7 +1111,7 @@ export default function Interventions() {
             {/* Pied de page modal */}
             <div className="mt-6 flex items-center justify-between border-t border-slate-100 pt-3 print:hidden">
               <span className="text-xs text-slate-400">
-                Format conforme CelPros Celtiis Bénin (§8 PLAN.md)
+                Format conforme CelPros Celtiis Bénin
               </span>
               <div className="flex items-center gap-3">
                 <Bouton

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Badge, Bouton, Select, Tableau, useCharge } from '../components/ui.jsx';
+import { Badge, EtapePraxedoBadge, Bouton, Select, Tableau, useCharge } from '../components/ui.jsx';
 
 export default function Dispatching() {
   const { compte } = useAuth();
@@ -26,12 +26,49 @@ export default function Dispatching() {
   const [selectionMultiple, setSelectionMultiple] = useState([]);
   const [equipeGroupee, setEquipeGroupee] = useState('');
 
+  // Filtres avancés du dispatching
+  const [filtreRecherche, setFiltreRecherche] = useState('');
+  const [filtreEquipe, setFiltreEquipe] = useState('');
+  const [filtreType, setFiltreType] = useState('');
+  const [filtreEtapeTerrain, setFiltreEtapeTerrain] = useState('');
+
   const data = dispatch.data;
   const aDispatcher = data?.a_dispatcher ?? [];
   const dispatches = data?.dispatches ?? [];
   const equipes = data?.equipes ?? [];
   const anterieurs = data?.anterieurs_non_termines ?? [];
   const totaux = data?.totaux ?? { a_dispatcher: 0, dispatches: 0, anterieurs: 0 };
+
+  const matcherDossier = (d, isAttente = false) => {
+    if (!isAttente && filtreEquipe && String(d.equipe_id) !== String(filtreEquipe)) {
+      return false;
+    }
+    if (filtreType) {
+      const type = d.type_intervention || (d.is_sav ? 'sav' : 'raccordement');
+      if (type !== filtreType) return false;
+    }
+    if (filtreEtapeTerrain) {
+      const etape = d.etape_terrain || (d.statut === 'termine' || d.statut_distribution === 'termine' ? 'cloture' : 'accepte');
+      if (etape !== filtreEtapeTerrain) return false;
+    }
+    if (filtreRecherche) {
+      const q = filtreRecherche.toLowerCase().trim();
+      const nom = String(d.client_nom || d.nom_client || '').toLowerCase();
+      const tel = String(d.client_tel || d.mobile || '').toLowerCase();
+      const adr = String(d.adresse || '').toLowerCase();
+      const fat = String(d.fat_ref || '').toLowerCase();
+      const id = String(d.id || '').toLowerCase();
+      const eq = String(d.equipe?.nom || '').toLowerCase();
+      if (!nom.includes(q) && !tel.includes(q) && !adr.includes(q) && !fat.includes(q) && !id.includes(q) && !eq.includes(q)) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const aDispatcherFiltres = aDispatcher.filter(d => matcherDossier(d, true));
+  const dispatchesFiltres = dispatches.filter(d => matcherDossier(d, false));
+  const anterieursFiltres = anterieurs.filter(d => matcherDossier(d, false));
 
   async function assigner(dossierId) {
     const eqId = selectionEquipe[dossierId];
@@ -141,7 +178,7 @@ export default function Dispatching() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">Dispatching des dossiers</h1>
           <p className="text-xs text-slate-500">
-            Affectation des interventions aux équipes terrain en temps réel (§6 bis)
+            Affectation et répartition des interventions aux équipes terrain en temps réel
           </p>
         </div>
 
@@ -256,6 +293,98 @@ export default function Dispatching() {
         </button>
       </div>
 
+      {/* ========================================================================= */}
+      {/* BARRE DE FILTRES MULTI-CRITÈRES DU DISPATCHING                            */}
+      {/* ========================================================================= */}
+      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <span className="flex h-2.5 w-2.5 rounded-full bg-sky-500" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+              Filtres d'affichage & Recherche rapide
+            </h3>
+          </div>
+          {(filtreRecherche || filtreEquipe || filtreType || filtreEtapeTerrain) && (
+            <button
+              onClick={() => {
+                setFiltreRecherche('');
+                setFiltreEquipe('');
+                setFiltreType('');
+                setFiltreEtapeTerrain('');
+              }}
+              className="text-xs font-semibold text-rose-600 hover:text-rose-800 transition cursor-pointer"
+            >
+              ✕ Réinitialiser les filtres
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+              Recherche Client / Réf / Tél
+            </label>
+            <input
+              type="text"
+              placeholder="Ex: Nom, Réf FAT, tél..."
+              value={filtreRecherche}
+              onChange={(e) => setFiltreRecherche(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 focus:bg-white transition"
+            />
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+              Filtrer par Équipe
+            </label>
+            <select
+              value={filtreEquipe}
+              onChange={(e) => setFiltreEquipe(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 focus:bg-white transition"
+            >
+              <option value="">Toutes les équipes</option>
+              {equipes.map((eq) => (
+                <option key={eq.id} value={eq.id}>
+                  {eq.nom} ({eq.charge_jour ?? 0} dossiers)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+              Type d'intervention
+            </label>
+            <select
+              value={filtreType}
+              onChange={(e) => setFiltreType(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 focus:bg-white transition"
+            >
+              <option value="">Tous les types</option>
+              <option value="raccordement">Raccordement standard</option>
+              <option value="sav">SAV / Dépannage</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
+              Étape Terrain Praxedo
+            </label>
+            <select
+              value={filtreEtapeTerrain}
+              onChange={(e) => setFiltreEtapeTerrain(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-1.5 text-xs text-slate-900 outline-none focus:border-sky-500 focus:bg-white transition"
+            >
+              <option value="">Toutes les étapes terrain</option>
+              <option value="accepte">1. Accepté / Pris en charge</option>
+              <option value="en_route">2. 🚗 En route vers le client</option>
+              <option value="sur_place">3. 📍 Sur place / En intervention</option>
+              <option value="cloture">4. 📋 Clôturé avec succès</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
       {dispatch.chargement && <p className="text-slate-500">Chargement…</p>}
 
       {onglet === 'jour' && data && (
@@ -264,7 +393,10 @@ export default function Dispatching() {
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-                <span>Dossiers en attente de dispatching ({aDispatcher.length})</span>
+                <span>
+                  Dossiers en attente de dispatching ({aDispatcherFiltres.length}
+                  {aDispatcherFiltres.length !== aDispatcher.length ? ` sur ${aDispatcher.length}` : ''})
+                </span>
               </h3>
 
               {/* Barre d'action groupée & répartition équitable */}
@@ -309,8 +441,8 @@ export default function Dispatching() {
             </div>
 
             <Tableau
-              lignes={aDispatcher}
-              vide="Aucun dossier en attente d'affectation pour cette journée."
+              lignes={aDispatcherFiltres}
+              vide={filtreRecherche || filtreType || filtreEquipe || filtreEtapeTerrain ? "Aucun dossier ne correspond à vos filtres de recherche." : "Aucun dossier en attente d'affectation pour cette journée."}
               colonnes={[
                 {
                   cle: 'selection',
@@ -385,12 +517,13 @@ export default function Dispatching() {
           {/* 2. Dossiers déjà dispatchés */}
           <div className="space-y-3 pt-4 border-t border-slate-200">
             <h3 className="text-base font-semibold text-slate-900">
-              Dossiers déjà dispatchés ({dispatches.length})
+              Dossiers déjà dispatchés ({dispatchesFiltres.length}
+              {dispatchesFiltres.length !== dispatches.length ? ` sur ${dispatches.length}` : ''})
             </h3>
 
             <Tableau
-              lignes={dispatches}
-              vide="Aucun dossier encore dispatché aujourd'hui."
+              lignes={dispatchesFiltres}
+              vide={filtreRecherche || filtreType || filtreEquipe || filtreEtapeTerrain ? "Aucun dossier dispatché ne correspond à vos filtres." : "Aucun dossier encore dispatché aujourd'hui."}
               colonnes={[
                 { cle: 'client_nom', label: 'Client', rendu: (d) => (
                   <div>
@@ -411,9 +544,10 @@ export default function Dispatching() {
                     <p className="text-xs text-slate-500">Chef : {d.chef_nom ?? '—'}</p>
                   </div>
                 )},
-                { cle: 'statut_distribution', label: 'Statut', rendu: (d) => (
-                  <div>
+                { cle: 'statut_distribution', label: 'Statut & Étape', rendu: (d) => (
+                  <div className="flex flex-col gap-1 items-start">
                     <Badge valeur={d.statut_distribution} />
+                    <EtapePraxedoBadge intervention={d} />
                     {d.motif_non_traite && (
                       <p className="text-xs font-medium text-rose-600 mt-1 max-w-xs">{d.motif_non_traite}</p>
                     )}
@@ -472,8 +606,8 @@ export default function Dispatching() {
           </div>
 
           <Tableau
-            lignes={anterieurs}
-            vide="Aucun reliquat antérieur en souffrance. Tout est à jour !"
+            lignes={anterieursFiltres}
+            vide={filtreRecherche || filtreType || filtreEquipe || filtreEtapeTerrain ? "Aucun reliquat ne correspond à vos filtres." : "Aucun reliquat antérieur en souffrance. Tout est à jour !"}
             colonnes={[
               { cle: 'date_dossier', label: 'Date initiale', rendu: (d) => (
                 <span className="font-mono text-xs font-semibold text-amber-800">{d.date_dossier}</span>
@@ -488,9 +622,10 @@ export default function Dispatching() {
               { cle: 'equipe_precedente', label: 'Dernière équipe', rendu: (d) => (
                 <span className="text-xs text-slate-600">{d.equipe?.nom ?? 'Non assignée'}</span>
               )},
-              { cle: 'statut_distribution', label: 'Statut', rendu: (d) => (
-                <div>
+              { cle: 'statut_distribution', label: 'Statut & Étape', rendu: (d) => (
+                <div className="flex flex-col gap-1 items-start">
                   <Badge valeur={d.statut_distribution} />
+                  <EtapePraxedoBadge intervention={d} />
                   {d.motif_non_traite && (
                     <p className="text-xs font-medium text-rose-600 mt-1 max-w-xs">{d.motif_non_traite}</p>
                   )}

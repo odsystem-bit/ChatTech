@@ -118,6 +118,54 @@ export function Badge({ valeur }) {
   );
 }
 
+export function EtapePraxedoBadge({ intervention }) {
+  if (!intervention) return null;
+  const isDone = intervention.statut === 'termine' || intervention.statut_distribution === 'termine';
+  const etape = isDone ? 'cloture' : (intervention.etape_terrain || 'accepte');
+
+  const formatH = (str) => {
+    if (!str) return '';
+    try {
+      const d = new Date(str.includes('T') ? str : str.replace(' ', 'T'));
+      if (isNaN(d.getTime())) return str.slice(11, 16);
+      return `${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}`;
+    } catch {
+      return str.slice(11, 16);
+    }
+  };
+
+  if (isDone || etape === 'cloture') {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-800 shadow-sm" title={`Clôturé ${intervention.cloture_a || ''}`}>
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+        4. Clôturé {intervention.cloture_a ? `(${formatH(intervention.cloture_a)})` : ''}
+      </span>
+    );
+  }
+  if (etape === 'sur_place') {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-300 bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-800 shadow-sm animate-pulse" title={`Sur place depuis ${intervention.sur_place_a || ''}`}>
+        <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
+        3. Sur place {intervention.sur_place_a ? `(${formatH(intervention.sur_place_a)})` : ''}
+      </span>
+    );
+  }
+  if (etape === 'en_route') {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 shadow-sm" title={`Parti en route à ${intervention.en_route_a || ''}`}>
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+        2. En route {intervention.en_route_a ? `(${formatH(intervention.en_route_a)})` : ''}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700 shadow-sm">
+      <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+      1. Accepté
+    </span>
+  );
+}
+
 // Charge des données au montage + à chaque appel de `recharger`.
 // Retourne {data, chargement, erreur, recharger}.
 export function useCharge(requete, deps = []) {

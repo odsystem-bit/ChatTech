@@ -27,7 +27,7 @@ class InterventionsController extends Controller
             ->orderByDesc('updated_at')
             ->select('id', 'entreprise_id', 'ville_id', 'equipe_id', 'chef_nom', 'client_nom',
                      'client_tel', 'mobile', 'adresse', 'latitude', 'longitude', 'latitude_fat', 'longitude_fat', 'fat_ref', 'msan',
-                     'statut', 'statut_distribution',
+                     'statut', 'statut_distribution', 'etape_terrain', 'accepte_a', 'en_route_a', 'sur_place_a', 'cloture_a',
                      'type_intervention', 'motif_sav', 'statut_sav', 'dossier_origine_id',
                      'date', 'date_dossier', 'revision',
                      'cree_par', 'modifie_par', 'dispatche_par', 'dispatche_le',
@@ -336,9 +336,9 @@ class InterventionsController extends Controller
     {
         $compte = Tenant::compte();
 
-        if (in_array($compte->role, ['technicien', 'ouvrier'], true)) {
+        if (!in_array($compte->role, ['admin', 'super_admin', 'coordonnateur', 'superviseur'], true)) {
             return response()->json([
-                'error' => 'Action refusée : les techniciens ne disposent pas du droit de supprimer des dossiers.',
+                'error' => 'Action refusée : seuls les administrateurs, coordinateurs et superviseurs peuvent supprimer un dossier.',
             ], 403);
         }
 

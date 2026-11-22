@@ -45,7 +45,7 @@ export default function Entreprises() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Entreprises clientes (SaaS)</h1>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Entreprises clientes</h1>
         <p className="text-xs text-slate-500">
           Gestion des locataires (tenants), quotas d'équipes et comptes administrateurs
         </p>
