@@ -37,42 +37,65 @@ class SyncService
             $intervention = Intervention::where('id', $intervention->id)
                 ->lockForUpdate()->firstOrFail();
 
+            $uuids = array_values(array_unique(array_filter(array_column($ops, 'uuid'))));
+            $dejaFaites = $uuids ? Operation::whereIn('uuid', $uuids)->pluck('uuid')->flip()->all() : [];
+            $champsBatch = [];
+            $opRows = [];
+            $now = now();
+
             foreach ($ops as $op) {
                 $uuid = $op['uuid'];
 
-                // Idempotence : déjà appliquée → on renvoie le résultat stocké
-                $existante = Operation::where('uuid', $uuid)->first();
-                if ($existante) {
+                // Idempotence : déjà appliquée → on ignore sans requête unitaire
+                if (isset($dejaFaites[$uuid])) {
                     $ignores[] = $uuid;
                     continue;
                 }
 
                 // CAS §16.2 : le client déclare la revision qu'il a vue.
-                // Si la fiche a bougé entre-temps → conflit, op non appliquée.
                 if (isset($op['expected_revision'])
                     && (int) $op['expected_revision'] !== (int) $intervention->revision) {
                     $conflits[] = $uuid;
                     continue;
                 }
 
-                $resultat = $this->appliquerOp($intervention, $op, $compteId);
+                if (($op['type'] ?? '') === 'set_champ') {
+                    $champ = $op['champ'] ?? '';
+                    if (!in_array($champ, Intervention::CHAMPS_EDITABLES, true)) {
+                        throw new OperationInvalide("Champ non éditable : $champ");
+                    }
+                    $champsBatch[$champ] = $op['valeur'] ?? null;
+                    $resultat = ['ok' => true];
+                } else {
+                    $resultat = $this->appliquerOp($intervention, $op, $compteId);
+                }
 
-                Operation::create([
+                $opRows[] = [
                     'uuid' => $uuid,
                     'entreprise_id' => $intervention->entreprise_id,
                     'compte_id' => $compteId,
                     'intervention_id' => $intervention->id,
                     'type' => $op['type'],
-                    'payload' => $op,
-                    'resultat' => $resultat,
-                    'applique_le' => now(),
-                ]);
+                    'payload' => json_encode($op, JSON_UNESCAPED_UNICODE),
+                    'resultat' => json_encode($resultat, JSON_UNESCAPED_UNICODE),
+                    'applique_le' => $now,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
                 $appliques[] = $uuid;
+                $dejaFaites[$uuid] = true;
+            }
+
+            if ($champsBatch !== []) {
+                $intervention->forceFill($champsBatch);
+            }
+            if ($opRows !== []) {
+                Operation::insert($opRows);
             }
 
             if ($appliques !== []) {
-                // Une seule révision par batch, pas par opération
-                $intervention->increment('revision');
+                // Une seule écriture SQL sur ct_interventions par batch au lieu de 30+ UPDATE
+                $intervention->revision = (int) $intervention->revision + 1;
                 $intervention->modifie_par = $compteId;
                 $intervention->save();
 

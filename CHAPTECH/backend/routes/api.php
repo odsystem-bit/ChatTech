@@ -41,6 +41,7 @@ Route::prefix('v1')->group(function () {
         ->middleware('throttle:30,1');
     Route::post('abonnements/webhook-moneroo', [AbonnementsController::class, 'webhookMoneroo'])
         ->middleware('throttle:60,1');
+    Route::get('app/version', [SystemHealthController::class, 'appVersion']);
 
     // Services IA OpenAI terrain (protégés par limite anti-abus quota)
     Route::middleware('throttle:45,1')->group(function () {
@@ -219,6 +220,7 @@ Route::prefix('v1')->group(function () {
             Route::post('superadmin/sessions/{id}/revoquer', [SystemHealthController::class, 'revoquerSession']);
             Route::post('superadmin/entreprises/{id}/impersonate', [SystemHealthController::class, 'impersonateEntreprise']);
             Route::post('superadmin/securite/password', [SystemHealthController::class, 'changerMotDePasseMaitre']);
+            Route::post('superadmin/app-version', [SystemHealthController::class, 'publierApkVersion']);
         });
     });
 });

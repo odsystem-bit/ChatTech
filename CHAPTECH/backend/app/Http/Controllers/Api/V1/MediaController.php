@@ -98,8 +98,11 @@ class MediaController extends Controller
             'taille_octets' => $uploadedFile->getSize(),
         ]);
 
-        // §16.5 : compression + EXIF en file — jamais dans la requête HTTP
-        CompresserPhoto::dispatch($photo->id);
+        // §16.5 : sauter la recompression synchrone si l'image est déjà un JPEG léger (< 450 Ko)
+        $isSmallJpeg = in_array($ext, ['jpg', 'jpeg'], true) && (($uploadedFile->getSize() ?: 0) <= 460800);
+        if (!$isSmallJpeg) {
+            CompresserPhoto::dispatch($photo->id);
+        }
 
         return response()->json($photo, 201);
     }

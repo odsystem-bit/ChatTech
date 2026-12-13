@@ -66,6 +66,31 @@ export default function SuperAdminDashboard() {
   const [sentChargement, setSentChargement] = useState(false);
   const [sentEchanges, setSentEchanges] = useState([]);
 
+  // Gestion Version APK Mobile Android
+  const [apkForm, setApkForm] = useState(null);
+  const [apkEnvoi, setApkEnvoi] = useState(false);
+
+  async function publierVersionApk(e) {
+    e.preventDefault();
+    if (!apkForm) return;
+    setApkEnvoi(true);
+    try {
+      const res = await api.post('/superadmin/app-version', {
+        version: apkForm.version,
+        build_number: Number(apkForm.build_number),
+        obligatoire: Boolean(apkForm.obligatoire),
+        url_telechargement: apkForm.url_telechargement,
+        notes: apkForm.notes || '',
+      });
+      notifier(res.message || 'Version APK publiée.');
+      sante.recharger();
+    } catch (err) {
+      alert(err?.message || 'Erreur lors de la publication de la version APK.');
+    } finally {
+      setApkEnvoi(false);
+    }
+  }
+
   async function poserQuestionSentinelle(texteForce) {
     const q = (texteForce ?? sentQuestion).trim();
     if (!q || sentChargement) return;
@@ -243,6 +268,13 @@ export default function SuperAdminDashboard() {
   const stats = data.statistiques || {};
   const score = data.score_sante ?? 100;
   const statut = data.statut_global ?? 'optimal';
+  const apkCourant = apkForm || data.apk_release || {
+    version: '1.0.1',
+    build_number: 2,
+    obligatoire: false,
+    url_telechargement: 'https://pub-8c555da9874f4206b65cc46074293531.r2.dev/apk/chaptech-latest.apk',
+    notes: '',
+  };
 
   const listeEntreprises = useMemo(() => {
     const raw = Array.isArray(entreprises.data)
@@ -768,6 +800,78 @@ export default function SuperAdminDashboard() {
               <p className="text-xs text-[#5F6368] mt-1">{data.erreurs?.occurrences_totales ?? 0} occurrence(s)</p>
             </div>
           </div>
+
+          {/* Gestion des versions et mises à jour de l'APK Mobile Android */}
+          <form onSubmit={publierVersionApk} className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#142D4E]">Application Mobile Android (APK)</h2>
+                <p className="text-xs text-slate-500">Contrôlez la version active publiée et déclenchez la notification de mise à jour dans l&apos;APK terrain.</p>
+              </div>
+              <span className="rounded-full bg-sky-50 border border-sky-200 px-3 py-1 text-[11px] font-bold text-[#0284C7]">
+                Actuelle : v{data.apk_release?.version || '1.0.1'} (build {data.apk_release?.build_number || 2})
+              </span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Version</label>
+                <input
+                  required
+                  value={apkCourant.version}
+                  onChange={(e) => setApkForm({ ...apkCourant, version: e.target.value })}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#0284C7]"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Build Number</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={apkCourant.build_number}
+                  onChange={(e) => setApkForm({ ...apkCourant, build_number: e.target.value })}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#0284C7]"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">Lien APK (Cloudflare R2 / CDN)</label>
+                <input
+                  type="url"
+                  required
+                  value={apkCourant.url_telechargement}
+                  onChange={(e) => setApkForm({ ...apkCourant, url_telechargement: e.target.value })}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#0284C7]"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <label className="block font-semibold text-slate-700 mb-1">Notes de mise à jour</label>
+                <input
+                  value={apkCourant.notes || ''}
+                  onChange={(e) => setApkForm({ ...apkCourant, notes: e.target.value })}
+                  placeholder="Ex : Correction GPS, optimisation photos..."
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-[#0284C7]"
+                />
+              </div>
+              <div className="flex items-center gap-2 pt-5">
+                <input
+                  id="apk_obl"
+                  type="checkbox"
+                  checked={Boolean(apkCourant.obligatoire)}
+                  onChange={(e) => setApkForm({ ...apkCourant, obligatoire: e.target.checked })}
+                />
+                <label htmlFor="apk_obl" className="font-semibold text-slate-700">Mise à jour obligatoire</label>
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={apkEnvoi}
+                className="rounded-xl bg-[#142D4E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0F223C] disabled:opacity-50 cursor-pointer"
+              >
+                {apkEnvoi ? 'Publication...' : 'Publier cette version APK'}
+              </button>
+            </div>
+          </form>
 
           <div className="rounded-2xl border border-[#DADCE0] bg-white shadow-2xs overflow-hidden">
             <div className="flex items-center justify-between border-b border-[#E8EAED] px-5 py-3.5">

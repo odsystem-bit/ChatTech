@@ -245,7 +245,68 @@ class SystemHealthController extends Controller
             'annuaire_utilisateurs' => $annuaire,
             'sessions_actives_liste' => $sessions,
             'audit_global' => $auditGlobal,
+            'apk_release' => $this->lireApkRelease(),
             'derniere_analyse' => now()->toIso8601String(),
+        ]);
+    }
+
+    private function lireApkRelease(): array
+    {
+        $path = storage_path('app/chaptech_apk_release.json');
+        $defaut = [
+            'version' => '1.0.1',
+            'build_number' => 2,
+            'obligatoire' => false,
+            'url_telechargement' => 'https://pub-8c555da9874f4206b65cc46074293531.r2.dev/apk/chaptech-latest.apk',
+            'notes' => 'Interface WhatsApp ChapTech, grille FAT unifiée, filigrane photo CelPros et compression rapide.',
+            'publie_le' => now()->toIso8601String(),
+        ];
+        if (!is_file($path)) {
+            return $defaut;
+        }
+        $json = json_decode((string) @file_get_contents($path), true);
+        return is_array($json) ? array_merge($defaut, $json) : $defaut;
+    }
+
+    /**
+     * GET /api/v1/app/version — permet à l'APK de vérifier si une mise à jour est disponible.
+     */
+    public function appVersion()
+    {
+        return response()->json($this->lireApkRelease());
+    }
+
+    /**
+     * POST /api/v1/superadmin/app-version — publie une nouvelle version APK depuis Super Admin ou CI/CD.
+     */
+    public function publierApkVersion(Request $request)
+    {
+        $data = $request->validate([
+            'version' => 'required|string|max:30',
+            'build_number' => 'required|integer|min:1|max:999999',
+            'obligatoire' => 'sometimes|boolean',
+            'url_telechargement' => 'required|url|max:500',
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        $payload = [
+            'version' => trim($data['version']),
+            'build_number' => (int) $data['build_number'],
+            'obligatoire' => (bool) ($data['obligatoire'] ?? false),
+            'url_telechargement' => trim($data['url_telechargement']),
+            'notes' => trim((string) ($data['notes'] ?? '')),
+            'publie_le' => now()->toIso8601String(),
+            'publie_par' => Tenant::compte()?->identifiant ?? 'superadmin',
+        ];
+
+        file_put_contents(storage_path('app/chaptech_apk_release.json'), json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+
+        AuditLog::ecrire('publication_version_apk', 'plateforme', null, $payload);
+
+        return response()->json([
+            'ok' => true,
+            'message' => "Version APK {$payload['version']} (build {$payload['build_number']}) publiée pour les terminaux.",
+            'apk_release' => $payload,
         ]);
     }
 
