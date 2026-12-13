@@ -143,6 +143,11 @@ export default function Stock() {
   const [filtreSanteEquipe, setFiltreSanteEquipe] = useState('tous'); // 'tous' | 'alerte' | 'ok'
   const [equipeStockSelectionneeId, setEquipeStockSelectionneeId] = useState(null);
   const [detailEquipeOnglet, setDetailEquipeOnglet] = useState('inventaire'); // 'inventaire' | 'mouvements'
+  const [afficherAlertesBandeau, setAfficherAlertesBandeau] = useState(false);
+  const [rechercheDemandes, setRechercheDemandes] = useState('');
+  const [rechercheDepot, setRechercheDepot] = useState('');
+  const [filtreDepotEtat, setFiltreDepotEtat] = useState('tous'); // 'tous' | 'alerte'
+  const [modeOperations, setModeOperations] = useState('dotation_rapide'); // 'dotation_rapide' | 'mouvement_unitaire' | 'import_csv'
   const [articleAAjouter, setArticleAAjouter] = useState('');
 
   // Sentinelle Stock Chap IA (Rupture J+5 & Anomalies de consommation)
@@ -723,45 +728,56 @@ export default function Stock() {
         />
       </div>
 
-      {/* Alertes actives sous forme de bannière sobre */}
+      {/* Alertes actives sous forme de bandeau repliable */}
       {alertes.data?.length > 0 && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
-              {alertes.data.length} {alertes.data.length > 1 ? 'alertes' : 'alerte'} de stock signalée{alertes.data.length > 1 ? 's' : ''}
-            </span>
-            <span className="text-[11px] font-semibold text-amber-800">Seuil de sécurité ≤ 5</span>
+        <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="inline-flex h-2 w-2 rounded-full bg-amber-500" />
+              <span className="text-xs font-bold text-amber-950">
+                {alertes.data.length} {alertes.data.length > 1 ? 'alertes' : 'alerte'} de stock sous le seuil (≤ 5)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAfficherAlertesBandeau((v) => !v)}
+              className="text-xs font-bold text-[#142D4E] hover:text-[#0284C7] transition-colors"
+            >
+              {afficherAlertesBandeau ? 'Masquer le détail' : 'Voir le détail'}
+            </button>
           </div>
-          <ul className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
-            {alertes.data.map((a) => (
-              <li key={a.id} className="bg-white rounded-lg p-2.5 border border-amber-200/80 flex items-center justify-between">
-                <div>
-                  <span className="font-semibold text-slate-800 block">{a.proprietaire}</span>
-                  <span className="text-[11px] text-slate-500">{a.article?.code} - {a.article?.libelle}</span>
-                </div>
-                <span className={`font-mono font-bold px-2 py-0.5 rounded text-xs ${
-                  a.quantite <= 0 ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
-                }`}>
-                  {a.quantite <= 0 ? 'Rupture' : `${a.quantite} ${a.article?.unite || ''}`}
-                </span>
-              </li>
-            ))}
-          </ul>
+          {afficherAlertesBandeau && (
+            <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
+              {alertes.data.map((a) => (
+                <li key={a.id} className="bg-white rounded-lg p-2.5 border border-amber-200/80 flex items-center justify-between">
+                  <div className="min-w-0 pr-2">
+                    <span className="font-semibold text-slate-800 block truncate">{a.proprietaire}</span>
+                    <span className="text-[11px] text-slate-500 block truncate">{a.article?.code} - {a.article?.libelle}</span>
+                  </div>
+                  <span className={`shrink-0 font-mono font-bold px-2 py-0.5 rounded text-xs ${
+                    a.quantite <= 0 ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
+                  }`}>
+                    {a.quantite <= 0 ? 'Rupture' : `${a.quantite} ${a.article?.unite || ''}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
-      {/* Onglets style pills segmentés sobres */}
+      {/* Navigation 5 onglets épurés ChapTech */}
       <div className="flex border-b border-slate-200 space-x-1 overflow-x-auto">
         <button
           type="button"
           onClick={() => { setOnglet('demandes_bordereaux'); setErreur(null); setSucces(null); demandesDotation.recharger(); }}
-          className={`pb-2.5 px-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-1.5 ${
+          className={`pb-2.5 px-3.5 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-1.5 ${
             onglet === 'demandes_bordereaux'
               ? 'border-[#142D4E] text-[#142D4E]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          <span>Demandes Équipes & Bordereaux</span>
+          <span>Demandes & Bordereaux</span>
           {((demandesDotation.data?.compteurs?.soumise || 0) + (demandesDotation.data?.compteurs?.contestee || 0)) > 0 && (
             <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-rose-600 text-white font-extrabold">
               {(demandesDotation.data?.compteurs?.soumise || 0) + (demandesDotation.data?.compteurs?.contestee || 0)}
@@ -772,7 +788,7 @@ export default function Stock() {
         <button
           type="button"
           onClick={() => { setOnglet('suivi_equipes'); setErreur(null); setSucces(null); resumeEquipes.recharger(); }}
-          className={`pb-2.5 px-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
+          className={`pb-2.5 px-3.5 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
             onglet === 'suivi_equipes'
               ? 'border-[#142D4E] text-[#142D4E]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -789,19 +805,40 @@ export default function Stock() {
         <button
           type="button"
           onClick={() => { setOnglet('consulter'); setErreur(null); setSucces(null); }}
-          className={`pb-2.5 px-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
+          className={`pb-2.5 px-3.5 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
             onglet === 'consulter'
               ? 'border-[#142D4E] text-[#142D4E]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Dépôt central & dépôts
+          Dépôt central & Villes
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setOnglet('operations');
+            setErreur(null);
+            setSucces(null);
+            if (!estAdmin && modeOperations === 'dotation_rapide') {
+              setModeOperations('mouvement_unitaire');
+            } else if (estAdmin && modeOperations === 'dotation_rapide' && lignesDotation.length === 0) {
+              appliquerPack('pack_standard');
+            }
+          }}
+          className={`pb-2.5 px-3.5 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
+            onglet === 'operations'
+              ? 'border-[#142D4E] text-[#142D4E]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Doter / Transférer
         </button>
 
         <button
           type="button"
           onClick={() => { setOnglet('journal_audit'); setErreur(null); setSucces(null); mouvementsHist.recharger(); }}
-          className={`pb-2.5 px-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
+          className={`pb-2.5 px-3.5 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
             onglet === 'journal_audit'
               ? 'border-[#142D4E] text-[#142D4E]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -813,49 +850,6 @@ export default function Stock() {
               {mouvementsListe.length}
             </span>
           )}
-        </button>
-
-        {estAdmin && (
-          <button
-            type="button"
-            onClick={() => {
-              setOnglet('dotation_rapide');
-              setErreur(null);
-              setSucces(null);
-              if (lignesDotation.length === 0) appliquerPack('pack_standard');
-            }}
-            className={`pb-2.5 px-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
-              onglet === 'dotation_rapide'
-                ? 'border-[#142D4E] text-[#142D4E]'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            Dotation d'urgence (Admin)
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => { setOnglet('import_csv'); setErreur(null); setSucces(null); }}
-          className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-all ${
-            onglet === 'import_csv'
-              ? 'border-[#142D4E] text-[#142D4E]'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          Importer inventaire
-        </button>
-
-        <button
-          type="button"
-          onClick={() => { setOnglet('mouvement_unitaire'); setErreur(null); setSucces(null); }}
-          className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-all ${
-            onglet === 'mouvement_unitaire'
-              ? 'border-[#142D4E] text-[#142D4E]'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          Transfert manuel
         </button>
       </div>
 
@@ -878,30 +872,33 @@ export default function Stock() {
         const listeDem = Array.isArray(demandesDotation.data?.demandes) ? demandesDotation.data.demandes : [];
         const cpt = demandesDotation.data?.compteurs || {};
         const contestationsActives = listeDem.filter((d) => d.statut === 'contestee');
-        const demandesAffichees = filtreDemandesStatut === 'tous'
-          ? listeDem
-          : listeDem.filter((d) => d.statut === filtreDemandesStatut);
+        const qDem = rechercheDemandes.trim().toLowerCase();
+        const demandesAffichees = listeDem.filter((d) => {
+          if (filtreDemandesStatut !== 'tous' && d.statut !== filtreDemandesStatut) return false;
+          if (!qDem) return true;
+          const hay = `${d.reference || ''} ${d.equipe?.nom || ''} ${d.demandeur?.nom || ''} ${d.note_demande || ''}`.toLowerCase();
+          return hay.includes(qDem);
+        });
 
         const badgeStatut = (st) => {
-          if (st === 'soumise') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-200">À préparer (Demande Chef)</span>;
-          if (st === 'bordereau_emis') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">En transit — Attente signature Chef</span>;
-          if (st === 'signee_validee') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">✓ Signé par le Chef & Crédité</span>;
-          if (st === 'contestee') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">🚨 Écart contesté par le Chef</span>;
+          if (st === 'soumise') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-200">À préparer</span>;
+          if (st === 'bordereau_emis') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">Attente signature Chef</span>;
+          if (st === 'signee_validee') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">Signé & Crédité</span>;
+          if (st === 'contestee') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">Écart contesté</span>;
           return <span className="text-xs font-semibold text-slate-600">{st}</span>;
         };
 
         return (
           <div className="space-y-4">
-            {/* Explication claire du protocole Double Verrou */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-extrabold text-[#142D4E] uppercase tracking-wide">
-                  Protocole de Dotation à Double Verrou (Anti-Gruge)
-                </h2>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  1. Seul le <strong>Chef d'équipe</strong> soumet la demande sur l'APK → 2. Le <strong>Gestionnaire</strong> prépare le lot et émet le Bordereau → 3. Le stock n'est imputé à l'équipe qu'après <strong>signature tactile du Chef</strong>.
-                </p>
-              </div>
+            {/* Barre de recherche + filtres de statut épurés */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <input
+                type="search"
+                value={rechercheDemandes}
+                onChange={(e) => setRechercheDemandes(e.target.value)}
+                placeholder="Rechercher référence, équipe ou chef..."
+                className="w-full sm:w-72 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs text-slate-800 placeholder-slate-400 outline-none focus:border-[#0284C7] focus:bg-white"
+              />
               <div className="flex flex-wrap gap-1.5">
                 {[
                   { id: 'tous', label: `Tous (${listeDem.length})` },
@@ -928,9 +925,9 @@ export default function Stock() {
 
             {/* Bannière rouge immédiate pour l'Admin en cas d'écart signalé par un Chef */}
             {contestationsActives.length > 0 && (
-              <div className="rounded-xl border-2 border-rose-300 bg-rose-50 p-4 space-y-2">
+              <div className="rounded-xl border border-rose-300 bg-rose-50 p-4 space-y-2">
                 <p className="text-xs font-extrabold uppercase tracking-wider text-rose-900">
-                  🚨 {contestationsActives.length} bordereau(x) refusé(s) pour écart constaté par le Chef d'équipe (0 pièce imputée à l'équipe)
+                  {contestationsActives.length} bordereau(x) refusé(s) pour écart (0 pièce imputée à l'équipe)
                 </p>
                 {contestationsActives.map((c) => (
                   <div key={c.id} className="bg-white rounded-lg border border-rose-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1275,10 +1272,11 @@ export default function Stock() {
                       <div className="flex flex-wrap items-center gap-2">
                         <Bouton
                           variante="neutre"
-                          onClick={() => imprimerBilanStockEquipe({
-                            equipe: equipeActive.nom,
-                            articles: equipeActive.articles || [],
-                          })}
+                          onClick={() => imprimerBilanStockEquipe(
+                            equipeActive.articles || [],
+                            equipeActive.derniers_mouvements || [],
+                            { equipeNom: equipeActive.nom },
+                          )}
                         >
                           Imprimer PDF
                         </Bouton>
@@ -1286,7 +1284,8 @@ export default function Stock() {
                           variante="primaire"
                           onClick={() => {
                             setDotationEquipeId(String(equipeActive.equipe_id));
-                            setOnglet('dotation_rapide');
+                            setOnglet('operations');
+                            setModeOperations('dotation_rapide');
                             if (lignesDotation.length === 0) appliquerPack('pack_standard');
                           }}
                         >
@@ -1636,9 +1635,60 @@ export default function Stock() {
       )}
 
       {/* ========================================================================= */}
-      {/* ONGLET 1 : ATTRIBUTION ÉQUIPE PAR LOT (DOTATION)                          */}
+      {/* ONGLET DOTER / TRANSFÉRER / IMPORTER (3 SOUS-MODES UNIFIÉS)               */}
       {/* ========================================================================= */}
-      {onglet === 'dotation_rapide' && (
+      {onglet === 'operations' && (
+        <div className="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {estAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setModeOperations('dotation_rapide');
+                  if (lignesDotation.length === 0) appliquerPack('pack_standard');
+                }}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                  modeOperations === 'dotation_rapide'
+                    ? 'bg-[#142D4E] text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                Dotation par lot
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setModeOperations('mouvement_unitaire')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                modeOperations === 'mouvement_unitaire'
+                  ? 'bg-[#142D4E] text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              Transfert unitaire
+            </button>
+            <button
+              type="button"
+              onClick={() => setModeOperations('import_csv')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                modeOperations === 'import_csv'
+                  ? 'bg-[#142D4E] text-white'
+                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              }`}
+            >
+              Importer livraison CSV
+            </button>
+          </div>
+          <span className="text-[11px] font-medium text-slate-500">
+            Sorties magasin central, retours et entrées fournisseurs
+          </span>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* SOUS-MODE 1 : ATTRIBUTION ÉQUIPE PAR LOT (DOTATION)                       */}
+      {/* ========================================================================= */}
+      {onglet === 'operations' && modeOperations === 'dotation_rapide' && (
         <form onSubmit={soumettreDotationLot} className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <h2 className="text-base font-bold text-slate-900">
@@ -1776,9 +1826,9 @@ export default function Stock() {
       )}
 
       {/* ========================================================================= */}
-      {/* ONGLET 2 : FORMULAIRE DE TRANSFERT UNITAIRE MANUEL                        */}
+      {/* SOUS-MODE 2 : FORMULAIRE DE TRANSFERT UNITAIRE MANUEL                     */}
       {/* ========================================================================= */}
-      {onglet === 'mouvement_unitaire' && (
+      {onglet === 'operations' && modeOperations === 'mouvement_unitaire' && (
         <form onSubmit={mouvement}
           className="grid gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
           <Select label="Article *" required value={mvt.article_id}
@@ -1848,9 +1898,9 @@ export default function Stock() {
       )}
 
       {/* ========================================================================= */}
-      {/* ONGLET 3 : IMPORTATION CSV / EXCEL DEPUIS LIVRAISON EXTÉRIEURE            */}
+      {/* SOUS-MODE 3 : IMPORTATION CSV / EXCEL DEPUIS LIVRAISON EXTÉRIEURE         */}
       {/* ========================================================================= */}
-      {onglet === 'import_csv' && (
+      {onglet === 'operations' && modeOperations === 'import_csv' && (
         <form onSubmit={soumettreImportCsv} className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
             <h2 className="text-base font-bold text-slate-900">
@@ -1963,34 +2013,77 @@ export default function Stock() {
       {/* ========================================================================= */}
       {/* VUE DU STOCK COURANT (FILTRAGE CENTRAL / VILLES / ÉQUIPES)                */}
       {/* ========================================================================= */}
-      {onglet === 'consulter' && (
+      {onglet === 'consulter' && (() => {
+        const qDep = rechercheDepot.trim().toLowerCase();
+        const lignesDepot = (stocks.data || []).filter((s) => {
+          if (filtreDepotEtat === 'alerte' && Number(s.quantite) > 5) return false;
+          if (!qDep) return true;
+          const hay = `${s.article?.code || ''} ${s.article?.libelle || ''}`.toLowerCase();
+          return hay.includes(qDep);
+        });
+        return (
       <div className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <label className="block">
-            <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-600">
-              Emplacement à afficher
-            </span>
-            <select
-              value={`${filtre.type}:${filtre.id}`}
-              onChange={(e) => {
-                const [t, id] = e.target.value.split(':');
-                setFiltre({ type: t, id: id || '' });
-              }}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm outline-none focus:border-sky-500"
-            >
-              <option value="central:">Stock Central Entreprise</option>
-              <optgroup label="Dépôts par Ville">
-                {listeVilles.map((v) => (
-                  <option key={`v-${v.id}`} value={`ville:${v.id}`}>Dépôt Ville : {v.nom}</option>
-                ))}
-              </optgroup>
-              <optgroup label="Équipes terrain">
-                {listeEquipes.map((eq) => (
-                  <option key={`eq-${eq.id}`} value={`equipe:${eq.id}`}>Équipe : {eq.nom}</option>
-                ))}
-              </optgroup>
-            </select>
-          </label>
+        <div className="rounded-xl border border-slate-200 bg-white p-3.5 flex flex-wrap items-end justify-between gap-3">
+          <div className="flex flex-wrap items-end gap-3 flex-1 min-w-[260px]">
+            <label className="block">
+              <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Emplacement
+              </span>
+              <select
+                value={`${filtre.type}:${filtre.id}`}
+                onChange={(e) => {
+                  const [t, id] = e.target.value.split(':');
+                  setFiltre({ type: t, id: id || '' });
+                }}
+                className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-[#0284C7] focus:bg-white"
+              >
+                <option value="central:">Stock Central Entreprise</option>
+                <optgroup label="Dépôts par Ville">
+                  {listeVilles.map((v) => (
+                    <option key={`v-${v.id}`} value={`ville:${v.id}`}>Dépôt Ville : {v.nom}</option>
+                  ))}
+                </optgroup>
+                <optgroup label="Équipes terrain">
+                  {listeEquipes.map((eq) => (
+                    <option key={`eq-${eq.id}`} value={`equipe:${eq.id}`}>Équipe : {eq.nom}</option>
+                  ))}
+                </optgroup>
+              </select>
+            </label>
+
+            <div className="flex-1 min-w-[180px] max-w-xs">
+              <span className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Filtrer les articles
+              </span>
+              <input
+                type="search"
+                value={rechercheDepot}
+                onChange={(e) => setRechercheDepot(e.target.value)}
+                placeholder="Code ou libellé matériel..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 placeholder-slate-400 outline-none focus:border-[#0284C7] focus:bg-white"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {[
+                { id: 'tous', label: 'Tous' },
+                { id: 'alerte', label: 'Faibles & Ruptures' },
+              ].map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setFiltreDepotEtat(st.id)}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold border transition-colors ${
+                    filtreDepotEtat === st.id
+                      ? 'bg-[#142D4E] text-white border-[#142D4E]'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          </div>
 
           {stocks.data && stocks.data.length > 0 && (
             <Bouton
@@ -2014,7 +2107,7 @@ export default function Stock() {
                 <line x1="16" y1="13" x2="8" y2="13"/>
                 <line x1="16" y1="17" x2="8" y2="17"/>
               </svg>
-              Télécharger Bilan Inventaire Matériel (PDF)
+              Bilan PDF ({lignesDepot.length})
             </Bouton>
           )}
         </div>
@@ -2022,8 +2115,8 @@ export default function Stock() {
         {stocks.chargement && <p className="text-slate-500">Chargement…</p>}
         {stocks.data && (
           <Tableau
-            lignes={stocks.data}
-            vide="Aucune ligne de stock sur cet emplacement."
+            lignes={lignesDepot}
+            vide="Aucune ligne de stock correspondante sur cet emplacement."
             colonnes={[
               { cle: 'article', label: 'Article', rendu: (s) => (
                 <div>
@@ -2093,7 +2186,8 @@ export default function Stock() {
                           de_id: String(s.proprietaire_id || 0),
                           quantite: 5,
                         }));
-                        setOnglet('mouvement_unitaire');
+                        setOnglet('operations');
+                        setModeOperations('mouvement_unitaire');
                       }}
                       className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
                       title="Transférer ou réapprovisionner cet article spécifique"
@@ -2175,7 +2269,8 @@ export default function Stock() {
           </div>
         )}
       </div>
-      )}
+        );
+      })()}
       {/* Modal Ajustement Direct Stock Central & Dépôts */}
       {ajustementModal && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
