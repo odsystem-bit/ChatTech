@@ -1,0 +1,83 @@
+name: Deploy ChapTech (Console + Backend)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'CHAPTECH/**'
+      - '.github/workflows/deploy-chaptech.yml'
+  workflow_dispatch:
+
+jobs:
+  deploy-console:
+    name: Build & Deploy Console Web
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: CHAPTECH/console/package-lock.json
+
+      - name: Install & Build Console
+        working-directory: CHAPTECH/console
+        run: |
+          npm ci
+          npm run build
+
+      - name: Upload Console dist via SCP
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          password: ${{ secrets.SSH_PASSWORD }}
+          port: ${{ secrets.SSH_PORT }}
+          source: "CHAPTECH/console/dist/*"
+          target: "/home/u795734321/domains/chaptech.mantota.com/public_html"
+          strip_components: 3
+          overwrite: true
+
+  deploy-backend:
+    name: Lint & Deploy Laravel Backend
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+
+      - name: Check PHP syntax
+        working-directory: CHAPTECH/backend
+        run: find app routes config -name "*.php" -print0 | xargs -0 -n1 php -l
+
+      - name: Upload Backend code via SCP
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          password: ${{ secrets.SSH_PASSWORD }}
+          port: ${{ secrets.SSH_PORT }}
+          source: "CHAPTECH/backend/app/*,CHAPTECH/backend/routes/*,CHAPTECH/backend/config/*,CHAPTECH/backend/database/*"
+          target: "/home/u795734321/chaptech/backend"
+          strip_components: 2
+          overwrite: true
+
+      - name: Clear Laravel caches
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          password: ${{ secrets.SSH_PASSWORD }}
+          port: ${{ secrets.SSH_PORT }}
+          script: |
+            cd /home/u795734321/chaptech/backend
+            php artisan migrate --force || true
+            php artisan optimize:clear
