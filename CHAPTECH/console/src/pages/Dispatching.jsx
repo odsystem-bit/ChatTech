@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Badge, EtapePraxedoBadge, Bouton, Select, Tableau, useCharge } from '../components/ui.jsx';
+import { Badge, EtapeTerrainBadge, Bouton, Select, Tableau, useCharge } from '../components/ui.jsx';
+import FicheDossierModal from '../components/FicheDossierModal.jsx';
 
 export default function Dispatching() {
   const { compte } = useAuth();
@@ -20,6 +21,7 @@ export default function Dispatching() {
   const [reassignEquipe, setReassignEquipe] = useState({});
   const [motifNonTraite, setMotifNonTraite] = useState({});
   const [modalNonTraite, setModalNonTraite] = useState(null);
+  const [dossierEnConsultation, setDossierEnConsultation] = useState(null);
   const [actionEnCours, setActionEnCours] = useState(false);
 
   // État de sélection groupée / distribution en masse
@@ -32,12 +34,86 @@ export default function Dispatching() {
   const [filtreType, setFiltreType] = useState('');
   const [filtreEtapeTerrain, setFiltreEtapeTerrain] = useState('');
 
+  // Modules Chap IA Dispatching (Extraction WhatsApp/CSV + Plan Prédictif Zone/EPI/Stock)
+  const [iaImportOuvert, setIaImportOuvert] = useState(false);
+  const [iaTexteBrut, setIaTexteBrut] = useState('');
+  const [iaExtraits, setIaExtraits] = useState([]);
+  const [iaPlan, setIaPlan] = useState(null);
+  const [iaChargement, setIaChargement] = useState(false);
+
+  async function extraireListeIa() {
+    if (!iaTexteBrut.trim()) return;
+    setIaChargement(true);
+    try {
+      const res = await api.post('/ai-admin/smart-dispatch', {
+        mode: 'extract',
+        raw_text: iaTexteBrut,
+      });
+      setIaExtraits(res.dossiers || []);
+    } catch (err) {
+      alert(err?.message || 'Erreur lors de l\'extraction Chap IA.');
+    } finally {
+      setIaChargement(false);
+    }
+  }
+
+  async function creerDossiersExtraitsIa() {
+    if (iaExtraits.length === 0) return;
+    setIaChargement(true);
+    try {
+      const res = await api.post('/ai-admin/smart-dispatch', {
+        mode: 'create_extracted',
+        dossiers: iaExtraits,
+      });
+      alert(res.message || 'Dossiers importés avec succès.');
+      setIaExtraits([]);
+      setIaTexteBrut('');
+      setIaImportOuvert(false);
+      dispatch.recharger();
+    } catch (err) {
+      alert(err?.message || 'Erreur création des dossiers extraits.');
+    } finally {
+      setIaChargement(false);
+    }
+  }
+
+  async function calculerPlanPredictifIa() {
+    setIaChargement(true);
+    try {
+      const res = await api.post('/ai-admin/smart-dispatch', { mode: 'plan' });
+      setIaPlan(res);
+    } catch (err) {
+      alert(err?.message || 'Erreur calcul du plan prédictif Chap IA.');
+    } finally {
+      setIaChargement(false);
+    }
+  }
+
+  async function confirmerPlanPredictifIa() {
+    if (!iaPlan?.propositions?.length) return;
+    setIaChargement(true);
+    try {
+      const res = await api.post('/ai-admin/executer-action', {
+        code: 'appliquer_plan_dispatch',
+        payload: { assignations: iaPlan.propositions },
+      });
+      alert(res.message || 'Plan prédictif appliqué.');
+      setIaPlan(null);
+      dispatch.recharger();
+    } catch (err) {
+      alert(err?.message || 'Erreur application du plan IA.');
+    } finally {
+      setIaChargement(false);
+    }
+  }
+
   const data = dispatch.data;
   const aDispatcher = data?.a_dispatcher ?? [];
   const dispatches = data?.dispatches ?? [];
   const equipes = data?.equipes ?? [];
   const anterieurs = data?.anterieurs_non_termines ?? [];
-  const totaux = data?.totaux ?? { a_dispatcher: 0, dispatches: 0, anterieurs: 0 };
+  const enCoursTerrain = data?.en_cours_terrain ?? dispatches.filter(d => d.statut === 'en_cours' || ['en_route', 'sur_place', 'accepte'].includes(d.etape_terrain));
+  const totaux = data?.totaux ?? { a_dispatcher: 0, dispatches: 0, en_cours: 0, anterieurs: 0 };
 
   const matcherDossier = (d, isAttente = false) => {
     if (!isAttente && filtreEquipe && String(d.equipe_id) !== String(filtreEquipe)) {
@@ -68,6 +144,7 @@ export default function Dispatching() {
 
   const aDispatcherFiltres = aDispatcher.filter(d => matcherDossier(d, true));
   const dispatchesFiltres = dispatches.filter(d => matcherDossier(d, false));
+  const enCoursTerrainFiltres = enCoursTerrain.filter(d => matcherDossier(d, false));
   const anterieursFiltres = anterieurs.filter(d => matcherDossier(d, false));
 
   async function assigner(dossierId) {
@@ -122,6 +199,19 @@ export default function Dispatching() {
       dispatch.recharger();
     } catch (err) {
       alert(err.corps?.error ?? err.message ?? 'Erreur lors du dispatching automatique.');
+    } finally {
+      setActionEnCours(false);
+    }
+  }
+
+  async function retirer(dossierId) {
+    if (!confirm('Retirer ce dossier de l’équipe actuelle ? Il disparaîtra immédiatement de son application FibreTrack.')) return;
+    setActionEnCours(true);
+    try {
+      await api.post(`/dispatching/${dossierId}/retirer`);
+      dispatch.recharger();
+    } catch (e) {
+      alert(e.message || 'Erreur lors du retrait du dossier.');
     } finally {
       setActionEnCours(false);
     }
@@ -183,6 +273,19 @@ export default function Dispatching() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          <Bouton
+            variante="neutre"
+            onClick={() => setIaImportOuvert((v) => !v)}
+          >
+            Importer Liste IA (WhatsApp / Texte)
+          </Bouton>
+          <Bouton
+            variante="primaire"
+            disabled={iaChargement}
+            onClick={calculerPlanPredictifIa}
+          >
+            {iaChargement ? 'Calcul IA...' : 'Plan Prédictif Chap IA'}
+          </Bouton>
           {aDispatcher.length > 0 && equipes.length > 0 && (
             <Bouton
               variante="primaire"
@@ -223,6 +326,124 @@ export default function Dispatching() {
       </div>
 
       {/* Charges des équipes disponibles */}
+      {iaImportOuvert && (
+        <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">Import Intelligent Chap IA (WhatsApp, CSV, Liste brute)</h3>
+              <p className="text-xs text-slate-600">Collez un message ou une liste de clients : Chap IA extrait nom, téléphone, quartier, ville et FAT associé.</p>
+            </div>
+            <button type="button" onClick={() => setIaImportOuvert(false)} className="text-xs font-bold text-slate-500 hover:text-slate-800">
+              Fermer
+            </button>
+          </div>
+          <textarea
+            rows={4}
+            value={iaTexteBrut}
+            onChange={(e) => setIaTexteBrut(e.target.value)}
+            placeholder="Exemple : M. HOUNGBEDJI Paul 0197123456 Akpakpa PK6 pres pharmacie - Raccordement..."
+            className="w-full rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-900 focus:border-sky-500 focus:outline-none"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Bouton disabled={iaChargement || !iaTexteBrut.trim()} onClick={extraireListeIa}>
+              {iaChargement ? 'Extraction IA...' : 'Extraire les dossiers'}
+            </Bouton>
+            {iaExtraits.length > 0 && (
+              <Bouton onClick={creerDossiersExtraitsIa} disabled={iaChargement}>
+                Créer ces {iaExtraits.length} dossier(s) en 1 clic
+              </Bouton>
+            )}
+          </div>
+          {iaExtraits.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+              <table className="min-w-full text-xs">
+                <thead className="bg-slate-100 text-slate-700">
+                  <tr>
+                    <th className="px-3 py-2 text-left">Client</th>
+                    <th className="px-3 py-2 text-left">Téléphone</th>
+                    <th className="px-3 py-2 text-left">Adresse / Quartier</th>
+                    <th className="px-3 py-2 text-left">Ville</th>
+                    <th className="px-3 py-2 text-left">FAT</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {iaExtraits.map((ex, idx) => (
+                    <tr key={idx}>
+                      <td className="px-3 py-1.5 font-semibold">{ex.client_nom}</td>
+                      <td className="px-3 py-1.5">{ex.client_tel || '-'}</td>
+                      <td className="px-3 py-1.5">{ex.adresse}</td>
+                      <td className="px-3 py-1.5">{ex.ville_nom || '-'}</td>
+                      <td className="px-3 py-1.5 font-mono">{ex.fat_ref || '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {iaPlan && (
+        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4 space-y-3 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">
+                Plan Prédictif Chap IA ({iaPlan.propositions?.length || 0} proposition(s))
+              </h3>
+              <p className="text-xs text-slate-600">
+                Calculé selon la ville, la validation EPI du matin, la disponibilité du stock équipe et la charge active.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {iaPlan.propositions?.length > 0 && (
+                <Bouton disabled={iaChargement} onClick={confirmerPlanPredictifIa}>
+                  Confirmer et Assigner tout ({iaPlan.propositions.length})
+                </Bouton>
+              )}
+              <button type="button" onClick={() => setIaPlan(null)} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-bold text-slate-600 border border-slate-200">
+                Fermer
+              </button>
+            </div>
+          </div>
+
+          {(!iaPlan.propositions || iaPlan.propositions.length === 0) ? (
+            <p className="text-xs text-slate-600">Aucun dossier non assigné en attente pour le moment.</p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+              <table className="min-w-full text-xs">
+                <thead className="bg-slate-100 text-slate-700">
+                  <tr>
+                    <th className="px-3 py-2 text-left">Client</th>
+                    <th className="px-3 py-2 text-left">Adresse</th>
+                    <th className="px-3 py-2 text-left">Équipe proposée</th>
+                    <th className="px-3 py-2 text-left">Contrôles IA</th>
+                    <th className="px-3 py-2 text-left">Justification</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {iaPlan.propositions.map((p, idx) => (
+                    <tr key={idx}>
+                      <td className="px-3 py-2 font-semibold">{p.client_nom}</td>
+                      <td className="px-3 py-2 text-slate-600">{p.adresse}</td>
+                      <td className="px-3 py-2 font-bold text-indigo-900">{p.equipe_nom}</td>
+                      <td className="px-3 py-2 space-x-1">
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${p.epi_ok ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                          {p.epi_ok ? 'EPI OK' : 'EPI Attente'}
+                        </span>
+                        <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${p.stock_ok ? 'bg-sky-100 text-sky-800' : 'bg-slate-100 text-slate-600'}`}>
+                          {p.stock_ok ? 'Stock OK' : 'Stock bas'}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-slate-500">{p.justification}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="space-y-2">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
           Équipes disponibles & Charge du jour ({date})
@@ -263,11 +484,11 @@ export default function Dispatching() {
         </div>
       </div>
 
-      {/* Onglets Jour vs Antérieurs */}
-      <div className="flex border-b border-slate-200 space-x-4">
+      {/* Onglets Jour vs En Cours vs Antérieurs */}
+      <div className="flex border-b border-slate-200 space-x-4 overflow-x-auto">
         <button
           onClick={() => setOnglet('jour')}
-          className={`pb-2 text-sm font-semibold border-b-2 transition-colors ${
+          className={`pb-2 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
             onglet === 'jour'
               ? 'border-[#142D4E] text-[#142D4E]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -277,8 +498,24 @@ export default function Dispatching() {
         </button>
 
         <button
+          onClick={() => setOnglet('en_cours')}
+          className={`pb-2 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
+            onglet === 'en_cours'
+              ? 'border-sky-600 text-sky-700'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <span>⚡ En cours terrain</span>
+          {enCoursTerrain.length > 0 && (
+            <span className="rounded-full bg-sky-100 border border-sky-300 px-2 py-0.5 text-xs font-bold text-sky-800 animate-pulse">
+              {enCoursTerrain.length}
+            </span>
+          )}
+        </button>
+
+        <button
           onClick={() => setOnglet('anterieurs')}
-          className={`pb-2 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 ${
+          className={`pb-2 text-sm font-semibold border-b-2 transition-colors flex items-center gap-2 whitespace-nowrap ${
             onglet === 'anterieurs'
               ? 'border-amber-600 text-amber-700'
               : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -368,7 +605,7 @@ export default function Dispatching() {
 
           <div>
             <label className="block text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
-              Étape Terrain Praxedo
+              Étape Terrain
             </label>
             <select
               value={filtreEtapeTerrain}
@@ -471,15 +708,42 @@ export default function Dispatching() {
                   ),
                 },
                 { cle: 'client_nom', label: 'Client', rendu: (d) => (
-                  <div>
-                    <p className="font-semibold text-slate-900">{d.client_nom}</p>
+                  <div
+                    onClick={() => setDossierEnConsultation(d)}
+                    className="cursor-pointer group"
+                    title="Cliquer pour ouvrir la fiche détaillée complète"
+                  >
+                    <p className="font-semibold text-slate-900 group-hover:text-sky-700 group-hover:underline flex items-center gap-1.5">
+                      <span>{d.client_nom}</span>
+                      <span className="text-[9.5px] font-bold text-sky-600 bg-sky-50 px-1 py-0.2 rounded border border-sky-200 opacity-80 group-hover:opacity-100">Détails</span>
+                    </p>
                     <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '—'}</p>
                   </div>
                 )},
                 { cle: 'fat_msan', label: 'FAT & MSAN', rendu: (d) => (
                   <div className="text-xs">
-                    {d.fat_ref && <span className="font-mono font-semibold text-amber-700">{d.fat_ref}</span>}
-                    {d.msan && <span className="font-mono font-semibold text-sky-700 ml-1.5">({d.msan})</span>}
+                    {d.fat_ref && (
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono font-bold text-purple-800">{d.fat_ref}</span>
+                        {d.latitude_fat && d.longitude_fat ? (
+                          <a
+                            href={`/cartographie?dossierId=${d.id}`}
+                            className="inline-flex items-center gap-0.5 text-[9.5px] font-bold text-emerald-700 bg-emerald-50 px-1 py-0.2 rounded border border-emerald-200 hover:bg-emerald-100"
+                            title={`Position GPS : ${Number(d.latitude_fat).toFixed(5)}, ${Number(d.longitude_fat).toFixed(5)}`}
+                          >
+                            📍 GPS OK
+                          </a>
+                        ) : (
+                          <span
+                            className="text-[9.5px] text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200"
+                            title="Position non enregistrée, le technicien devra la relever"
+                          >
+                            À relever
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {d.msan && <span className="font-mono font-semibold text-sky-700">MSAN: {d.msan}</span>}
                     {!d.fat_ref && !d.msan && <span className="text-slate-400">—</span>}
                   </div>
                 )},
@@ -526,15 +790,42 @@ export default function Dispatching() {
               vide={filtreRecherche || filtreType || filtreEquipe || filtreEtapeTerrain ? "Aucun dossier dispatché ne correspond à vos filtres." : "Aucun dossier encore dispatché aujourd'hui."}
               colonnes={[
                 { cle: 'client_nom', label: 'Client', rendu: (d) => (
-                  <div>
-                    <p className="font-semibold text-slate-900">{d.client_nom}</p>
+                  <div
+                    onClick={() => setDossierEnConsultation(d)}
+                    className="cursor-pointer group"
+                    title="Cliquer pour ouvrir la fiche détaillée complète"
+                  >
+                    <p className="font-semibold text-slate-900 group-hover:text-sky-700 group-hover:underline flex items-center gap-1.5">
+                      <span>{d.client_nom}</span>
+                      <span className="text-[9.5px] font-bold text-sky-600 bg-sky-50 px-1 py-0.2 rounded border border-sky-200 opacity-80 group-hover:opacity-100">Détails</span>
+                    </p>
                     <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '—'}</p>
                   </div>
                 )},
                 { cle: 'fat_msan', label: 'FAT / MSAN', rendu: (d) => (
                   <div className="text-xs">
-                    {d.fat_ref && <span className="font-mono font-semibold text-amber-700">{d.fat_ref}</span>}
-                    {d.msan && <span className="font-mono font-semibold text-sky-700 ml-1.5">({d.msan})</span>}
+                    {d.fat_ref && (
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono font-bold text-purple-800">{d.fat_ref}</span>
+                        {d.latitude_fat && d.longitude_fat ? (
+                          <a
+                            href={`/cartographie?dossierId=${d.id}`}
+                            className="inline-flex items-center gap-0.5 text-[9.5px] font-bold text-emerald-700 bg-emerald-50 px-1 py-0.2 rounded border border-emerald-200 hover:bg-emerald-100"
+                            title={`Position GPS : ${Number(d.latitude_fat).toFixed(5)}, ${Number(d.longitude_fat).toFixed(5)}`}
+                          >
+                            📍 GPS OK
+                          </a>
+                        ) : (
+                          <span
+                            className="text-[9.5px] text-amber-700 bg-amber-50 px-1 py-0.2 rounded border border-amber-200"
+                            title="Position non enregistrée, le technicien devra la relever"
+                          >
+                            À relever
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {d.msan && <span className="font-mono font-semibold text-sky-700">MSAN: {d.msan}</span>}
                     {!d.fat_ref && !d.msan && <span className="text-slate-400">—</span>}
                   </div>
                 )},
@@ -547,7 +838,7 @@ export default function Dispatching() {
                 { cle: 'statut_distribution', label: 'Statut & Étape', rendu: (d) => (
                   <div className="flex flex-col gap-1 items-start">
                     <Badge valeur={d.statut_distribution} />
-                    <EtapePraxedoBadge intervention={d} />
+                    <EtapeTerrainBadge intervention={d} />
                     {d.motif_non_traite && (
                       <p className="text-xs font-medium text-rose-600 mt-1 max-w-xs">{d.motif_non_traite}</p>
                     )}
@@ -575,6 +866,14 @@ export default function Dispatching() {
                       >
                         Réaffecter
                       </Bouton>
+                      <Bouton
+                        variante="neutre"
+                        disabled={actionEnCours}
+                        onClick={() => retirer(d.id)}
+                        title="Retirer ce dossier de l'équipe"
+                      >
+                        Retirer
+                      </Bouton>
                     </div>
                   )
                 )},
@@ -594,6 +893,67 @@ export default function Dispatching() {
               ]}
             />
           </div>
+        </div>
+      )}
+
+      {/* 2. Onglet Dossiers En Cours Terrain */}
+      {onglet === 'en_cours' && data && (
+        <div className="space-y-3">
+          <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 text-xs text-sky-800 shadow-sm flex items-center justify-between flex-wrap gap-2">
+            <span>
+              ⚡ Ces dossiers sont activement en cours de réalisation sur le terrain (en route, sur place, ou en intervention).
+            </span>
+            <span className="font-bold text-sky-900 bg-white px-2.5 py-1 rounded-lg border border-sky-200">
+              {enCoursTerrainFiltres.length} intervention{enCoursTerrainFiltres.length > 1 ? 's' : ''} active{enCoursTerrainFiltres.length > 1 ? 's' : ''}
+            </span>
+          </div>
+
+          <Tableau
+            lignes={enCoursTerrainFiltres}
+            vide="Aucune intervention active en cours sur le terrain pour le moment."
+            colonnes={[
+              { cle: 'date_dossier', label: 'Date', rendu: (d) => (
+                <span className="font-mono text-xs">{d.date_dossier || String(d.date || '').slice(0, 10) || '—'}</span>
+              )},
+              { cle: 'client_nom', label: 'Client', rendu: (d) => (
+                <div
+                  onClick={() => setDossierEnConsultation(d)}
+                  className="cursor-pointer group"
+                  title="Cliquer pour ouvrir la fiche détaillée complète"
+                >
+                  <p className="font-semibold text-slate-900 group-hover:text-sky-700 group-hover:underline flex items-center gap-1.5">
+                    <span>{d.client_nom}</span>
+                    <span className="text-[9.5px] font-bold text-sky-600 bg-sky-50 px-1 py-0.2 rounded border border-sky-200 opacity-80 group-hover:opacity-100">Détails</span>
+                  </p>
+                  <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '—'}</p>
+                </div>
+              )},
+              { cle: 'fat_msan', label: 'FAT / MSAN', rendu: (d) => (
+                <div className="text-xs">
+                  {d.fat_ref && <span className="font-mono font-bold text-purple-800">{d.fat_ref}</span>}
+                  {d.msan && <span className="font-mono text-slate-600 ml-1">({d.msan})</span>}
+                  {!d.fat_ref && !d.msan && <span className="text-slate-400">—</span>}
+                </div>
+              )},
+              { cle: 'equipe', label: 'Équipe sur le terrain', rendu: (d) => (
+                <div>
+                  <span className="font-semibold text-sky-700">{d.equipe?.nom ?? '—'}</span>
+                  <p className="text-xs text-slate-500">Chef : {d.chef_nom ?? '—'}</p>
+                </div>
+              )},
+              { cle: 'etape_terrain', label: 'Étape Terrain', rendu: (d) => (
+                <EtapeTerrainBadge intervention={d} />
+              )},
+              { cle: 'action', label: 'Actions', rendu: (d) => (
+                <Bouton
+                  variante="secondaire"
+                  onClick={() => setDossierEnConsultation(d)}
+                >
+                  Fiche Complète
+                </Bouton>
+              )},
+            ]}
+          />
         </div>
       )}
 
@@ -625,7 +985,7 @@ export default function Dispatching() {
               { cle: 'statut_distribution', label: 'Statut & Étape', rendu: (d) => (
                 <div className="flex flex-col gap-1 items-start">
                   <Badge valeur={d.statut_distribution} />
-                  <EtapePraxedoBadge intervention={d} />
+                  <EtapeTerrainBadge intervention={d} />
                   {d.motif_non_traite && (
                     <p className="text-xs font-medium text-rose-600 mt-1 max-w-xs">{d.motif_non_traite}</p>
                   )}

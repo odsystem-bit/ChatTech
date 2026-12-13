@@ -25,20 +25,24 @@ class MessagerieController extends Controller
         $compte = Tenant::compte();
         $entrepriseId = Tenant::entrepriseId() ?: ($compte->entreprise_id ?: \App\Models\Entreprise::first()?->id);
 
-        // 1. Initialiser automatiquement les canaux standards si la base est neuve (§6 ter) avec cache
+        // 1. Initialiser automatiquement les canaux standards (mis en cache 5 min pour accélérer le polling)
         if ($entrepriseId) {
-            \Illuminate\Support\Facades\Cache::remember("canaux_standards_init_{$entrepriseId}", 3600, function () use ($entrepriseId) {
-                $this->assurerCanauxStandards($entrepriseId);
+            \Illuminate\Support\Facades\Cache::remember("chaptech_sync_canaux_{$entrepriseId}", 300, function () use ($entrepriseId) {
+                self::synchroniserCanaux($entrepriseId);
                 return true;
             });
         }
 
-        // 2. Récupérer les conversations où le compte est membre
+        // 2. Récupérer les conversations où le compte est membre (hors équipes supprimées)
         $query = Conversation::with([
             'ville:id,nom,code',
             'equipe:id,nom',
-            'membresVisibles.compte:id,nom,role',
-        ]);
+            'membres' => fn($q) => $q->where('compte_id', $compte->id),
+            'membresVisibles' => fn($q) => $q->limit(35)->with('compte:id,nom,role'),
+        ])->withCount('membresVisibles')->where(function ($q) {
+            $q->where('type', '!=', 'equipe')
+              ->orWhereHas('equipe', fn($eq) => $eq->whereNull('deleted_at')->where('actif', true));
+        });
 
         if ($compte->role !== 'super_admin') {
             $query->whereHas('membres', function ($q) use ($compte) {
@@ -48,33 +52,78 @@ class MessagerieController extends Controller
 
         $query->orderByDesc('dernier_message_at')->orderByDesc('created_at');
 
-        $conversations = $query->get()->map(function ($c) use ($compte) {
-            $monAdhesion = $c->membres->where('compte_id', $compte->id)->first();
-            $dernierLuId = $monAdhesion?->dernier_lu_message_id ?? 0;
+        $convsCollection = $query->get();
+        $derniersMsgIds = $convsCollection->pluck('dernier_message_id')->filter()->unique()->values();
+        $derniersMsgs = $derniersMsgIds->isNotEmpty()
+            ? Message::whereIn('id', $derniersMsgIds)->get()->keyBy('id')
+            : collect();
 
-            $nonLus = Message::where('conversation_id', $c->id)
-                ->where('id', '>', $dernierLuId)
+        // Calcul groupé des messages non lus uniquement pour les conversations ayant avancé depuis dernier_lu_message_id
+        $convsAvecPotentielsNonLus = [];
+        $minDernierLuGlobal = PHP_INT_MAX;
+        foreach ($convsCollection as $c) {
+            $monAdhesion = $c->membres->first();
+            $dernierLuId = (int) ($monAdhesion?->dernier_lu_message_id ?? 0);
+            if ($c->dernier_message_id && (int) $c->dernier_message_id > $dernierLuId) {
+                $convsAvecPotentielsNonLus[$c->id] = $dernierLuId;
+                if ($dernierLuId < $minDernierLuGlobal) {
+                    $minDernierLuGlobal = $dernierLuId;
+                }
+            }
+        }
+
+        $nonLusParConv = [];
+        if (!empty($convsAvecPotentielsNonLus)) {
+            $candidats = Message::select('id', 'conversation_id')
+                ->whereIn('conversation_id', array_keys($convsAvecPotentielsNonLus))
+                ->where('id', '>', $minDernierLuGlobal)
                 ->where('auteur_id', '!=', $compte->id)
-                ->count();
+                ->get();
+
+            foreach ($candidats as $msg) {
+                $seuil = $convsAvecPotentielsNonLus[$msg->conversation_id] ?? PHP_INT_MAX;
+                if ((int) $msg->id > $seuil) {
+                    $nonLusParConv[$msg->conversation_id] = ($nonLusParConv[$msg->conversation_id] ?? 0) + 1;
+                }
+            }
+        }
+
+        $conversations = $convsCollection->map(function ($c) use ($compte, $derniersMsgs, $nonLusParConv) {
+            $nonLus = $nonLusParConv[$c->id] ?? 0;
 
             // Pour un chat direct, le titre affiché est le nom de l'interlocuteur
-            $titre = $c->titre;
+            $titre = (string) $c->titre;
             if ($c->type === 'direct') {
                 $autre = $c->membresVisibles->firstWhere('compte_id', '!=', $compte->id);
-                $titre = $autre?->compte?->nom ?? 'Discussion privée';
+                $titre = (string) ($autre?->compte?->nom ?? $c->titre ?? 'Discussion privée');
+            }
+            // Nettoyer tout emoji ou tiret dans le titre du canal
+            $titre = trim((string) preg_replace('/\s{2,}/', ' ', str_replace(['—', '–'], ' ', (string) preg_replace('/[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}\x{FE00}-\x{FE0F}\x{200D}]/u', '', $titre))));
+
+            $dernierMsg = $c->dernier_message_id ? $derniersMsgs->get($c->dernier_message_id) : null;
+            $apercuDernier = null;
+            if ($dernierMsg) {
+                $apercuDernier = !empty($dernierMsg->contenu)
+                    ? $dernierMsg->contenu
+                    : ($dernierMsg->photo_url ? 'Photo partagée' : ($dernierMsg->audio_url ? 'Note vocale' : null));
             }
 
             return [
                 'id' => $c->id,
                 'type' => $c->type,
                 'titre' => $titre,
+                'equipe_id' => $c->equipe_id,
+                'ville_id' => $c->ville_id,
                 'equipe' => $c->equipe ? ['id' => $c->equipe->id, 'nom' => $c->equipe->nom] : null,
                 'ville' => $c->ville ? ['id' => $c->ville->id, 'nom' => $c->ville->nom] : null,
+                'membres_count' => (int) ($c->membres_visibles_count ?? $c->membresVisibles->count()),
                 'membres' => $c->membresVisibles->map(fn($m) => [
                     'id' => $m->compte_id,
                     'nom' => $m->compte?->nom,
                     'role' => $m->compte?->role,
                 ])->values(),
+                'dernier_message_id' => $c->dernier_message_id,
+                'dernier_message_contenu' => $apercuDernier,
                 'dernier_message_at' => $c->dernier_message_at?->toIso8601String(),
                 'non_lus_count' => $nonLus,
             ];
@@ -154,25 +203,51 @@ class MessagerieController extends Controller
 
         $this->verifierAccesConversation($conversation, $compte);
 
-        $messages = Message::with('auteur:id,nom,role')
-            ->where('conversation_id', $conversation->id)
-            ->orderBy('created_at', 'asc')
-            ->get();
+        $afterId = (int) $request->query('after_id', 0);
+        $limit = min(max((int) $request->query('limit', 150), 20), 500);
 
-        // Marquer comme lu
-        $dernier = $messages->last();
-        if ($dernier) {
+        if ($afterId > 0) {
+            $messages = Message::with('auteur:id,nom,role')
+                ->where('conversation_id', $conversation->id)
+                ->where('id', '>', $afterId)
+                ->orderBy('id', 'asc')
+                ->limit($limit)
+                ->get();
+        } else {
+            // Charger les N derniers messages par ordre chronologique sans charger 50 000 lignes historiques
+            $messages = Message::with('auteur:id,nom,role')
+                ->where('conversation_id', $conversation->id)
+                ->orderByDesc('id')
+                ->limit($limit)
+                ->get()
+                ->reverse()
+                ->values();
+        }
+
+        // Marquer comme lu uniquement si un nouveau message plus récent est présent (zéro UPDATE inutile en polling)
+        $dernierId = $messages->last()?->id ?? $conversation->dernier_message_id;
+        if ($dernierId) {
             ConversationMembre::where('conversation_id', $conversation->id)
                 ->where('compte_id', $compte->id)
+                ->where(function ($q) use ($dernierId) {
+                    $q->whereNull('dernier_lu_message_id')
+                      ->orWhere('dernier_lu_message_id', '<', $dernierId);
+                })
                 ->update([
-                    'dernier_lu_message_id' => $dernier->id,
+                    'dernier_lu_message_id' => $dernierId,
                     'dernier_lu_at' => now(),
                 ]);
         }
 
         $normaliserUrl = function (?string $url) {
             if (!$url) return null;
-            return preg_replace('#^https?://[^/]+/storage/#i', '/storage/', $url);
+            if (str_starts_with($url, 'https://pub-') || str_contains($url, 'r2.dev')) {
+                return $url;
+            }
+            if (str_starts_with($url, '/storage/')) {
+                return 'https://chaptech.fibretrack.mantota.com' . $url;
+            }
+            return preg_replace('#^https?://[^/]+/storage/#i', 'https://chaptech.fibretrack.mantota.com/storage/', $url);
         };
 
         return response()->json([
@@ -240,6 +315,15 @@ class MessagerieController extends Controller
                 $chemin = $fichier->storeAs("chat/{$entrepriseId}/{$conversation->id}/photos", $nomFichierPhoto, 'public');
                 $photoUrl = '/storage/' . ltrim(str_replace('\\', '/', $chemin), '/');
                 $photoNom = $fichier->getClientOriginalName() ?: $nomFichierPhoto;
+
+                // Sync vers Cloudflare R2 CDN
+                try {
+                    $r2Key = "chat/{$entrepriseId}/{$conversation->id}/photos/{$nomFichierPhoto}";
+                    $r2Url = \App\Services\CloudflareR2::upload($r2Key, file_get_contents($fichier->getRealPath()), $fichier->getClientMimeType() ?: 'image/jpeg');
+                    if ($r2Url) $photoUrl = $r2Url;
+                } catch (\Throwable $r2Err) {
+                    \Log::warning("R2 chat photo upload fallback: " . $r2Err->getMessage());
+                }
             } catch (\Throwable $e) {
                 return response()->json(['error' => 'Erreur enregistrement photo: ' . $e->getMessage()], 500);
             }
@@ -256,6 +340,16 @@ class MessagerieController extends Controller
                 $nomFichierAudio = 'vocal_' . time() . '_' . uniqid() . '.' . $ext;
                 $cheminAudio = $fichierAudio->storeAs("chat/{$entrepriseId}/{$conversation->id}/audio", $nomFichierAudio, 'public');
                 $audioUrl = '/storage/' . ltrim(str_replace('\\', '/', $cheminAudio), '/');
+
+                // Sync vers Cloudflare R2 CDN
+                try {
+                    $r2Key = "chat/{$entrepriseId}/{$conversation->id}/audio/{$nomFichierAudio}";
+                    $mimeAudio = $fichierAudio->getClientMimeType() ?: 'audio/webm';
+                    $r2Url = \App\Services\CloudflareR2::upload($r2Key, file_get_contents($fichierAudio->getRealPath()), $mimeAudio);
+                    if ($r2Url) $audioUrl = $r2Url;
+                } catch (\Throwable $r2Err) {
+                    \Log::warning("R2 chat audio upload fallback: " . $r2Err->getMessage());
+                }
             } catch (\Throwable $e) {
                 return response()->json(['error' => 'Erreur enregistrement audio: ' . $e->getMessage()], 500);
             }
@@ -286,9 +380,36 @@ class MessagerieController extends Controller
                 'dernier_lu_at' => now(),
             ]);
 
+        // Notifier en push tous les autres membres de la conversation
+        try {
+            $destinatairesIds = ConversationMembre::where('conversation_id', $conversation->id)
+                ->where('compte_id', '!=', $compte->id)
+                ->pluck('compte_id')
+                ->toArray();
+            if (!empty($destinatairesIds)) {
+                $texteNotification = !empty($message->contenu)
+                    ? $message->contenu
+                    : ($photoUrl ? '[Photo envoyée]' : ($audioUrl ? '[Note vocale]' : 'Nouveau message'));
+                \App\Services\NotificationPushService::notifierNouveauMessage(
+                    $destinatairesIds,
+                    $compte->nom,
+                    $texteNotification,
+                    $conversation->intervention_id
+                );
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning("[Messagerie] Warning push notification: " . $e->getMessage());
+        }
+
         $normaliserUrl = function (?string $url) {
             if (!$url) return null;
-            return preg_replace('#^https?://[^/]+/storage/#i', '/storage/', $url);
+            if (str_starts_with($url, 'https://pub-') || str_contains($url, 'r2.dev')) {
+                return $url;
+            }
+            if (str_starts_with($url, '/storage/')) {
+                return 'https://chaptech.fibretrack.mantota.com' . $url;
+            }
+            return preg_replace('#^https?://[^/]+/storage/#i', 'https://chaptech.fibretrack.mantota.com/storage/', $url);
         };
 
         return response()->json([
@@ -347,12 +468,13 @@ class MessagerieController extends Controller
     /**
      * Garantit l'existence des canaux collectifs (Général, Villes, Équipes) §6 ter.
      */
-    private function assurerCanauxStandards(?int $entrepriseId): void
+    public static function synchroniserCanaux(?int $entrepriseId): void
     {
         if (!$entrepriseId) {
             return;
         }
-        // 1. Canal Entreprise Général
+
+        // 1. Canal Entreprise Général (Tous les comptes actifs de l'entreprise)
         $general = Conversation::firstOrCreate([
             'entreprise_id' => $entrepriseId,
             'type' => 'entreprise',
@@ -360,7 +482,6 @@ class MessagerieController extends Controller
             'titre' => 'Annonces & Général Entreprise',
         ]);
 
-        // Tous les comptes actifs sont membres du général
         $comptes = Compte::withoutGlobalScopes()->where('entreprise_id', $entrepriseId)->where('actif', true)->get();
         foreach ($comptes as $c) {
             ConversationMembre::firstOrCreate([
@@ -383,13 +504,13 @@ class MessagerieController extends Controller
                 'titre' => "Canal Ville : {$v->nom}",
             ]);
 
-            // Membres de la ville + comptes de base (admin/superviseurs)
+            // Membres de la ville + comptes de base nationaux (admin, super_admin, coordinateur national sans ville)
             $membresVille = Compte::withoutGlobalScopes()
                 ->where('entreprise_id', $entrepriseId)
                 ->where('actif', true)
                 ->where(function ($q) use ($v) {
                     $q->where('ville_id', $v->id)
-                      ->orWhereNull('ville_id'); // Rôles de base
+                      ->orWhereNull('ville_id');
                 })->get();
 
             foreach ($membresVille as $mv) {
@@ -414,13 +535,29 @@ class MessagerieController extends Controller
                 'titre' => "Canal Équipe : {$eq->nom}",
             ]);
 
-            // Membres de l'équipe + chefs + superviseurs + conformités + admin
+            // Cloisonnement strict des équipes :
+            // - Membres affectés à cette équipe (equipe_id)
+            // - Chef de cette équipe (chef_compte_id ou role chef de l'équipe)
+            // - Coordinateurs et superviseurs DE LA MÊME VILLE (ou nationaux si ville_id est null)
+            // - Admins et super_admins
             $membresEq = Compte::withoutGlobalScopes()
                 ->where('entreprise_id', $entrepriseId)
                 ->where('actif', true)
                 ->where(function ($q) use ($eq) {
                     $q->where('equipe_id', $eq->id)
-                      ->orWhereIn('role', ['admin', 'chef', 'chef_equipe', 'coordonnateur', 'superviseur', 'conformite', 'super_admin']);
+                      ->orWhere('id', $eq->chef_compte_id)
+                      ->orWhere(function ($q2) use ($eq) {
+                          $q2->whereIn('role', ['coordonnateur', 'superviseur'])
+                             ->where(function ($q3) use ($eq) {
+                                 if ($eq->ville_id) {
+                                     $q3->where('ville_id', $eq->ville_id)
+                                        ->orWhereNull('ville_id');
+                                 } else {
+                                     $q3->whereNull('ville_id');
+                                 }
+                             });
+                      })
+                      ->orWhereIn('role', ['admin', 'super_admin']);
                 })->get();
 
             foreach ($membresEq as $meq) {
@@ -433,6 +570,11 @@ class MessagerieController extends Controller
                 ]);
             }
         }
+    }
+
+    private function assurerCanauxStandards(?int $entrepriseId): void
+    {
+        self::synchroniserCanaux($entrepriseId);
     }
 
     /**

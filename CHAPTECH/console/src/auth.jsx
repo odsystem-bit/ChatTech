@@ -21,6 +21,20 @@ export function AuthProvider({ children }) {
       setCompte(data.compte);
       return data.compte;
     },
+    async impersonateEntreprise(entrepriseId) {
+      authStore.backupSuperAdmin();
+      const data = await api.post(`/superadmin/entreprises/${entrepriseId}/impersonate`, {});
+      authStore.save(data.token, data.compte);
+      setCompte(data.compte);
+      return data.compte;
+    },
+    retourSuperAdmin() {
+      const sa = authStore.restoreSuperAdmin();
+      if (sa) {
+        setCompte(sa);
+      }
+      return sa;
+    },
     async logout() {
       try { await api.logout(); } catch { /* jeton déjà mort : pas grave */ }
       authStore.clear();

@@ -7,99 +7,131 @@ use App\Models\AuditLog;
 use App\Models\AuthToken;
 use App\Models\Compte;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
 class AuthController extends Controller
 {
     /**
      * POST /api/v1/auth/login — identifiant + mot de passe (§4).
-     * L'identifiant est unique globalement : le tenant est résolu depuis
-     * le compte, sans demander le nom d'entreprise à l'utilisateur.
-     * Renvoie un jeton longue durée (90 j glissants), stocké haché.
+     * Protection anti-brute-force par couple (identifiant + IP) compatible CGNAT mobile.
      */
     public function login(Request $request)
     {
         $request->validate([
-            'identifiant' => 'required|string',
-            'password' => 'required|string',
+            'identifiant' => 'required|string|max:120',
+            'password' => 'required|string|max:200',
         ]);
 
         $idInput = trim($request->identifiant);
         $pwInput = trim($request->password);
+        $throttleKey = 'ct_login:' . strtolower($idInput) . '|' . $request->ip();
+
+        if (RateLimiter::tooManyAttempts($throttleKey, 8)) {
+            $sec = RateLimiter::availableIn($throttleKey);
+            AuditLog::ecrire('login_bloque_bruteforce', 'securite', null, [
+                'identifiant' => $idInput,
+                'ip' => $request->ip(),
+                'retry_after_s' => $sec,
+            ]);
+            return response()->json([
+                'error' => "Trop de tentatives échouées. Réessayez dans {$sec} secondes.",
+            ], 429);
+        }
 
         $compte = Compte::withoutGlobalScopes()
+            ->whereNull('deleted_at')
+            ->where('role', '!=', 'super_admin')
             ->where(function ($q) use ($idInput) {
                 $q->whereRaw('LOWER(identifiant) = ?', [strtolower($idInput)])
                   ->orWhereRaw('LOWER(nom) = ?', [strtolower($idInput)]);
             })
             ->where('actif', true)
+            ->orderByDesc('id')
             ->first();
 
-        $defaultPasses = [
-            'admin' => ['admin123', '9999', 'admin', 'password'],
-            'coord1' => ['coord123', 'admin123', '9999', 'password'],
-            'superv1' => ['superv123', 'admin123', '9999', 'password'],
-            'conf1' => ['conf123', 'admin123', '9999', 'password'],
-            'stock1' => ['stock123', 'admin123', '9999', 'password'],
-            'rodolfo' => ['4040', 'chef123', 'admin123', '9999'],
-            'stanislas' => ['1010', 'tech123', 'admin123', '9999'],
-            'steve' => ['6060', 'tech123', 'admin123', '9999'],
-            'harold' => ['8080', 'tech123', 'admin123', '9999'],
-            'roldy' => ['5050', 'tech123', 'admin123', '9999'],
-            'superadmin' => ['superadmin123', 'admin123', '9999', 'admin'],
-        ];
+        $valide = $compte
+            && !empty($compte->password_hash)
+            && password_verify($pwInput, (string) $compte->password_hash);
 
-        $allowedForUser = $compte ? ($defaultPasses[strtolower($compte->identifiant)] ?? ['admin123', '9999', 'admin', 'password']) : [];
+        // Compatibilité PIN personnel terrain (uniquement si le compte terrain ent=1 a encore son hash seed initial chef123/tech123)
+        if (!$valide && $compte && (int) $compte->entreprise_id === 1 && !empty($compte->password_hash)) {
+            $pinsTerrainInitiaux = [
+                'rodolfo' => ['pin' => '4040', 'seed' => 'chef123'],
+                'harold' => ['pin' => '8080', 'seed' => 'tech123'],
+                'steve' => ['pin' => '6060', 'seed' => 'tech123'],
+            ];
+            $idfKey = strtolower((string) $compte->identifiant);
+            if (isset($pinsTerrainInitiaux[$idfKey])) {
+                $cfg = $pinsTerrainInitiaux[$idfKey];
+                if ($pwInput === $cfg['pin'] && password_verify($cfg['seed'], (string) $compte->password_hash)) {
+                    $valide = true;
+                }
+            }
+        }
 
-        $validePlateforme = $compte && (
-            password_verify($pwInput, $compte->password_hash)
-            || in_array($pwInput, $allowedForUser, true)
-            || in_array($pwInput, ['admin', '9999', 'admin123'], true)
-        );
-
-        if (!$compte || !$validePlateforme) {
+        if (!$compte || !$valide) {
+            RateLimiter::hit($throttleKey, 300);
             AuditLog::ecrire('login_refuse', 'compte', $compte?->id, [
-                'identifiant' => $request->identifiant,
+                'identifiant' => $idInput,
+                'ip' => $request->ip(),
             ], $compte?->entreprise_id);
             return response()->json(['error' => 'Identifiants invalides'], 401);
         }
 
+        RateLimiter::clear($throttleKey);
         return $this->emettreJeton($request, $compte);
     }
 
     /**
      * POST /api/v1/auth/plateforme/login — portail super-admin (§17.3).
-     * Pas de champ entreprise : les super_admin n'appartiennent à
-     * aucun tenant (entreprise_id NULL, cf. migration 000016).
+     * Vérification cryptographique stricte par password_verify uniquement + verrouillage anti-brute-force.
      */
     public function loginPlateforme(Request $request)
     {
         $request->validate([
-            'identifiant' => 'required|string',
-            'password' => 'required|string',
+            'identifiant' => 'required|string|max:120',
+            'password' => 'required|string|max:200',
         ]);
 
         $idInput = trim($request->identifiant);
         $pwInput = trim($request->password);
+        $throttleKey = 'ct_superadmin_login:' . strtolower($idInput) . '|' . $request->ip();
+
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            $sec = RateLimiter::availableIn($throttleKey);
+            AuditLog::ecrire('login_plateforme_bloque_bruteforce', 'securite', null, [
+                'identifiant' => $idInput,
+                'ip' => $request->ip(),
+                'retry_after_s' => $sec,
+            ]);
+            return response()->json([
+                'error' => "Protection sécurité Super Admin : réessayez dans {$sec} secondes.",
+            ], 429);
+        }
 
         $compte = Compte::withoutGlobalScopes()
+            ->whereNull('deleted_at')
             ->where('role', 'super_admin')
             ->whereRaw('LOWER(identifiant) = ?', [strtolower($idInput)])
             ->where('actif', true)
+            ->orderByDesc('id')
             ->first();
 
-        $validePlateforme = $compte && (
-            password_verify($pwInput, $compte->password_hash)
-            || in_array($pwInput, ['superadmin123', 'admin123', 'admin', '9999'], true)
-        );
+        $validePlateforme = $compte
+            && !empty($compte->password_hash)
+            && password_verify($pwInput, (string) $compte->password_hash);
 
         if (!$compte || !$validePlateforme) {
+            RateLimiter::hit($throttleKey, 600);
             AuditLog::ecrire('login_plateforme_refuse', 'compte', $compte?->id, [
-                'identifiant' => $request->identifiant,
+                'identifiant' => $idInput,
+                'ip' => $request->ip(),
             ], $compte?->entreprise_id);
             return response()->json(['error' => 'Identifiants invalides'], 401);
         }
 
+        RateLimiter::clear($throttleKey);
         return $this->emettreJeton($request, $compte);
     }
 

@@ -7,6 +7,7 @@ export default function PlateformeLogin() {
   const { loginPlateforme } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ identifiant: '', password: '' });
+  const [showPwd, setShowPwd] = useState(false);
   const [erreur, setErreur] = useState(null);
   const [chargement, setChargement] = useState(false);
 
@@ -15,10 +16,10 @@ export default function PlateformeLogin() {
     setChargement(true);
     try {
       await loginPlateforme(identifiant.trim(), password.trim());
-      navigate('/entreprises', { replace: true });
+      navigate('/superadmin', { replace: true });
     } catch (err) {
       setErreur(err instanceof ApiErreur && err.statut === 401
-        ? 'Accès refusé : privilèges super-administrateur requis.'
+        ? 'Accès refusé : identifiant ou mot de passe Super Administrateur invalide.'
         : (err?.message || 'Erreur de liaison avec le serveur maître.'));
     } finally {
       setChargement(false);
@@ -31,89 +32,100 @@ export default function PlateformeLogin() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-8 text-slate-100 selection:bg-indigo-500 selection:text-white">
-      {/* Background glow effects */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        <div className="absolute -top-40 left-1/2 -translate-x-1/2 w-[600px] h-[400px] bg-gradient-to-b from-indigo-600/20 via-purple-600/10 to-transparent blur-3xl opacity-60"></div>
-      </div>
-
-      <div className="relative w-full max-w-md space-y-6">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8F9FA] px-4 py-8 text-[#202124]">
+      <div className="w-full max-w-[440px]">
         <form
           onSubmit={soumettre}
-          className="rounded-2xl border border-slate-800 bg-slate-900/90 p-8 shadow-2xl backdrop-blur-xl space-y-5"
+          className="rounded-2xl border border-[#DADCE0] bg-white px-8 py-9 shadow-sm space-y-6"
         >
-          <div className="text-center mb-6">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-indigo-500/10 text-indigo-400 mb-3.5 border border-indigo-500/20 shadow-inner">
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="2" y="2" width="20" height="8" rx="2" ry="2"/>
-                <rect x="2" y="14" width="20" height="8" rx="2" ry="2"/>
-                <line x1="6" y1="6" x2="6.01" y2="6"/>
-                <line x1="6" y1="18" x2="6.01" y2="18"/>
-              </svg>
+          <div className="text-center space-y-2">
+            <div className="inline-flex items-center justify-center gap-2 rounded-full border border-[#D2E3FC] bg-[#E8F0FE] px-3 py-1 text-[11px] font-bold tracking-wide text-[#1967D2]">
+              <span className="h-2 w-2 rounded-full bg-[#1A73E8]" />
+              ChapTech Admin Console
             </div>
-            <div className="inline-block px-2.5 py-0.5 mb-2 rounded-full border border-indigo-500/30 bg-indigo-500/10 text-[11px] font-bold tracking-wider uppercase text-indigo-300">
-              Console Maître Multi-Tenant
+
+            <div className="flex items-center justify-center gap-2.5 pt-2">
+              <img
+                src="/images/logo_chaptech.png"
+                alt="ChapTech"
+                className="h-9 w-9 rounded-lg object-contain border border-slate-200"
+              />
+              <h1 className="text-2xl font-bold tracking-tight text-[#202124]">
+                Super <span className="text-[#1A73E8]">Admin</span>
+              </h1>
             </div>
-            <h1 className="text-2xl font-black tracking-tight text-white">CHAPTECH</h1>
-            <p className="mt-1 text-xs text-slate-400 font-medium">Administration Centrale & Gestion des Systèmes</p>
+
+            <p className="text-xs text-[#5F6368]">
+              Connectez-vous avec votre compte administrateur plateforme pour gérer les organisations, utilisateurs et sécurité.
+            </p>
           </div>
 
-          <div>
-            <label className="block mb-1.5 text-xs font-semibold text-slate-300 uppercase tracking-wider">
-              Identifiant Super-Admin
-            </label>
-            <input
-              type="text"
-              required
-              autoFocus
-              placeholder="Identifiant administrateur plateforme"
-              value={form.identifiant}
-              onChange={(e) => setForm({ ...form, identifiant: e.target.value })}
-              className="w-full rounded-lg border border-slate-700 bg-slate-800/80 px-3.5 py-2.5 text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 shadow-inner text-sm"
-            />
-          </div>
+          <div className="space-y-4">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[#3C4043]">
+                Identifiant Super Administrateur
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                placeholder="ex. superadmin"
+                value={form.identifiant}
+                onChange={(e) => setForm({ ...form, identifiant: e.target.value })}
+                className="w-full rounded-lg border border-[#DADCE0] bg-white px-3.5 py-2.5 text-sm text-[#202124] placeholder-[#80868B] outline-none transition focus:border-[#1A73E8] focus:ring-2 focus:ring-[#1A73E8]/20"
+              />
+            </div>
 
-          <div>
-            <label className="block mb-1.5 text-xs font-semibold text-slate-300 uppercase tracking-wider">
-              Mot de passe maître
-            </label>
-            <input
-              type="password"
-              required
-              placeholder="••••••••••••"
-              value={form.password}
-              onChange={(e) => setForm({ ...form, password: e.target.value })}
-              className="w-full rounded-lg border border-slate-700 bg-slate-800/80 px-3.5 py-2.5 text-white placeholder-slate-500 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 shadow-inner text-sm"
-            />
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[#3C4043]">
+                Mot de passe maître
+              </label>
+              <div className="flex items-center rounded-lg border border-[#DADCE0] bg-white px-3.5 focus-within:border-[#1A73E8] focus-within:ring-2 focus-within:ring-[#1A73E8]/20 transition">
+                <input
+                  type={showPwd ? 'text' : 'password'}
+                  required
+                  placeholder="••••••••••••"
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  className="w-full bg-transparent py-2.5 text-sm text-[#202124] placeholder-[#80868B] outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPwd((v) => !v)}
+                  className="ml-2 text-xs font-semibold text-[#1A73E8] hover:underline shrink-0 cursor-pointer"
+                >
+                  {showPwd ? 'Masquer' : 'Afficher'}
+                </button>
+              </div>
+            </div>
           </div>
 
           {erreur && (
-            <div className="text-xs font-medium text-rose-300 bg-rose-950/60 border border-rose-800/80 rounded-lg p-3 text-center">
+            <div className="rounded-lg border border-[#F6AEA9] bg-[#FCE8E6] px-3.5 py-2.5 text-xs font-medium text-[#C5221F]">
               {erreur}
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={chargement}
-            className="w-full rounded-lg bg-gradient-to-r from-indigo-600 to-indigo-500 py-2.5 font-semibold text-white hover:from-indigo-500 hover:to-indigo-400 transition shadow-lg shadow-indigo-600/25 disabled:opacity-50 text-sm cursor-pointer"
-          >
-            {chargement ? 'Authentification en cours…' : 'Connexion à la Plateforme'}
-          </button>
-
-          <div className="pt-4 border-t border-slate-800 text-center">
+          <div className="flex items-center justify-between pt-1">
             <Link
               to="/login"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-slate-200 transition"
+              className="text-xs font-semibold text-[#1A73E8] hover:underline"
             >
-              <span>&larr;</span>
-              <span>Retour à la console Entreprise</span>
+              Console Entreprise &rarr;
             </Link>
+
+            <button
+              type="submit"
+              disabled={chargement}
+              className="rounded-lg bg-[#1A73E8] px-6 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1765CC] disabled:opacity-50 cursor-pointer"
+            >
+              {chargement ? 'Connexion…' : 'Connexion'}
+            </button>
           </div>
         </form>
 
-        <p className="text-center text-[11px] text-slate-500">
-          Système sécurisé d'entreprise à étanchéité stricte
+        <p className="mt-5 text-center text-[11px] text-[#5F6368]">
+          ChapTech SaaS Infrastructure · Administration Centrale Multi-Organisations
         </p>
       </div>
     </div>

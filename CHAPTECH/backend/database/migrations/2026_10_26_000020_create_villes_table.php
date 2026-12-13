@@ -25,17 +25,15 @@ return new class extends Migration
         // Rattachement optionnel d'une équipe à une ville
         Schema::table('equipes', function (Blueprint $table) {
             $table->unsignedBigInteger('ville_id')->nullable()->after('entreprise_id');
-            $table->foreign(['entreprise_id', 'ville_id'])
-                ->references(['entreprise_id', 'id'])->on('villes')
-                ->nullOnDelete();
+            $table->foreign('ville_id')->references('id')->on('villes')->nullOnDelete();
+            $table->index(['entreprise_id', 'ville_id']);
         });
 
         // Rattachement d'un compte à une ville (si null: compte "de base" agissant sur toutes les villes)
         Schema::table('comptes', function (Blueprint $table) {
             $table->unsignedBigInteger('ville_id')->nullable()->after('entreprise_id');
-            $table->foreign(['entreprise_id', 'ville_id'])
-                ->references(['entreprise_id', 'id'])->on('villes')
-                ->nullOnDelete();
+            $table->foreign('ville_id')->references('id')->on('villes')->nullOnDelete();
+            $table->index(['entreprise_id', 'ville_id']);
         });
     }
 

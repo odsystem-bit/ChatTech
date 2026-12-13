@@ -34,12 +34,21 @@ class CompresserPhoto implements ShouldQueue
             return;
         }
 
-        $disk = Storage::disk('local');
-        if (!$disk->exists($photo->fichier)) {
-            return;
+        $fichier = (string) $photo->fichier;
+        if (str_starts_with($fichier, '/storage/')) {
+            $rel = substr($fichier, strlen('/storage/'));
+            $disk = Storage::disk('public');
+            if (!$disk->exists($rel)) {
+                return;
+            }
+            $chemin = $disk->path($rel);
+        } else {
+            $disk = Storage::disk('local');
+            if (!$disk->exists($fichier)) {
+                return;
+            }
+            $chemin = $disk->path($fichier);
         }
-
-        $chemin = $disk->path($photo->fichier);
         $extension = strtolower(pathinfo($chemin, PATHINFO_EXTENSION));
 
         try {

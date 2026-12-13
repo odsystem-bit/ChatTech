@@ -12,6 +12,8 @@ import Entreprises from './pages/Entreprises.jsx';
 import Epi from './pages/Epi.jsx';
 import Equipes from './pages/Equipes.jsx';
 import Interventions from './pages/Interventions.jsx';
+import Fats from './pages/Fats.jsx';
+import Fiches from './pages/Fiches.jsx';
 import Login from './pages/Login.jsx';
 import Messagerie from './pages/Messagerie.jsx';
 import PlateformeLogin from './pages/PlateformeLogin.jsx';
@@ -63,13 +65,19 @@ export default function App() {
         <Route element={<Protege><Layout /></Protege>}>
           <Route path="/" element={<Accueil />} />
           <Route path="/supervision" element={
-            <Protege roles={['admin', 'coordonnateur', 'superviseur', 'super_admin']}><Supervision /></Protege>
+            <Protege roles={['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin']}><Supervision /></Protege>
           } />
           <Route path="/dossiers" element={
-            <Protege roles={['admin', 'coordonnateur', 'superviseur', 'super_admin']}><Dossiers /></Protege>
+            <Protege roles={['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin']}><Dossiers /></Protege>
           } />
           <Route path="/cartographie" element={
-            <Protege roles={['admin', 'coordonnateur', 'superviseur', 'super_admin']}><Cartographie /></Protege>
+            <Protege roles={['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin']}><Cartographie /></Protege>
+          } />
+          <Route path="/fats" element={
+            <Protege roles={['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin']}><Fats /></Protege>
+          } />
+          <Route path="/fiches" element={
+            <Protege roles={['admin', 'coordonnateur', 'super_admin']}><Fiches /></Protege>
           } />
           <Route path="/dispatching" element={
             <Protege roles={['admin', 'superviseur', 'coordonnateur', 'super_admin']}><Dispatching /></Protege>
@@ -81,19 +89,19 @@ export default function App() {
             <Protege roles={['admin', 'gestionnaire', 'conformite', 'coordonnateur', 'superviseur', 'super_admin']}><Interventions /></Protege>
           } />
           <Route path="/conformite" element={
-            <Protege roles={['admin', 'conformite', 'super_admin']}><Poteaux /></Protege>
+            <Protege roles={['admin', 'conformite', 'coordonnateur', 'superviseur', 'super_admin']}><Poteaux /></Protege>
           } />
           <Route path="/epi" element={
-            <Protege roles={['admin', 'conformite', 'super_admin']}><Epi /></Protege>
+            <Protege roles={['admin', 'conformite', 'coordonnateur', 'superviseur', 'super_admin']}><Epi /></Protege>
           } />
           <Route path="/villes" element={
-            <Protege roles={['admin', 'super_admin']}><Villes /></Protege>
+            <Protege roles={['admin', 'coordonnateur', 'super_admin']}><Villes /></Protege>
           } />
           <Route path="/comptes" element={
-            <Protege roles={['admin', 'super_admin']}><Comptes /></Protege>
+            <Protege roles={['admin', 'coordonnateur', 'chef', 'super_admin']}><Comptes /></Protege>
           } />
           <Route path="/equipes" element={
-            <Protege roles={['admin', 'super_admin']}><Equipes /></Protege>
+            <Protege roles={['admin', 'coordonnateur', 'chef', 'super_admin']}><Equipes /></Protege>
           } />
           <Route path="/articles" element={
             <Protege roles={['admin', 'gestionnaire', 'super_admin']}><Articles /></Protege>

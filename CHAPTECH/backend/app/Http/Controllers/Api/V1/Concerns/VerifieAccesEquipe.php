@@ -17,7 +17,14 @@ trait VerifieAccesEquipe
         $compte = Tenant::compte();
         if (in_array($compte->role, ['chef', 'technicien'], true)
             && $intervention->equipe_id !== $compte->equipe_id) {
-            abort(403, 'Intervention hors de votre équipe');
+            $estChefDeCetteEquipe = $compte->role === 'chef'
+                && \App\Models\Equipe::where('id', $intervention->equipe_id)
+                    ->where('chef_compte_id', $compte->id)
+                    ->whereNull('deleted_at')
+                    ->exists();
+            if (!$estChefDeCetteEquipe) {
+                abort(403, 'Intervention hors de votre équipe');
+            }
         }
     }
 }

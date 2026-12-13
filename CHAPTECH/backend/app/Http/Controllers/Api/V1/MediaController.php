@@ -54,18 +54,31 @@ class MediaController extends Controller
             return response()->json($existante, 200);
         }
 
-        // Disque 'local' = storage/app/private (non public par défaut §6.3)
-        $path = $request->file('fichier')->store(
-            "uploads/" . Tenant::entrepriseId() . "/{$intervention->id}",
-            'local'
-        );
+        $uploadedFile = $request->file('fichier');
+        $origNom = $uploadedFile->getClientOriginalName() ?: ($request->id . '.' . ($uploadedFile->getClientOriginalExtension() ?: 'jpg'));
+        $ext = strtolower($uploadedFile->getClientOriginalExtension() ?: 'jpg');
+        $safePrefix = substr(preg_replace('/[^a-zA-Z0-9_-]/', '_', pathinfo($origNom, PATHINFO_FILENAME)) ?: 'media', 0, 60);
+        $fileName = "{$safePrefix}_{$request->id}.{$ext}";
 
-        // Réplication automatique vers Cloudflare R2
+        // Stockage sur disque 'public' (/storage/uploads/...) pour lecture statique directe LiteSpeed
+        // (0 connexion PHP/MySQL par image à 200+ utilisateurs simultanés)
+        $relPath = $uploadedFile->storeAs(
+            "uploads/" . Tenant::entrepriseId() . "/{$intervention->id}",
+            $fileName,
+            'public'
+        );
+        $publicPath = '/storage/' . ltrim(str_replace('\\', '/', $relPath), '/');
+
+        // Réplication optionnelle vers Cloudflare R2 si configuré
+        $finalFichier = $publicPath;
         try {
-            $r2Key = "uploads/" . Tenant::entrepriseId() . "/{$intervention->id}/" . basename($path);
-            $content = file_get_contents($request->file('fichier')->getRealPath());
-            $mime = $request->file('fichier')->getClientMimeType() ?: 'image/jpeg';
-            \App\Services\CloudflareR2::upload($r2Key, $content, $mime);
+            $r2Key = "uploads/" . Tenant::entrepriseId() . "/{$intervention->id}/" . $fileName;
+            $content = file_get_contents($uploadedFile->getRealPath() ?: Storage::disk('public')->path($relPath));
+            $mime = $uploadedFile->getClientMimeType() ?: 'image/jpeg';
+            $r2Url = \App\Services\CloudflareR2::upload($r2Key, $content, $mime);
+            if ($r2Url) {
+                $finalFichier = $r2Url;
+            }
         } catch (\Throwable $e) {
             \Log::warning("R2 sync error: " . $e->getMessage());
         }
@@ -76,12 +89,13 @@ class MediaController extends Controller
             'intervention_id' => $intervention->id,
             'ajoute_par' => Tenant::compte()->id,
             'type' => $request->type,
-            'fichier' => $path,
+            'fichier' => $finalFichier,
+            'nom' => $origNom,
             'lat' => $request->lat,
             'lng' => $request->lng,
             'precision_m' => $request->precision_m,
             'horodatage' => $request->horodatage ?? now(),
-            'taille_octets' => $request->file('fichier')->getSize(),
+            'taille_octets' => $uploadedFile->getSize(),
         ]);
 
         // §16.5 : compression + EXIF en file — jamais dans la requête HTTP
@@ -91,20 +105,28 @@ class MediaController extends Controller
     }
 
     /**
-     * GET /api/v1/media/{id} — téléchargement contrôlé (§6.3) :
-     * passe par l'API, vérifie le tenant, jamais d'URL publique directe.
+     * GET /api/v1/media/{id} — téléchargement contrôlé compatible disques 'public' et 'local'.
      */
     public function show(string $id)
     {
         $photo = Photo::findOrFail($id); // TenantScope filtre le tenant
+        $fichier = (string) $photo->fichier;
 
-        if (!Storage::disk('local')->exists($photo->fichier)) {
-            return response()->json(['error' => 'Fichier manquant'], 404);
+        if (str_starts_with($fichier, '/storage/')) {
+            $rel = substr($fichier, strlen('/storage/'));
+            if (Storage::disk('public')->exists($rel)) {
+                return Storage::disk('public')->response($rel, $photo->nom ?? basename($rel));
+            }
         }
 
-        return Storage::disk('local')->response(
-            $photo->fichier,
-            $photo->nom ?? basename($photo->fichier)
-        );
+        if (Storage::disk('local')->exists($fichier)) {
+            return Storage::disk('local')->response($fichier, $photo->nom ?? basename($fichier));
+        }
+
+        if (Storage::disk('public')->exists($fichier)) {
+            return Storage::disk('public')->response($fichier, $photo->nom ?? basename($fichier));
+        }
+
+        return response()->json(['error' => 'Fichier manquant'], 404);
     }
 }

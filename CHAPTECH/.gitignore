@@ -1,0 +1,15 @@
+/vendor/
+/node_modules/
+/backend/vendor/
+/backend/node_modules/
+/backend/.env
+/backend/.env.*
+/backend/storage/logs/
+/backend/storage/framework/cache/
+/backend/storage/framework/sessions/
+/backend/storage/framework/views/
+/console/node_modules/
+/console/dist/
+*.log
+.DS_Store
+Thumbs.db

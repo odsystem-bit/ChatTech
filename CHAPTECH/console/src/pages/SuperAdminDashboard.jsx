@@ -1,24 +1,101 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
-import { Badge, Bouton, useCharge } from '../components/ui.jsx';
+import { useAuth } from '../auth.jsx';
+import { useCharge } from '../components/ui.jsx';
+
+const ROLE_LABELS = {
+  super_admin: 'Super Admin',
+  admin: 'Administrateur',
+  coordonnateur: 'Coordonnateur',
+  superviseur: 'Superviseur',
+  conformite: 'Conformité',
+  gestionnaire: 'Gestionnaire Stock',
+  chef: "Chef d'équipe",
+  technicien: 'Technicien',
+};
+
+const ETAT_STYLES = {
+  actif: 'bg-[#E6F4EA] text-[#137333] border-[#CEEAD6]',
+  essai: 'bg-[#E0F2FE] text-[#0369A1] border-[#BAE6FD]',
+  lecture_seule: 'bg-[#FEF7E0] text-[#B06000] border-[#FEEFC3]',
+  suspendu: 'bg-[#FCE8E6] text-[#C5221F] border-[#FAD2CF]',
+};
 
 export default function SuperAdminDashboard() {
+  const navigate = useNavigate();
+  const { compte, impersonateEntreprise } = useAuth();
+
+  const [onglet, setOnglet] = useState('organisations'); // 'organisations' | 'annuaire' | 'securite' | 'infra'
+  const [rechercheGlobale, setRechercheGlobale] = useState('');
+  const [filtreRoleAnnuaire, setFiltreRoleAnnuaire] = useState('');
+
   const [scanEnCours, setScanEnCours] = useState(false);
   const [resultatScan, setResultatScan] = useState(null);
-  const [erreurAction, setErreurAction] = useState(null);
+  const [toast, setToast] = useState(null);
 
-  // Charger les métriques système en temps réel
+  // Modales Organisation (Création / Édition)
+  const [modalCreation, setModalCreation] = useState(false);
+  const [creationForm, setCreationForm] = useState({
+    nom: '',
+    etat_abonnement: 'actif',
+    limite_equipes: 10,
+    admin_identifiant: '',
+    admin_nom: '',
+    admin_password: '',
+  });
+  const [creationEnvoi, setCreationEnvoi] = useState(false);
+
+  const [modalEditEnt, setModalEditEnt] = useState(null);
+  const [editEntForm, setEditEntForm] = useState({
+    nom: '',
+    etat_abonnement: 'actif',
+    fin_abonnement: '',
+    limite_equipes: 5,
+    epi_obligatoire: false,
+    admin_password: '',
+  });
+  const [editEntEnvoi, setEditEntEnvoi] = useState(false);
+
+  // Sécurité Mot de passe Super Admin
+  const [nouveauMdpSa, setNouveauMdpSa] = useState('');
+  const [mdpSaEnvoi, setMdpSaEnvoi] = useState(false);
+
+  // Sentinelle IA (questions libres du Super Admin sur la plateforme)
+  const [sentQuestion, setSentQuestion] = useState('');
+  const [sentChargement, setSentChargement] = useState(false);
+  const [sentEchanges, setSentEchanges] = useState([]);
+
+  async function poserQuestionSentinelle(texteForce) {
+    const q = (texteForce ?? sentQuestion).trim();
+    if (!q || sentChargement) return;
+    setSentQuestion('');
+    setSentChargement(true);
+    setSentEchanges((prev) => [...prev, { role: 'user', texte: q }]);
+    try {
+      const res = await api.post('/superadmin/sentinelle/ask', { question: q });
+      setSentEchanges((prev) => [...prev, { role: 'ia', texte: res.reponse }]);
+    } catch (err) {
+      setSentEchanges((prev) => [...prev, { role: 'ia', texte: err?.message || 'Sentinelle indisponible pour le moment.', erreur: true }]);
+    } finally {
+      setSentChargement(false);
+    }
+  }
+
   const sante = useCharge(() => api.get('/superadmin/system-health'));
-  // Charger les entreprises SaaS
   const entreprises = useCharge(() => api.get('/entreprises'));
 
-  // Polling automatique de surveillance toutes les 5 secondes
   useEffect(() => {
     const timer = setInterval(() => {
       sante.recharger();
-    }, 5000);
+    }, 15000);
     return () => clearInterval(timer);
   }, []);
+
+  function notifier(msg) {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3500);
+  }
 
   async function lancerScanIa() {
     setScanEnCours(true);
@@ -26,9 +103,10 @@ export default function SuperAdminDashboard() {
     try {
       const res = await api.post('/superadmin/system-health/scan-ia', {});
       setResultatScan(res);
+      setOnglet('infra');
       sante.recharger();
     } catch (err) {
-      alert("Échec du scan Sentinelle IA : " + (err.message || "Erreur de communication"));
+      alert('Échec du diagnostic : ' + (err.message || 'Erreur serveur'));
     } finally {
       setScanEnCours(false);
     }
@@ -38,223 +116,495 @@ export default function SuperAdminDashboard() {
     try {
       await api.post(`/superadmin/system-health/resoudre-erreur/${erreurId}`, {});
       sante.recharger();
+      notifier('Incident clôturé.');
+    } catch {
+      alert('Impossible de clôturer cet incident.');
+    }
+  }
+
+  async function resoudreTout() {
+    try {
+      const res = await api.post('/superadmin/system-health/resoudre-tout', {});
+      sante.recharger();
+      notifier(res.message || 'Tous les incidents ont été résolus.');
+    } catch {
+      alert('Erreur lors de la clôture globale.');
+    }
+  }
+
+  async function revoquerSession(tokenId) {
+    if (!confirm('Déconnecter cet utilisateur immédiatement ?')) return;
+    try {
+      await api.post(`/superadmin/sessions/${tokenId}/revoquer`, {});
+      sante.recharger();
+      notifier('Session révoquée immédiatement.');
     } catch (err) {
-      alert("Impossible de marquer l'erreur comme résolue.");
+      alert(err?.message || 'Impossible de révoquer la session.');
+    }
+  }
+
+  async function ouvrirConsoleEntreprise(ent) {
+    try {
+      await impersonateEntreprise(ent.id);
+      navigate('/supervision', { replace: true });
+    } catch (err) {
+      alert(err?.corps?.error || err?.message || 'Impossible d\'ouvrir la console de cette organisation.');
+    }
+  }
+
+  async function soumettreCreationOrg(e) {
+    e.preventDefault();
+    setCreationEnvoi(true);
+    try {
+      await api.post('/entreprises', {
+        ...creationForm,
+        limite_equipes: Number(creationForm.limite_equipes),
+      });
+      setModalCreation(false);
+      setCreationForm({
+        nom: '',
+        etat_abonnement: 'actif',
+        limite_equipes: 10,
+        admin_identifiant: '',
+        admin_nom: '',
+        admin_password: '',
+      });
+      entreprises.recharger();
+      sante.recharger();
+      notifier('Organisation et compte administrateur créés.');
+    } catch (err) {
+      alert(err?.corps?.errors ? Object.values(err.corps.errors).flat().join(' ') : (err?.message || 'Création impossible.'));
+    } finally {
+      setCreationEnvoi(false);
+    }
+  }
+
+  function ouvrirEditEnt(ent) {
+    setEditEntForm({
+      nom: ent.nom || '',
+      etat_abonnement: ent.etat_abonnement || 'actif',
+      fin_abonnement: ent.fin_abonnement ? String(ent.fin_abonnement).slice(0, 10) : '',
+      limite_equipes: Number(ent.limite_equipes || 5),
+      epi_obligatoire: Boolean(ent.epi_obligatoire),
+      admin_password: '',
+    });
+    setModalEditEnt(ent);
+  }
+
+  async function soumettreEditEnt(e) {
+    e.preventDefault();
+    if (!modalEditEnt) return;
+    setEditEntEnvoi(true);
+    try {
+      const payload = {
+        nom: editEntForm.nom.trim(),
+        etat_abonnement: editEntForm.etat_abonnement,
+        fin_abonnement: editEntForm.fin_abonnement || null,
+        limite_equipes: Number(editEntForm.limite_equipes),
+        epi_obligatoire: editEntForm.epi_obligatoire,
+      };
+      if (editEntForm.admin_password.trim()) {
+        payload.admin_password = editEntForm.admin_password.trim();
+      }
+      await api.put(`/entreprises/${modalEditEnt.id}`, payload);
+      setModalEditEnt(null);
+      entreprises.recharger();
+      sante.recharger();
+      notifier('Paramètres de l\'organisation mis à jour.');
+    } catch (err) {
+      alert(err?.corps?.errors ? Object.values(err.corps.errors).flat().join(' ') : (err?.message || 'Modification impossible.'));
+    } finally {
+      setEditEntEnvoi(false);
+    }
+  }
+
+  async function changerMotDePasseSa(e) {
+    e.preventDefault();
+    if (nouveauMdpSa.trim().length < 6) {
+      alert('Le mot de passe maître doit contenir au moins 6 caractères.');
+      return;
+    }
+    setMdpSaEnvoi(true);
+    try {
+      const res = await api.post('/superadmin/securite/password', {
+        nouveau_password: nouveauMdpSa.trim(),
+      });
+      setNouveauMdpSa('');
+      notifier(res.message || 'Mot de passe Super Admin mis à jour.');
+      sante.recharger();
+    } catch (err) {
+      alert(err?.message || 'Erreur lors de la mise à jour du mot de passe.');
+    } finally {
+      setMdpSaEnvoi(false);
     }
   }
 
   const data = sante.data || {};
+  const stats = data.statistiques || {};
   const score = data.score_sante ?? 100;
   const statut = data.statut_global ?? 'optimal';
 
-  const listeEntreprises = Array.isArray(entreprises.data)
-    ? entreprises.data
-    : (Array.isArray(entreprises.data?.data) ? entreprises.data.data : []);
+  const listeEntreprises = useMemo(() => {
+    const raw = Array.isArray(entreprises.data)
+      ? entreprises.data
+      : (Array.isArray(entreprises.data?.data) ? entreprises.data.data : []);
+    const q = rechercheGlobale.trim().toLowerCase();
+    if (!q) return raw;
+    return raw.filter((e) =>
+      (e.nom || '').toLowerCase().includes(q) ||
+      (e.etat_abonnement || '').toLowerCase().includes(q)
+    );
+  }, [entreprises.data, rechercheGlobale]);
 
-  const scoreCouleur =
-    score >= 85 ? 'text-emerald-500 border-emerald-500 bg-emerald-50/50' :
-    score >= 60 ? 'text-amber-500 border-amber-500 bg-amber-50/50' :
-    'text-rose-500 border-rose-500 bg-rose-50/50';
+  const annuaireFiltre = useMemo(() => {
+    const list = Array.isArray(data.annuaire_utilisateurs) ? data.annuaire_utilisateurs : [];
+    const q = rechercheGlobale.trim().toLowerCase();
+    return list.filter((u) => {
+      if (filtreRoleAnnuaire && u.role !== filtreRoleAnnuaire) return false;
+      if (!q) return true;
+      return (u.nom || '').toLowerCase().includes(q) ||
+        (u.identifiant || '').toLowerCase().includes(q) ||
+        (u.entreprise_nom || '').toLowerCase().includes(q) ||
+        (u.role || '').toLowerCase().includes(q);
+    });
+  }, [data.annuaire_utilisateurs, rechercheGlobale, filtreRoleAnnuaire]);
+
+  const sessionsList = useMemo(() => {
+    const list = Array.isArray(data.sessions_actives_liste) ? data.sessions_actives_liste : [];
+    const q = rechercheGlobale.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((s) =>
+      (s.compte_nom || '').toLowerCase().includes(q) ||
+      (s.identifiant || '').toLowerCase().includes(q) ||
+      (s.entreprise_nom || '').toLowerCase().includes(q)
+    );
+  }, [data.sessions_actives_liste, rechercheGlobale]);
+
+  const auditList = Array.isArray(data.audit_global) ? data.audit_global : [];
 
   return (
-    <div className="space-y-8">
-      {/* En-tête Tour de Contrôle */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-5">
-        <div>
-          <div className="flex items-center gap-3">
-            <span className="flex h-3 w-3 relative">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500" />
-            </span>
-            <h1 className="text-2xl font-black tracking-tight text-slate-900">
-              Tour de Contrôle Globale · IA Sentinelle
-            </h1>
-            <span className="rounded-full bg-indigo-50 px-3 py-0.5 text-xs font-bold text-indigo-700 border border-indigo-200">
-              Super Admin Platform
-            </span>
-          </div>
-          <p className="mt-1 text-xs text-slate-500">
-            Surveillance algorithmique continue, télémétrie des pannes, intégrité multi-tenants et détection prédictive de saturation.
-          </p>
-        </div>
-
-        <button
-          onClick={lancerScanIa}
-          disabled={scanEnCours}
-          className="flex items-center justify-center gap-2 rounded-xl bg-[#142D4E] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-[#1a3861] transition-all disabled:opacity-50"
-        >
-          <svg className={`w-4 h-4 ${scanEnCours ? 'animate-spin' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M13 10V3L4 14h7v7l9-11h-7z" />
-          </svg>
-          <span>{scanEnCours ? 'Diagnostic IA en cours…' : 'Lancer Scan IA Approfondi'}</span>
-        </button>
-      </div>
-
-      {/* Résultat du Scan IA instantané */}
-      {resultatScan && (
-        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/60 p-5 shadow-xs transition-all">
-          <div className="flex items-center justify-between pb-3 border-b border-indigo-200/60">
-            <div className="flex items-center gap-2">
-              <span className="font-extrabold text-sm text-indigo-950">Rapport Sentinelle IA Proactif</span>
-              <span className="text-[11px] text-indigo-600 font-mono">
-                Latence DB: {resultatScan.latence_db_ms}ms · {new Date(resultatScan.horodatage).toLocaleTimeString()}
-              </span>
-            </div>
-            <button
-              onClick={() => setResultatScan(null)}
-              className="text-xs font-bold text-indigo-500 hover:text-indigo-800"
-            >
-              Fermer
-            </button>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-3 mt-3">
-            {resultatScan.rapport?.map((r, i) => (
-              <div key={i} className="rounded-xl bg-white p-3 border border-indigo-100 shadow-xs">
-                <p className="text-[11px] font-bold text-slate-500">{r.titre}</p>
-                <p className="text-sm font-black text-slate-900 mt-0.5">{r.valeur}</p>
-                <p className="text-[11.5px] text-slate-600 mt-1">{r.detail}</p>
-              </div>
-            ))}
-          </div>
-          <div className="mt-3.5 pt-3 border-t border-indigo-100 text-xs text-indigo-900">
-            <span className="font-bold">Recommandations IA : </span>
-            {resultatScan.recommandations?.join(' · ')}
-          </div>
+    <div className="space-y-6 text-[#202124]">
+      {/* Toast Google-style */}
+      {toast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[9999] rounded-xl bg-[#202124] px-5 py-3 text-xs font-medium text-white shadow-xl">
+          {toast}
         </div>
       )}
 
-      {/* Cartes KPI Majeures */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Score Santé IA */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs flex items-center justify-between">
+      {/* En-tête compact aux couleurs ChapTech */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <img src="/images/logo_chaptech.png" alt="" className="h-10 w-10 rounded-xl object-contain" />
           <div>
-            <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Santé Plateforme</p>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="text-3xl font-black text-slate-900">{score}%</span>
-              <span className="text-xs font-bold capitalize text-slate-600">({statut})</span>
-            </div>
-            <p className="text-[11px] text-slate-500 mt-1">Algorithme Sentinelle continu</p>
-          </div>
-          <div className={`w-14 h-14 rounded-full border-4 flex items-center justify-center font-black text-lg ${scoreCouleur}`}>
-            {score}
+            <h1 className="text-xl font-extrabold tracking-tight text-[#142D4E]">Administration plateforme</h1>
+            <p className="text-xs text-slate-500">{compte?.nom || 'Super Administrateur'}</p>
           </div>
         </div>
-
-        {/* Base SQLite & Médias */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-          <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Base & Stockage</p>
-          <div className="flex items-baseline gap-2 mt-1">
-            <span className="text-2xl font-black text-slate-900">{data.base?.taille_formatee ?? '0 Mo'}</span>
-            <span className="text-xs text-slate-500 font-semibold">+ {data.stockage_medias?.taille_formatee ?? '0 Mo'} médias</span>
-          </div>
-          <div className="flex items-center gap-1.5 mt-2 text-[11px]">
-            <span className="inline-block w-2 h-2 rounded-full bg-emerald-500" />
-            <span className="font-semibold text-slate-600">Intégrité SQLite : {data.integrite_base ?? 'OK'}</span>
-          </div>
-        </div>
-
-        {/* Volume SaaS Global */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-          <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Tenants & Comptes</p>
-          <div className="flex items-baseline gap-2 mt-1">
-            <span className="text-2xl font-black text-slate-900">{data.statistiques?.entreprises_total ?? 0}</span>
-            <span className="text-xs text-emerald-600 font-bold">({data.statistiques?.entreprises_actives ?? 0} actives)</span>
-          </div>
-          <p className="text-[11px] text-slate-500 mt-1">
-            {data.statistiques?.comptes_total ?? 0} utilisateurs · {data.statistiques?.equipes_total ?? 0} équipes
-          </p>
-        </div>
-
-        {/* Plantages & Télémétrie */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-          <p className="text-xs font-bold text-slate-500 uppercase tracking-wider">Erreurs & Bugs Sentinelle</p>
-          <div className="flex items-baseline gap-2 mt-1">
-            <span className={`text-2xl font-black ${data.erreurs?.non_resolues_count > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
-              {data.erreurs?.non_resolues_count ?? 0}
-            </span>
-            <span className="text-xs text-slate-500 font-semibold">
-              ({data.erreurs?.occurrences_totales ?? 0} occurrences)
-            </span>
-          </div>
-          <p className="text-[11px] text-slate-500 mt-1">
-            {data.erreurs?.non_resolues_count > 0 ? 'Action requise ci-dessous' : 'Zéro plantage bloquant'}
-          </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold ${
+            statut === 'optimal'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+              : statut === 'attention'
+                ? 'border-amber-200 bg-amber-50 text-amber-700'
+                : 'border-rose-200 bg-rose-50 text-rose-700'
+          }`}>
+            <span className={`h-2 w-2 rounded-full ${statut === 'optimal' ? 'bg-emerald-500' : statut === 'attention' ? 'bg-amber-500' : 'bg-rose-500'}`} />
+            Santé {score}%
+          </span>
+          <button
+            type="button"
+            onClick={() => { sante.recharger(); entreprises.recharger(); }}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            Actualiser
+          </button>
+          <button
+            type="button"
+            onClick={() => setModalCreation(true)}
+            className="rounded-xl bg-[#142D4E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0F223C] cursor-pointer"
+          >
+            + Organisation
+          </button>
         </div>
       </div>
 
-      {/* Alertes Proactives Détectées par l'Algorithme */}
-      {data.anomalies && data.anomalies.length > 0 && (
-        <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-5 shadow-xs">
-          <div className="flex items-center gap-2 mb-3">
-            <svg className="w-5 h-5 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-            </svg>
-            <h3 className="text-sm font-extrabold text-amber-950 uppercase tracking-wide">
-              Anomalies Détectées par l&apos;Algorithme Sentinelle ({data.anomalies.length})
-            </h3>
-          </div>
-          <div className="space-y-2">
-            {data.anomalies.map((ano, idx) => (
-              <div key={idx} className="flex items-center justify-between bg-white/90 p-3 rounded-xl border border-amber-200 text-xs">
-                <div className="flex items-center gap-2">
-                  <span className={`px-2 py-0.5 rounded font-extrabold uppercase text-[10px] ${
-                    ano.gravite === 'critique' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
-                  }`}>
-                    {ano.gravite}
-                  </span>
-                  <span className="font-semibold text-slate-800">{ano.message}</span>
-                </div>
-                <span className="text-slate-400 font-mono text-[11px]">Type: {ano.type}</span>
-              </div>
+      {/* 4 indicateurs essentiels */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[
+          { cle: 'organisations', label: 'Organisations', valeur: stats.entreprises_total ?? listeEntreprises.length, ton: 'text-[#142D4E]' },
+          { cle: 'annuaire', label: 'Utilisateurs', valeur: stats.comptes_total ?? 0, ton: 'text-[#0284C7]' },
+          { cle: 'securite', label: 'Sessions actives', valeur: stats.sessions_actives ?? 0, ton: 'text-emerald-600' },
+          { cle: 'infra', label: 'Incidents', valeur: data.erreurs?.non_resolues_count ?? 0, ton: (data.erreurs?.non_resolues_count ?? 0) > 0 ? 'text-rose-600' : 'text-emerald-600' },
+        ].map((k) => (
+          <button
+            key={k.cle}
+            type="button"
+            onClick={() => setOnglet(k.cle)}
+            className={`rounded-2xl border bg-white p-4 text-left transition cursor-pointer ${onglet === k.cle ? 'border-[#0284C7] ring-2 ring-[#0284C7]/15' : 'border-slate-200 hover:border-slate-300'}`}
+          >
+            <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{k.label}</p>
+            <p className={`mt-1 text-3xl font-black ${k.ton}`}>{k.valeur}</p>
+          </button>
+        ))}
+      </div>
+
+      {/* Alertes (uniquement s'il y en a) */}
+      {Array.isArray(data.anomalies) && data.anomalies.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
+          <p className="text-xs font-bold text-amber-800">{data.anomalies.length} alerte(s) à surveiller</p>
+          <ul className="mt-1 space-y-0.5 text-xs text-amber-900">
+            {data.anomalies.slice(0, 4).map((ano, idx) => (
+              <li key={idx}>- {ano.message}</li>
             ))}
-          </div>
+          </ul>
         </div>
       )}
 
-      {/* Grille : Entreprises Clients SaaS + Télémétrie des Erreurs */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Liste des Entreprises Tenants */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900">Entreprises Clientes (Tenants)</h2>
-              <p className="text-xs text-slate-500">Isolées par base et quotas contractuels</p>
-            </div>
-            <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
-              {listeEntreprises.length} abonnés
-            </span>
+      {/* Barre d'onglets + recherche */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200">
+        <div className="flex flex-wrap items-center">
+          {[
+            { cle: 'organisations', label: 'Organisations' },
+            { cle: 'annuaire', label: 'Utilisateurs' },
+            { cle: 'securite', label: 'Sécurité' },
+            { cle: 'infra', label: 'Infrastructure' },
+            { cle: 'sentinelle', label: 'Sentinelle IA' },
+          ].map((t) => (
+            <button
+              key={t.cle}
+              type="button"
+              onClick={() => setOnglet(t.cle)}
+              className={`-mb-px border-b-2 px-4 py-2.5 text-xs font-bold transition cursor-pointer ${onglet === t.cle ? 'border-[#0284C7] text-[#0284C7]' : 'border-transparent text-slate-500 hover:text-slate-800'}`}
+            >
+              {t.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => navigate('/abonnements')}
+            className="-mb-px border-b-2 border-transparent px-4 py-2.5 text-xs font-bold text-slate-500 hover:text-slate-800 cursor-pointer"
+          >
+            Facturation
+          </button>
+        </div>
+        {onglet !== 'sentinelle' && onglet !== 'infra' && (
+          <div className="relative mb-2 w-full sm:w-72">
+            <input
+              type="text"
+              value={rechercheGlobale}
+              onChange={(e) => setRechercheGlobale(e.target.value)}
+              placeholder="Rechercher..."
+              className="w-full rounded-full border border-slate-200 bg-slate-50 px-4 py-1.5 text-xs outline-none focus:border-[#0284C7] focus:bg-white"
+            />
           </div>
+        )}
+      </div>
 
-          <div className="mt-4 flex-1 overflow-x-auto">
+      {/* Sentinelle IA */}
+      {onglet === 'sentinelle' && (
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="flex items-center justify-between bg-gradient-to-r from-[#142D4E] to-[#0284C7] px-5 py-3 text-white">
+            <div>
+              <p className="text-sm font-extrabold">Sentinelle IA</p>
+              <p className="text-[11px] text-sky-100">Demandez, elle vérifie la plateforme et répond.</p>
+            </div>
+            {sentEchanges.length > 0 && (
+              <button type="button" onClick={() => setSentEchanges([])} className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-bold hover:bg-white/25 cursor-pointer">
+                Effacer
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2 border-b border-slate-100 bg-slate-50 px-4 py-2.5">
+            {[
+              'Y a-t-il une menace de sécurité ?',
+              'Quelles organisations expirent bientôt ?',
+              'Quels sont les incidents actifs ?',
+              'Résume la santé de la plateforme',
+            ].map((ex) => (
+              <button
+                key={ex}
+                type="button"
+                onClick={() => poserQuestionSentinelle(ex)}
+                className="rounded-full border border-sky-200 bg-white px-3 py-1 text-[11px] font-semibold text-sky-800 hover:bg-sky-50 cursor-pointer"
+              >
+                {ex}
+              </button>
+            ))}
+          </div>
+          <div className="max-h-[420px] min-h-[160px] space-y-3 overflow-y-auto bg-slate-50/50 p-4">
+            {sentEchanges.length === 0 && !sentChargement && (
+              <p className="py-6 text-center text-xs text-slate-400">Posez votre première question à la Sentinelle.</p>
+            )}
+            {sentEchanges.map((m, i) =>
+              m.role === 'user' ? (
+                <div key={i} className="flex justify-end">
+                  <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-[#0284C7] px-3.5 py-2 text-xs font-medium text-white">{m.texte}</div>
+                </div>
+              ) : (
+                <div key={i} className="max-w-[92%] rounded-2xl rounded-bl-sm border border-slate-200 bg-white p-3.5">
+                  <ListeSentinelle texte={m.texte} erreur={m.erreur} />
+                </div>
+              )
+            )}
+            {sentChargement && (
+              <div className="w-fit animate-pulse rounded-2xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-sky-700">
+                La Sentinelle analyse...
+              </div>
+            )}
+          </div>
+          <form
+            onSubmit={(e) => { e.preventDefault(); poserQuestionSentinelle(); }}
+            className="flex items-center gap-2 border-t border-slate-200 bg-white p-3"
+          >
+            <input
+              value={sentQuestion}
+              onChange={(e) => setSentQuestion(e.target.value)}
+              placeholder="Ex : Quelle organisation a des connexions refusées ?"
+              className="flex-1 rounded-full border border-slate-200 bg-slate-50 px-4 py-2 text-xs outline-none focus:border-[#0284C7] focus:bg-white"
+            />
+            <button
+              type="submit"
+              disabled={sentChargement || !sentQuestion.trim()}
+              className="rounded-full bg-[#142D4E] px-4 py-2 text-xs font-bold text-white hover:bg-[#0F223C] disabled:opacity-40 cursor-pointer"
+            >
+              Envoyer
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* ONGLET 1 : ORGANISATIONS (TENANTS) */}
+      {onglet === 'organisations' && (
+        <div className="rounded-2xl border border-[#DADCE0] bg-white shadow-2xs overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E8EAED] px-5 py-4">
+            <div>
+              <h2 className="text-base font-bold text-[#202124]">Organisations enregistrées ({listeEntreprises.length})</h2>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-400 font-bold uppercase text-[10px]">
+              <thead className="bg-[#F8F9FA] text-[#5F6368] uppercase text-[10.5px] font-bold border-b border-[#E8EAED]">
                 <tr>
-                  <th className="p-2.5 rounded-l-lg">Entreprise</th>
-                  <th className="p-2.5">Statut</th>
-                  <th className="p-2.5">Quotas Équipes</th>
-                  <th className="p-2.5 rounded-r-lg text-right">Créée le</th>
+                  <th className="px-5 py-3">Organisation</th>
+                  <th className="px-4 py-3">Statut</th>
+                  <th className="px-4 py-3">Quota Équipes</th>
+                  <th className="px-4 py-3">Utilisateurs</th>
+                  <th className="px-4 py-3">Échéance</th>
+                  <th className="px-5 py-3 text-right">Actions Super Admin</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {listeEntreprises.map((ent) => (
-                  <tr key={ent.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="p-2.5 font-bold text-slate-900">
-                      <div>{ent.nom}</div>
-                      <div className="text-[10px] text-slate-400 font-normal">ID: {ent.id}</div>
+              <tbody className="divide-y divide-[#F1F3F4]">
+                {listeEntreprises.map((ent) => {
+                  const eqCount = Number(ent.equipes_count ?? 0);
+                  const quota = Math.max(1, Number(ent.limite_equipes ?? 5));
+                  const pct = Math.min(100, Math.round((eqCount / quota) * 100));
+                  return (
+                    <tr key={ent.id} className="hover:bg-[#F8F9FA] transition-colors">
+                      <td className="px-5 py-3.5">
+                        <p className="font-bold text-sm text-[#202124]">{ent.nom}</p>
+                        <p className="text-[11px] text-[#5F6368]">ID Organisation : #{ent.id}</p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase ${ETAT_STYLES[ent.etat_abonnement] || 'bg-slate-100 text-slate-700 border-slate-200'}`}>
+                          {ent.etat_abonnement}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 min-w-[150px]">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-[#3C4043] mb-1">
+                          <span>{eqCount} / {ent.limite_equipes ?? '∞'}</span>
+                          <span>{pct}%</span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-[#E8EAED] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${pct >= 90 ? 'bg-[#D93025]' : 'bg-[#0284C7]'}`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5 font-semibold text-[#3C4043]">
+                        {ent.comptes_count ?? 0} compte(s)
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-[#5F6368]">
+                        {ent.fin_abonnement ? String(ent.fin_abonnement).slice(0, 10) : 'Non définie'}
+                      </td>
+                      <td className="px-5 py-3.5 text-right space-x-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => ouvrirEditEnt(ent)}
+                          className="rounded-lg border border-[#DADCE0] bg-white px-3 py-1.5 text-xs font-semibold text-[#3C4043] hover:bg-[#F1F3F4] cursor-pointer"
+                        >
+                          Gérer / Code Admin
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => ouvrirConsoleEntreprise(ent)}
+                          className="rounded-lg bg-[#0284C7] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0369A1] cursor-pointer"
+                        >
+                          Ouvrir Console
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {listeEntreprises.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-5 py-8 text-center text-xs text-[#5F6368]">
+                      Aucune organisation ne correspond à cette recherche.
                     </td>
-                    <td className="p-2.5">
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-                        ent.etat_abonnement === 'actif' ? 'bg-emerald-100 text-emerald-800' :
-                        ent.etat_abonnement === 'essai' ? 'bg-sky-100 text-sky-800' : 'bg-slate-100 text-slate-700'
-                      }`}>
-                        {ent.etat_abonnement}
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ONGLET 2 : ANNUAIRE GLOBAL UTILISATEURS */}
+      {onglet === 'annuaire' && (
+        <div className="rounded-2xl border border-[#DADCE0] bg-white shadow-2xs overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E8EAED] px-5 py-4">
+            <div>
+              <h2 className="text-base font-bold text-[#202124]">Annuaire global des comptes ({annuaireFiltre.length})</h2>
+            </div>
+            <select
+              value={filtreRoleAnnuaire}
+              onChange={(e) => setFiltreRoleAnnuaire(e.target.value)}
+              className="rounded-lg border border-[#DADCE0] bg-white px-3 py-1.5 text-xs font-semibold text-[#3C4043] outline-none focus:border-[#0284C7]"
+            >
+              <option value="">Tous les rôles</option>
+              {Object.entries(ROLE_LABELS).map(([k, lbl]) => (
+                <option key={k} value={k}>{lbl}</option>
+              ))}
+            </select>
+          </div>
+          <div className="overflow-x-auto max-h-[540px]">
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-[#F8F9FA] text-[#5F6368] uppercase text-[10.5px] font-bold border-b border-[#E8EAED]">
+                <tr>
+                  <th className="px-5 py-3">Utilisateur</th>
+                  <th className="px-4 py-3">Identifiant</th>
+                  <th className="px-4 py-3">Rôle</th>
+                  <th className="px-4 py-3">Organisation</th>
+                  <th className="px-4 py-3">Équipe</th>
+                  <th className="px-5 py-3 text-right">Statut</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F1F3F4]">
+                {annuaireFiltre.map((u) => (
+                  <tr key={u.id} className="hover:bg-[#F8F9FA]">
+                    <td className="px-5 py-3 font-semibold text-[#202124]">{u.nom}</td>
+                    <td className="px-4 py-3 font-mono text-[#0369A1]">{u.identifiant}</td>
+                    <td className="px-4 py-3">
+                      <span className="rounded-md bg-[#E0F2FE] px-2 py-0.5 text-[11px] font-semibold text-[#0369A1]">
+                        {ROLE_LABELS[u.role] || u.role}
                       </span>
                     </td>
-                    <td className="p-2.5 font-semibold text-slate-700">
-                      {ent.equipes_count ?? 0} / {ent.limite_equipes ?? 'Illimité'}
-                    </td>
-                    <td className="p-2.5 text-right text-slate-400 font-mono text-[11px]">
-                      {ent.created_at ? new Date(ent.created_at).toLocaleDateString() : 'N/A'}
+                    <td className="px-4 py-3 text-[#3C4043]">{u.entreprise_nom}</td>
+                    <td className="px-4 py-3 text-[#5F6368]">{u.equipe_nom || '—'}</td>
+                    <td className="px-5 py-3 text-right">
+                      <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${u.actif ? 'bg-[#E6F4EA] text-[#137333]' : 'bg-[#F1F3F4] text-[#5F6368]'}`}>
+                        {u.actif ? 'Actif' : 'Désactivé'}
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -262,63 +612,352 @@ export default function SuperAdminDashboard() {
             </table>
           </div>
         </div>
+      )}
 
-        {/* Télémétrie des Erreurs et Bugs Remontés */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col">
-          <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-            <div>
-              <h2 className="text-base font-extrabold text-slate-900">Journal des Erreurs Sentinelle</h2>
-              <p className="text-xs text-slate-500">Traçage des plantages clients (Mobile & Web)</p>
-            </div>
-            <span className="rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-1 text-xs font-bold text-rose-700">
-              {data.erreurs?.non_resolues_count ?? 0} non résolue(s)
-            </span>
-          </div>
-
-          <div className="mt-4 flex-1 space-y-3 overflow-y-auto max-h-[380px] pr-1">
-            {(!data.erreurs?.liste || data.erreurs.liste.length === 0) ? (
-              <div className="flex flex-col items-center justify-center py-12 text-slate-400 text-center">
-                <svg className="w-10 h-10 text-emerald-400 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <p className="text-xs font-bold text-slate-600">Aucun bug actif sur la plateforme</p>
-                <p className="text-[11px] text-slate-400 mt-0.5">Toutes les sondes clients fonctionnent normalement.</p>
+      {/* ONGLET 3 : SÉCURITÉ, SESSIONS ACTIVES & AUDIT */}
+      {onglet === 'securite' && (
+        <div className="space-y-5">
+          <div className="grid gap-5 lg:grid-cols-3">
+            {/* Sessions actives avec révocation 1-clic */}
+            <div className="lg:col-span-2 rounded-2xl border border-[#DADCE0] bg-white shadow-2xs overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[#E8EAED] px-5 py-4">
+                <div>
+                  <h2 className="text-base font-bold text-[#202124]">Sessions & Appareils connectés ({sessionsList.length})</h2>
+                </div>
               </div>
-            ) : (
-              data.erreurs.liste.map((err) => (
-                <div key={err.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs space-y-1.5 hover:border-slate-300 transition-colors">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="rounded bg-[#142D4E] text-white px-1.5 py-0.5 font-bold text-[10px] uppercase font-mono">
-                        {err.source}
-                      </span>
-                      <span className="font-extrabold text-slate-800 truncate max-w-[240px]">
-                        {err.message}
-                      </span>
+              <div className="divide-y divide-[#F1F3F4] max-h-[380px] overflow-y-auto">
+                {sessionsList.map((s) => (
+                  <div key={s.id} className="flex items-center justify-between gap-3 px-5 py-3 text-xs hover:bg-[#F8F9FA]">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#202124]">
+                        {s.compte_nom} <span className="font-mono text-[#0369A1]">({s.identifiant})</span>
+                      </p>
+                      <p className="text-[11px] text-[#5F6368] truncate">
+                        {ROLE_LABELS[s.role] || s.role} · {s.entreprise_nom} · {s.appareil}
+                      </p>
                     </div>
                     <button
-                      onClick={() => marquerResolu(err.id)}
-                      className="rounded-lg bg-white border border-slate-200 px-2 py-1 text-[10.5px] font-bold text-slate-600 hover:text-emerald-600 hover:border-emerald-300 shadow-2xs"
-                      title="Marquer comme résolu"
+                      type="button"
+                      onClick={() => revoquerSession(s.id)}
+                      className="shrink-0 rounded-lg border border-[#FAD2CF] bg-[#FCE8E6] px-2.5 py-1 text-[11px] font-semibold text-[#C5221F] hover:bg-[#FAD2CF] cursor-pointer"
                     >
-                      Résolu ✓
+                      Déconnecter
                     </button>
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
-                    <span>Occurrences: <strong className="text-slate-800">{err.occurrences}</strong></span>
-                    <span>Dernière: {new Date(err.derniere_fois).toLocaleString()}</span>
-                  </div>
-                  {err.route && (
-                    <div className="text-[10px] text-slate-400 truncate">
-                      Route : {err.route}
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
+                ))}
+                {sessionsList.length === 0 && (
+                  <p className="p-6 text-center text-xs text-[#5F6368]">Aucune session active.</p>
+                )}
+              </div>
+            </div>
+
+            {/* Mot de passe Maître Super Admin */}
+            <form onSubmit={changerMotDePasseSa} className="rounded-2xl border border-[#DADCE0] bg-white p-5 shadow-2xs space-y-4">
+              <div>
+                <h2 className="text-base font-bold text-[#202124]">Sécurité Super Admin</h2>
+                <p className="text-xs text-[#5F6368] mt-0.5">
+                  Renouvelez votre mot de passe maître plateforme ({compte?.identifiant}).
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#3C4043] mb-1">Nouveau mot de passe maître</label>
+                <input
+                  type="password"
+                  minLength={6}
+                  required
+                  value={nouveauMdpSa}
+                  onChange={(e) => setNouveauMdpSa(e.target.value)}
+                  placeholder="Minimum 6 caractères"
+                  className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={mdpSaEnvoi}
+                className="w-full rounded-xl bg-[#0284C7] py-2.5 text-xs font-semibold text-white hover:bg-[#0369A1] disabled:opacity-50 cursor-pointer"
+              >
+                {mdpSaEnvoi ? 'Mise à jour...' : 'Enregistrer le mot de passe'}
+              </button>
+            </form>
+          </div>
+
+          {/* Journal d'Audit Cross-Tenant */}
+          <div className="rounded-2xl border border-[#DADCE0] bg-white shadow-2xs overflow-hidden">
+            <div className="border-b border-[#E8EAED] px-5 py-3.5">
+              <h2 className="text-sm font-bold text-[#202124]">Journal d&apos;audit global (30 derniers événements)</h2>
+            </div>
+            <div className="overflow-x-auto max-h-[320px]">
+              <table className="w-full text-left text-xs">
+                <thead className="sticky top-0 bg-[#F8F9FA] text-[#5F6368] uppercase text-[10px] font-bold border-b border-[#E8EAED]">
+                  <tr>
+                    <th className="px-5 py-2.5">Date</th>
+                    <th className="px-4 py-2.5">Action</th>
+                    <th className="px-4 py-2.5">Acteur</th>
+                    <th className="px-4 py-2.5">Organisation</th>
+                    <th className="px-5 py-2.5">Cible / IP</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1F3F4]">
+                  {auditList.map((a) => (
+                    <tr key={a.id} className="hover:bg-[#F8F9FA]">
+                      <td className="px-5 py-2 font-mono text-[11px] text-[#5F6368]">{a.created_at ? new Date(a.created_at).toLocaleString('fr-FR') : '-'}</td>
+                      <td className="px-4 py-2 font-semibold text-[#0369A1]">{a.action}</td>
+                      <td className="px-4 py-2 text-[#202124]">{a.acteur}</td>
+                      <td className="px-4 py-2 text-[#3C4043]">{a.entreprise}</td>
+                      <td className="px-5 py-2 font-mono text-[11px] text-[#5F6368]">{a.cible} {a.ip ? `(${a.ip})` : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
-      </div>
+      )}
+
+      {/* ONGLET 4 : INFRASTRUCTURE & SENTINELLE IA */}
+      {onglet === 'infra' && (
+        <div className="space-y-5">
+          {resultatScan && (
+            <div className="rounded-2xl border border-[#BAE6FD] bg-[#E0F2FE]/60 p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-[#0369A1]">
+                  Rapport Diagnostic Sentinelle · Latence {resultatScan.latence_db_ms} ms
+                </span>
+                <button type="button" onClick={() => setResultatScan(null)} className="text-xs font-semibold text-[#0369A1] hover:underline">
+                  Fermer
+                </button>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                {resultatScan.rapport?.map((r, i) => (
+                  <div key={i} className="rounded-xl border border-[#BAE6FD] bg-white p-3.5">
+                    <p className="text-[11px] font-bold text-[#5F6368]">{r.titre}</p>
+                    <p className="text-base font-bold text-[#202124] mt-0.5">{r.valeur}</p>
+                    <p className="text-xs text-[#5F6368] mt-1">{r.detail}</p>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-[#0369A1]">
+                <strong>Recommandations :</strong> {resultatScan.recommandations?.join(' · ')}
+              </p>
+            </div>
+          )}
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-2xl border border-[#DADCE0] bg-white p-4">
+              <p className="text-[11px] font-bold uppercase text-[#5F6368]">Stockage Données</p>
+              <p className="mt-1 text-2xl font-bold text-[#202124]">{data.base?.taille_formatee ?? '0 Mo'}</p>
+              <p className="text-xs text-[#137333] mt-1 font-medium">Intégrité : {data.integrite_base ?? 'Conforme'}</p>
+            </div>
+            <div className="rounded-2xl border border-[#DADCE0] bg-white p-4">
+              <p className="text-[11px] font-bold uppercase text-[#5F6368]">Médias & Vocaux</p>
+              <p className="mt-1 text-2xl font-bold text-[#202124]">{data.stockage_medias?.taille_formatee ?? '0 Mo'}</p>
+              <p className="text-xs text-[#5F6368] mt-1">Photos chantiers & notes audio</p>
+            </div>
+            <div className="rounded-2xl border border-[#DADCE0] bg-white p-4">
+              <p className="text-[11px] font-bold uppercase text-[#5F6368]">Disque Serveur Libre</p>
+              <p className="mt-1 text-2xl font-bold text-[#202124]">
+                {data.serveur?.disque_libre_go != null ? `${data.serveur.disque_libre_go} Go` : 'OK'}
+              </p>
+              <p className="text-xs text-[#5F6368] mt-1">Moteur PHP {data.serveur?.php_version || '8.4'}</p>
+            </div>
+            <div className="rounded-2xl border border-[#DADCE0] bg-white p-4">
+              <p className="text-[11px] font-bold uppercase text-[#5F6368]">Incidents Applicatifs</p>
+              <p className={`mt-1 text-2xl font-bold ${data.erreurs?.non_resolues_count > 0 ? 'text-[#C5221F]' : 'text-[#137333]'}`}>
+                {data.erreurs?.non_resolues_count ?? 0}
+              </p>
+              <p className="text-xs text-[#5F6368] mt-1">{data.erreurs?.occurrences_totales ?? 0} occurrence(s)</p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-[#DADCE0] bg-white shadow-2xs overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#E8EAED] px-5 py-3.5">
+              <div>
+                <h2 className="text-sm font-bold text-[#202124]">Télémétrie & Journal d&apos;incidents Mobile/Web</h2>
+                <p className="text-xs text-[#5F6368]">Erreurs remontées automatiquement par les terminaux.</p>
+              </div>
+              {(data.erreurs?.non_resolues_count ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={resoudreTout}
+                  className="rounded-lg bg-[#E6F4EA] border border-[#CEEAD6] px-3 py-1.5 text-xs font-semibold text-[#137333] hover:bg-[#CEEAD6] cursor-pointer"
+                >
+                  Tout marquer résolu
+                </button>
+              )}
+            </div>
+            <div className="divide-y divide-[#F1F3F4] max-h-[340px] overflow-y-auto">
+              {(!data.erreurs?.liste || data.erreurs.liste.length === 0) ? (
+                <p className="p-8 text-center text-xs font-medium text-[#137333]">
+                  Aucun incident actif — toutes les applications fonctionnent nominalement.
+                </p>
+              ) : (
+                data.erreurs.liste.map((err) => (
+                  <div key={err.id} className="flex items-center justify-between gap-3 px-5 py-3 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-bold text-[#202124] truncate">
+                        <span className="rounded bg-[#202124] px-1.5 py-0.5 text-[10px] font-mono text-white mr-2">{err.source}</span>
+                        {err.message}
+                      </p>
+                      <p className="text-[11px] text-[#5F6368] mt-0.5 font-mono">
+                        {err.occurrences} occurrence(s) · {new Date(err.derniere_fois).toLocaleString('fr-FR')} {err.route ? `· ${err.route}` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => marquerResolu(err.id)}
+                      className="shrink-0 rounded-lg border border-[#DADCE0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#3C4043] hover:border-[#137333] hover:text-[#137333] cursor-pointer"
+                    >
+                      Résolu
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CRÉATION ORGANISATION */}
+      {modalCreation && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form onSubmit={soumettreCreationOrg} className="w-full max-w-lg rounded-2xl border border-[#DADCE0] bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E8EAED] pb-3">
+              <h3 className="text-base font-bold text-[#202124]">Nouvelle organisation client</h3>
+              <button type="button" onClick={() => setModalCreation(false)} className="text-[#5F6368] hover:text-[#202124] font-bold text-lg">&times;</button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-[#3C4043] mb-1">Nom de l&apos;organisation *</label>
+                <input required value={creationForm.nom} onChange={(e) => setCreationForm({ ...creationForm, nom: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#3C4043] mb-1">Statut *</label>
+                <select value={creationForm.etat_abonnement} onChange={(e) => setCreationForm({ ...creationForm, etat_abonnement: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]">
+                  <option value="actif">Actif</option>
+                  <option value="essai">Essai</option>
+                  <option value="lecture_seule">Lecture seule</option>
+                  <option value="suspendu">Suspendu</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-[#3C4043] mb-1">Limite équipes *</label>
+                <input type="number" min={1} required value={creationForm.limite_equipes} onChange={(e) => setCreationForm({ ...creationForm, limite_equipes: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#3C4043] mb-1">Admin — Identifiant *</label>
+                <input required value={creationForm.admin_identifiant} onChange={(e) => setCreationForm({ ...creationForm, admin_identifiant: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#3C4043] mb-1">Admin — Nom complet *</label>
+                <input required value={creationForm.admin_nom} onChange={(e) => setCreationForm({ ...creationForm, admin_nom: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-[#3C4043] mb-1">Admin — Mot de passe initial *</label>
+                <input type="text" required minLength={4} value={creationForm.admin_password} onChange={(e) => setCreationForm({ ...creationForm, admin_password: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" placeholder="Minimum 4 caractères" />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setModalCreation(false)} className="rounded-lg border border-[#DADCE0] px-4 py-2 text-xs font-semibold text-[#3C4043]">Annuler</button>
+              <button type="submit" disabled={creationEnvoi} className="rounded-lg bg-[#0284C7] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0369A1] disabled:opacity-50">
+                {creationEnvoi ? 'Création...' : 'Créer l\'organisation'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODAL ÉDITION ORGANISATION + RÉINIT CODE ADMIN */}
+      {modalEditEnt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form onSubmit={soumettreEditEnt} className="w-full max-w-lg rounded-2xl border border-[#DADCE0] bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E8EAED] pb-3">
+              <h3 className="text-base font-bold text-[#202124]">Paramètres — {modalEditEnt.nom}</h3>
+              <button type="button" onClick={() => setModalEditEnt(null)} className="text-[#5F6368] hover:text-[#202124] font-bold text-lg">&times;</button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 text-xs">
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-[#3C4043] mb-1">Nom de l&apos;organisation</label>
+                <input required value={editEntForm.nom} onChange={(e) => setEditEntForm({ ...editEntForm, nom: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#3C4043] mb-1">Statut abonnement</label>
+                <select value={editEntForm.etat_abonnement} onChange={(e) => setEditEntForm({ ...editEntForm, etat_abonnement: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]">
+                  <option value="actif">Actif</option>
+                  <option value="essai">Essai</option>
+                  <option value="lecture_seule">Lecture seule</option>
+                  <option value="suspendu">Suspendu</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-[#3C4043] mb-1">Échéance</label>
+                <input type="date" value={editEntForm.fin_abonnement} onChange={(e) => setEditEntForm({ ...editEntForm, fin_abonnement: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
+              </div>
+              <div>
+                <label className="block font-semibold text-[#3C4043] mb-1">Quota équipes max</label>
+                <input type="number" min={1} required value={editEntForm.limite_equipes} onChange={(e) => setEditEntForm({ ...editEntForm, limite_equipes: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
+              </div>
+              <div className="flex items-center gap-2 pt-5">
+                <input id="epi_ob" type="checkbox" checked={editEntForm.epi_obligatoire} onChange={(e) => setEditEntForm({ ...editEntForm, epi_obligatoire: e.target.checked })} />
+                <label htmlFor="epi_ob" className="font-semibold text-[#3C4043]">EPI matin obligatoire</label>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-[#3C4043] mb-1">Nouveau code / mot de passe Administrateur (optionnel)</label>
+                <input type="text" value={editEntForm.admin_password} onChange={(e) => setEditEntForm({ ...editEntForm, admin_password: e.target.value })} placeholder="Laisser vide pour ne pas modifier" className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setModalEditEnt(null)} className="rounded-lg border border-[#DADCE0] px-4 py-2 text-xs font-semibold text-[#3C4043]">Annuler</button>
+              <button type="submit" disabled={editEntEnvoi} className="rounded-lg bg-[#0284C7] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0369A1] disabled:opacity-50">
+                {editEntEnvoi ? 'Enregistrement...' : 'Enregistrer'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+
+function ListeSentinelle({ texte, erreur }) {
+  const brut = String(texte || '')
+    .replace(/\*\*/g, '')
+    .replace(/([.:;!?)])\s+(?=\d{1,2}[.)]\s+\S)/g, '$1\n')
+    .replace(/:\s+(?=-\s+\S)/g, ':\n');
+  const blocs = [];
+  let cur = null;
+  brut.split('\n').forEach((ligne) => {
+    const l = ligne.trim();
+    if (!l) { cur = null; return; }
+    const num = l.match(/^(\d{1,2})[.)]\s+(.*)$/);
+    const puce = l.match(/^[-\u2022*]\s+(.*)$/);
+    if (num || puce) {
+      const type = num ? 'ol' : 'ul';
+      if (!cur || cur.type !== type) { cur = { type, items: [] }; blocs.push(cur); }
+      cur.items.push({ n: num ? num[1] : null, t: num ? num[2] : puce[1] });
+    } else {
+      cur = null;
+      blocs.push({ type: 'p', t: l });
+    }
+  });
+  return (
+    <div className={`space-y-2 text-xs leading-relaxed ${erreur ? 'font-semibold text-rose-700' : 'text-slate-800'}`}>
+      {blocs.map((b, i) =>
+        b.type === 'p' ? (
+          <p key={i}>{b.t}</p>
+        ) : (
+          <ul key={i} className="space-y-1.5">
+            {b.items.map((it, j) => (
+              <li key={j} className="flex gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
+                <span className={`shrink-0 font-extrabold ${b.type === 'ol' ? 'text-[#0284C7]' : 'text-[#142D4E]'}`}>
+                  {b.type === 'ol' ? `${it.n}.` : '\u2022'}
+                </span>
+                <span className="min-w-0 break-words">{it.t}</span>
+              </li>
+            ))}
+          </ul>
+        )
+      )}
     </div>
   );
 }

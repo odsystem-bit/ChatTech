@@ -9,6 +9,7 @@ use App\Models\Intervention;
 use App\Models\Ville;
 use App\Support\Tenant\Tenant;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class DispatchingController extends Controller
@@ -28,14 +29,20 @@ class DispatchingController extends Controller
             $villeId = $compte->ville_id;
         }
 
-        // Dossiers du jour
+        // Dossiers du jour et dossiers activement en cours sur le terrain
         $dossiersQuery = Intervention::with([
             'ville:id,nom,code',
             'equipe:id,nom,chef_compte_id',
             'equipe.chef:id,nom',
             'dispatchePar:id,nom',
         ])
-        ->whereDate('date_dossier', $date);
+        ->where(function ($q) use ($date) {
+            $q->whereDate('date_dossier', $date)
+              ->orWhere(function ($q2) {
+                  $q2->whereIn('statut', ['en_cours', 'planifie'])
+                     ->orWhereIn('etape_terrain', ['accepte', 'en_route', 'sur_place']);
+              });
+        });
 
         if ($villeId) {
             $dossiersQuery->where('ville_id', $villeId);
@@ -44,6 +51,9 @@ class DispatchingController extends Controller
         $tousDossiers = $dossiersQuery->get();
         $aDispatcher = $tousDossiers->where('statut_distribution', 'a_dispatcher')->values();
         $dispatches = $tousDossiers->where('statut_distribution', '!=', 'a_dispatcher')->values();
+        $enCoursTerrain = $tousDossiers->filter(function ($d) {
+            return $d->statut === 'en_cours' || in_array($d->etape_terrain, ['accepte', 'en_route', 'sur_place']);
+        })->values();
 
         // Équipes disponibles de la ville (ou toutes si de base)
         $equipesQuery = Equipe::with('chef:id,nom')
@@ -55,7 +65,11 @@ class DispatchingController extends Controller
 
         $equipes = $equipesQuery->get()->map(function ($eq) use ($date) {
             $charge = Intervention::where('equipe_id', $eq->id)
-                ->whereDate('date_dossier', $date)
+                ->where(function ($q) use ($date) {
+                    $q->whereDate('date_dossier', $date)
+                      ->orWhereIn('statut', ['en_cours', 'planifie'])
+                      ->orWhereIn('etape_terrain', ['accepte', 'en_route', 'sur_place']);
+                })
                 ->where('statut_distribution', '!=', 'non_traite')
                 ->count();
 
@@ -74,9 +88,13 @@ class DispatchingController extends Controller
             'equipe:id,nom',
             'equipe.chef:id,nom',
         ])
-        ->whereDate('date_dossier', '<', $date)
+        ->where(function ($q) use ($date) {
+            $q->whereDate('date_dossier', '<', $date)
+              ->orWhereNull('date_dossier');
+        })
         ->whereNotIn('statut_distribution', ['termine'])
-        ->orderBy('date_dossier', 'desc');
+        ->whereNotIn('statut', ['termine', 'annule'])
+        ->orderBy('created_at', 'desc');
 
         if ($villeId) {
             $anterieursQuery->where('ville_id', $villeId);
@@ -89,11 +107,13 @@ class DispatchingController extends Controller
             'ville_id' => $villeId ? (int) $villeId : null,
             'a_dispatcher' => $aDispatcher,
             'dispatches' => $dispatches,
+            'en_cours_terrain' => $enCoursTerrain,
             'equipes' => $equipes,
             'anterieurs_non_termines' => $anterieurs,
             'totaux' => [
                 'a_dispatcher' => $aDispatcher->count(),
                 'dispatches' => $dispatches->count(),
+                'en_cours' => $enCoursTerrain->count(),
                 'anterieurs' => $anterieurs->count(),
             ],
         ]);
@@ -136,6 +156,18 @@ class DispatchingController extends Controller
             'dispatche_par' => $compte->id,
             'dispatche_le' => now(),
         ]);
+        $this->syncFibreTrackDispatch($dossier, $equipe, false);
+
+        // Notifier immédiatement les membres de l'équipe par notification push sonore
+        try {
+            $membres = \App\Models\Compte::withoutGlobalScopes()
+                ->where('equipe_id', $equipe->id)
+                ->where('actif', true)
+                ->get();
+            \App\Services\NotificationPushService::notifierDossierAssigne($membres, $dossier);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning("[Dispatching] Erreur notification push: " . $e->getMessage());
+        }
 
         AuditLog::ecrire('dispatching_dossier', 'intervention', $dossier->id, [
             'equipe' => $equipe->nom,
@@ -178,16 +210,30 @@ class DispatchingController extends Controller
             'equipe_id' => $equipe->id,
             'chef_nom' => $equipe->chef?->nom,
             'statut_distribution' => 'dispatche',
+            'statut' => 'en_attente',
+            'etape_terrain' => 'a_faire',
+            'accepte_a' => null,
+            'en_route_a' => null,
+            'sur_place_a' => null,
+            'cloture_a' => null,
             'dispatche_par' => $compte->id,
             'dispatche_le' => now(),
+            'date_dossier' => now()->toDateString(),
         ];
 
-        // Si le dossier venait d'une date passée et qu'on le reprogramme pour aujourd'hui
-        if (!empty($data['reprogrammer_aujourdhui'])) {
-            $champs['date_dossier'] = now()->toDateString();
-        }
-
         $dossier->update($champs);
+        $this->syncFibreTrackDispatch($dossier, $equipe, true);
+
+        // Notifier immédiatement les membres de l'équipe réassignée par notification push
+        try {
+            $membres = \App\Models\Compte::withoutGlobalScopes()
+                ->where('equipe_id', $equipe->id)
+                ->where('actif', true)
+                ->get();
+            \App\Services\NotificationPushService::notifierDossierAssigne($membres, $dossier);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning("[Dispatching] Erreur notification push: " . $e->getMessage());
+        }
 
         AuditLog::ecrire('reassignation_dossier', 'intervention', $dossier->id, [
             'nouvelle_equipe' => $equipe->nom,
@@ -195,6 +241,39 @@ class DispatchingController extends Controller
         ]);
 
         return response()->json($dossier->load('equipe:id,nom', 'equipe.chef:id,nom', 'ville:id,nom'));
+    }
+
+    /**
+     * POST /api/v1/dispatching/{id}/retirer — retire l'affectation d'un dossier (repasse à dispatcher).
+     */
+    public function retirer(Request $request, string $id)
+    {
+        $compte = Tenant::compte();
+        $dossier = Intervention::findOrFail($id);
+
+        if (!$compte->peutAgirSurVille($dossier->ville_id)) {
+            return response()->json(['error' => 'Dossier hors de votre ville d\'affectation'], 403);
+        }
+
+        $dossier->update([
+            'equipe_id' => null,
+            'chef_nom' => null,
+            'statut_distribution' => 'a_dispatcher',
+            'statut' => 'en_attente',
+            'etape_terrain' => 'a_faire',
+            'accepte_a' => null,
+            'en_route_a' => null,
+            'sur_place_a' => null,
+            'cloture_a' => null,
+        ]);
+        $this->syncFibreTrackDispatch($dossier, null, true);
+
+        AuditLog::ecrire('retrait_dossier', 'intervention', $dossier->id, [
+            'client' => $dossier->client_nom,
+            'superviseur' => $compte->nom,
+        ]);
+
+        return response()->json($dossier->load('ville:id,nom'));
     }
 
     /**
@@ -320,6 +399,7 @@ class DispatchingController extends Controller
                     'dispatche_par' => $compte->id,
                     'dispatche_le' => now(),
                 ]);
+                $this->syncFibreTrackDispatch($d, $meilleureEquipe, false);
 
                 $charges[$meilleureEquipe->id]++;
                 $repartition[$meilleureEquipe->id]['dossiers_assignes']++;
@@ -346,5 +426,55 @@ class DispatchingController extends Controller
             'dispatches_count' => $totalAssignes,
             'repartition' => array_values($repartition),
         ]);
+    }
+
+    private function syncFibreTrackDispatch(Intervention $dossier, ?Equipe $equipe, bool $resetProgress = false): void
+    {
+        try {
+            $pdo = DB::connection()->getPdo();
+            $newTeamId = $equipe
+                ? (((int)$equipe->id === 1) ? 'team_telecom_btp_001' : ('ct_team_' . $equipe->id))
+                : '__unassigned__';
+            $newTeamName = $equipe ? $equipe->nom : '';
+            $now = date('Y-m-d H:i:s');
+            $today = date('Y-m-d');
+
+            $ex = $pdo->prepare('SELECT team_id FROM interventions WHERE id = ? LIMIT 1');
+            $ex->execute([$dossier->id]);
+            $oldTeamId = $ex->fetchColumn();
+
+            if ($oldTeamId && $oldTeamId !== $newTeamId) {
+                $pdo->prepare('INSERT INTO deleted_interventions (id, team_id, deleted_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE deleted_at = VALUES(deleted_at)')
+                    ->execute([$dossier->id, $oldTeamId, $now]);
+            }
+
+            if ($ex->rowCount() > 0 || $oldTeamId !== false) {
+                if ($resetProgress) {
+                    $pdo->prepare("UPDATE interventions SET team_id = ?, nom_equipe = ?, statut = 'en_attente', etape_terrain = 'a_faire', accepte_a = NULL, en_route_a = NULL, sur_place_a = NULL, cloture_a = NULL, date = ?, tournee_du_jour = ?, modifie_le = ? WHERE id = ?")
+                        ->execute([$newTeamId, $newTeamName, $now, $today, $now, $dossier->id]);
+                } else {
+                    $pdo->prepare('UPDATE interventions SET team_id = ?, nom_equipe = ?, date = ?, tournee_du_jour = ?, modifie_le = ? WHERE id = ?')
+                        ->execute([$newTeamId, $newTeamName, $now, $today, $now, $dossier->id]);
+                }
+            } else {
+                $pdo->prepare("INSERT INTO interventions (id, team_id, date, statut, etape_terrain, nom_technicien, nom_equipe, nom_client, nom_dossier, telephone_ligne, mobile, adresse_zone, msan, fat_ref, tournee_du_jour, modifie_le) VALUES (?, ?, ?, 'en_attente', 'a_faire', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                    ->execute([
+                        $dossier->id,
+                        $newTeamId,
+                        $now,
+                        $equipe?->chef?->nom ?? '',
+                        $newTeamName,
+                        $dossier->client_nom ?: 'Client',
+                        $dossier->client_nom ?: 'Client',
+                        $dossier->client_tel ?? '',
+                        $dossier->mobile ?? '',
+                        $dossier->adresse ?? '',
+                        $dossier->msan ?? '',
+                        $dossier->fat_ref ?? '',
+                        $today,
+                        $now,
+                    ]);
+            }
+        } catch (\Throwable $e) {}
     }
 }

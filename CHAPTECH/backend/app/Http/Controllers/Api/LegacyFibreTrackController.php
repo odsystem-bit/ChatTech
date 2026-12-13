@@ -92,6 +92,9 @@ class LegacyFibreTrackController extends Controller
                     'force_update' => false,
                 ]);
 
+            case 'save_fcm_token':
+                return $this->saveFcmToken($request);
+
             default:
                 return response()->json(['error' => "Action non reconnue : {$action}"], 400);
         }
@@ -122,32 +125,10 @@ class LegacyFibreTrackController extends Controller
             $compte = Compte::withoutGlobalScopes()->where('identifiant', $code)->first();
         }
 
-        if (!$compte) {
-            // Création automatique si nouveau compte technicien
-            $compte = Compte::withoutGlobalScopes()->create([
-                'entreprise_id' => 1,
-                'ville_id' => 3,
-                'equipe_id' => 3,
-                'nom' => "Technicien {$code}",
-                'identifiant' => "tech_{$code}",
-                'password_hash' => password_hash($code, PASSWORD_BCRYPT),
-                'role' => 'technicien',
-                'actif' => true,
-            ]);
-
-            // Adhésion automatique aux canaux de l'entreprise
-            try {
-                $entrepriseConvs = \App\Models\Conversation::withoutGlobalScopes()->where('entreprise_id', 1)->get();
-                foreach ($entrepriseConvs as $cv) {
-                    if ($cv->type === 'entreprise' || ($cv->type === 'ville' && $cv->ville_id == 3) || ($cv->type === 'equipe' && $cv->equipe_id == 3)) {
-                        \App\Models\ConversationMembre::firstOrCreate([
-                            'entreprise_id' => 1,
-                            'conversation_id' => $cv->id,
-                            'compte_id' => $compte->id,
-                        ]);
-                    }
-                }
-            } catch (\Throwable $e) {}
+        if (!$compte || !$compte->actif) {
+            return response()->json([
+                'error' => 'Code technicien invalide ou compte désactivé. Demandez un compte à votre administrateur.',
+            ], 401);
         }
 
         $plainToken = Str::random(64);
@@ -169,6 +150,42 @@ class LegacyFibreTrackController extends Controller
             'team_id' => 'team_telecom_btp_001',
             'nom_equipe' => 'TELECOM BTP Services',
             'token' => $plainToken,
+        ]);
+    }
+
+    private function saveFcmToken(Request $request)
+    {
+        [$compte, $equipe] = $this->resolveCompteAndEquipe($request);
+        if (!$compte) {
+            $userCode = $request->input('user_code') ?? $request->query('user_code');
+            if ($userCode) {
+                $codeMap = ['9999' => 'admin', '4040' => 'rodolfo', '1010' => 'stanislas', '6060' => 'steve', '8080' => 'harold', '5050' => 'roldy'];
+                $ident = $codeMap[$userCode] ?? null;
+                if ($ident) {
+                    $compte = Compte::withoutGlobalScopes()->where('identifiant', $ident)->first();
+                }
+            }
+        }
+
+        if (!$compte) {
+            return response()->json(['error' => 'Non authentifié'], 401);
+        }
+
+        $fcmToken = $request->input('fcm_token');
+        if (!$fcmToken) {
+            return response()->json(['error' => 'fcm_token requis'], 422);
+        }
+
+        $compte->update([
+            'fcm_token' => $fcmToken,
+            'fcm_platform' => $request->input('fcm_platform', 'android'),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Token FCM enregistré avec succès pour les alertes push',
+            'compte_id' => $compte->id,
+            'identifiant' => $compte->identifiant,
         ]);
     }
 
@@ -346,18 +363,27 @@ class LegacyFibreTrackController extends Controller
             ? substr((string)$d['tournee_du_jour'], 0, 10)
             : (!empty($d['date']) ? date('Y-m-d', strtotime($d['date'])) : date('Y-m-d'));
 
-        $villeId = 1;
+        $existingIntv = Intervention::withoutGlobalScopes()->find($id);
+
         $adr = strtolower($d['adresse_zone'] ?? $d['adresse'] ?? '');
-        if (str_contains($adr, 'cotonou')) $villeId = 2;
-        elseif (str_contains($adr, 'porto')) $villeId = 3;
-        elseif (str_contains($adr, 'calavi')) $villeId = 4;
+        $villeId = $existingIntv?->ville_id ?? 4;
+        if (str_contains($adr, 'calavi')) $villeId = 6;
+        elseif (str_contains($adr, 'porto')) $villeId = 5;
+        elseif (str_contains($adr, 'seme') || str_contains($adr, 'ekpe')) $villeId = 3;
+        elseif (str_contains($adr, 'cotonou')) $villeId = 4;
+
+        $equipeId = $existingIntv?->equipe_id ?? 1;
+
+        $finalClotureA = !empty($existingIntv?->cloture_a)
+            ? $existingIntv->cloture_a
+            : (!empty($d['cloture_a']) ? date('Y-m-d H:i:s', strtotime($d['cloture_a'])) : ($statut === 'termine' ? now() : null));
 
         $intv = Intervention::withoutGlobalScopes()->updateOrCreate(
             ['id' => $id],
             [
-                'entreprise_id' => 1,
+                'entreprise_id' => $existingIntv?->entreprise_id ?? 1,
                 'ville_id' => $villeId,
-                'equipe_id' => 1,
+                'equipe_id' => $equipeId,
                 'chef_nom' => $tech,
                 'client_nom' => $client,
                 'client_tel' => $d['telephone_ligne'] ?? ($d['client_tel'] ?? null),
@@ -395,7 +421,7 @@ class LegacyFibreTrackController extends Controller
                 'accepte_a' => !empty($d['accepte_a']) ? date('Y-m-d H:i:s', strtotime($d['accepte_a'])) : null,
                 'en_route_a' => !empty($d['en_route_a']) ? date('Y-m-d H:i:s', strtotime($d['en_route_a'])) : null,
                 'sur_place_a' => !empty($d['sur_place_a']) ? date('Y-m-d H:i:s', strtotime($d['sur_place_a'])) : null,
-                'cloture_a' => !empty($d['cloture_a']) ? date('Y-m-d H:i:s', strtotime($d['cloture_a'])) : ($statut === 'termine' ? now() : null),
+                'cloture_a' => $finalClotureA,
             ]
         );
 
@@ -477,6 +503,28 @@ class LegacyFibreTrackController extends Controller
             $updates['cloture_a'] = $now;
             $updates['statut'] = 'termine';
             $updates['statut_distribution'] = 'termine';
+        }
+
+        // Traçabilité GPS Suivi Terrain de l'étape
+        $lat = $request->input('lat') ?? $request->query('lat');
+        $lng = $request->input('lng') ?? $request->query('lng');
+        $precision = $request->input('precision') ?? $request->input('accuracy');
+
+        if ($lat !== null && $lng !== null && is_numeric($lat) && is_numeric($lng)) {
+            try {
+                \App\Models\PointGps::withoutGlobalScopes()->create([
+                    'id' => (string) \Illuminate\Support\Str::uuid(),
+                    'entreprise_id' => $intv->entreprise_id ?: 1,
+                    'intervention_id' => $intv->id,
+                    'type' => 'etape_' . $etape,
+                    'lat' => (float)$lat,
+                    'lng' => (float)$lng,
+                    'precision_m' => $precision ? (float)$precision : null,
+                    'horodatage' => $now,
+                ]);
+            } catch (\Throwable $t) {
+                \Log::warning("Erreur enregistrement PointGps etape {$etape}: " . $t->getMessage());
+            }
         }
 
         $intv->update($updates);

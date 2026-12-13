@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Badge, EtapePraxedoBadge, Bouton, Champ, Select, Tableau, useCharge } from '../components/ui.jsx';
+import { Badge, EtapeTerrainBadge, Bouton, Champ, Select, Tableau, useCharge } from '../components/ui.jsx';
 import { parseTourneeListing, parseClientInfo } from '../lib/parsers.js';
 import FicheDossierModal from '../components/FicheDossierModal.jsx';
 
@@ -21,14 +21,24 @@ export default function Dossiers() {
   const peutSupprimerDossier = ['admin', 'super_admin', 'coordonnateur', 'superviseur'].includes(compte?.role);
   const today = new Date().toISOString().slice(0, 10);
   const [date, setDate] = useState(today);
+  const [toutesDates, setToutesDates] = useState(false);
+  const [equipeFiltre, setEquipeFiltre] = useState('tous');
   const [villeId, setVilleId] = useState(compte.ville_id ? String(compte.ville_id) : '');
+  const [modalReassigner, setModalReassigner] = useState(null);
+  const [nouvelleEquipeId, setNouvelleEquipeId] = useState('');
 
-  // Villes et dossiers du jour
+  // Villes, FATs, équipes et dossiers du jour
   const villes = useCharge(() => api.get('/villes'));
+  const fatsCharge = useCharge(() => api.get('/fats').catch(() => ({ fats: [] })));
+  const equipesCharge = useCharge(() => api.get('/equipes'));
   const dossiers = useCharge(
-    () => api.get(`/dossiers/du-jour?date=${date}${villeId ? `&ville_id=${villeId}` : ''}`),
-    [date, villeId]
+    () => api.get(`/dossiers/du-jour?date=${toutesDates ? 'tous' : date}${villeId ? `&ville_id=${villeId}` : ''}${equipeFiltre !== 'tous' ? `&equipe_id=${equipeFiltre}` : ''}`),
+    [date, villeId, toutesDates, equipeFiltre]
   );
+
+  const listeFats = useMemo(() => {
+    return fatsCharge.data?.fats || (Array.isArray(fatsCharge.data) ? fatsCharge.data : []);
+  }, [fatsCharge.data]);
 
   // Vue : 'cartes' (grille fluide moderne) | 'tableau' (liste détaillée)
   const [vueMode, setVueMode] = useState('cartes');
@@ -69,6 +79,7 @@ export default function Dossiers() {
   const [envoi, setEnvoi] = useState(false);
 
   const listeVilles = Array.isArray(villes.data) ? villes.data : (villes.data?.data ?? []);
+  const listeEquipes = Array.isArray(equipesCharge.data) ? equipesCharge.data : (equipesCharge.data?.data ?? []);
   const listeBrute = Array.isArray(dossiers.data?.dossiers)
     ? dossiers.data.dossiers
     : (Array.isArray(dossiers.data) ? dossiers.data : []);
@@ -170,18 +181,26 @@ export default function Dossiers() {
     setEnvoi(true);
     try {
       await api.post('/dossiers', {
-        dossiers: dossiersParses.map((d) => ({
-          client_nom: d.client_nom,
-          client_tel: d.client_tel || null,
-          mobile: d.mobile || null,
-          adresse: d.adresse || null,
-          fat_ref: d.fat_ref || null,
-          msan: d.msan || null,
-          offre_souscrite: d.offre_souscrite || 'FTTH',
-          ville_id: vId,
-          date_dossier: date,
-          notes: d.notes || null,
-        })),
+        dossiers: dossiersParses.map((d) => {
+          const matchingFat = listeFats.find(
+            (f) => f.reference && d.fat_ref && f.reference.toUpperCase().trim() === d.fat_ref.toUpperCase().trim()
+          );
+          return {
+            client_nom: d.client_nom,
+            client_tel: d.client_tel || null,
+            mobile: d.mobile || null,
+            adresse: d.adresse || null,
+            fat_ref: d.fat_ref || null,
+            latitude_fat: matchingFat ? matchingFat.latitude : null,
+            longitude_fat: matchingFat ? matchingFat.longitude : null,
+            fat_photo_url: matchingFat ? matchingFat.photo_url : null,
+            msan: d.msan || null,
+            offre_souscrite: d.offre_souscrite || 'FTTH',
+            ville_id: vId,
+            date_dossier: date,
+            notes: d.notes || null,
+          };
+        }),
       });
 
       setSucces(`${dossiersParses.length} dossier(s) injecté(s) avec succès pour le ${date} !`);
@@ -215,8 +234,15 @@ export default function Dossiers() {
 
     setEnvoi(true);
     try {
+      const matchingFat = listeFats.find(
+        (f) => f.reference && form.fat_ref && f.reference.toUpperCase().trim() === form.fat_ref.toUpperCase().trim()
+      );
+
       await api.post('/dossiers', {
         ...form,
+        latitude_fat: matchingFat ? matchingFat.latitude : (form.latitude_fat || null),
+        longitude_fat: matchingFat ? matchingFat.longitude : (form.longitude_fat || null),
+        fat_photo_url: matchingFat ? matchingFat.photo_url : null,
         ville_id: vId,
         date_dossier: date,
       });
@@ -243,9 +269,9 @@ export default function Dossiers() {
     }
   }
 
-  // Supprimer un dossier (uniquement si non encore dispatché)
+  // Supprimer un dossier (définitif avec synchro FibreTrack)
   async function supprimerDossier(d) {
-    if (!confirm(`Supprimer le dossier de "${d.client_nom || d.nom_client}" ?`)) return;
+    if (!confirm(`Supprimer définitivement le dossier de "${d.client_nom || d.nom_client}" ?\nCette action supprimera également le dossier dans FibreTrack.`)) return;
     try {
       await api.delete(`/dossiers/${d.id}`);
       dossiers.recharger();
@@ -254,35 +280,45 @@ export default function Dossiers() {
     }
   }
 
+  async function executerReassignation() {
+    if (!modalReassigner || !nouvelleEquipeId) return;
+    try {
+      await api.post(`/dispatching/${modalReassigner.id}/reassigner`, {
+        equipe_id: Number(nouvelleEquipeId),
+        reprogrammer_aujourdhui: true,
+      });
+      setModalReassigner(null);
+      setNouvelleEquipeId('');
+      dossiers.recharger();
+    } catch (err) {
+      alert(err.corps?.message ?? err.message ?? 'Erreur lors de la réaffectation.');
+    }
+  }
+
   return (
     <div className="space-y-6">
       {/* ========================================================================= */}
-      {/* 1. EN-TÊTE PRINCIPAL & TOOLBAR ERGONOMIQUE                                */}
+      {/* 1. EN-TÊTE PRINCIPAL                                                      */}
       {/* ========================================================================= */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Tournée & Dossiers du Jour
-            </h1>
-            {date === today && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-200">
-                Aujourd'hui
-              </span>
-            )}
-          </div>
-          <p className="mt-0.5 text-xs text-slate-500 font-medium">
-            Planification, suivi fluide des chantiers et dispatching des interventions par équipe
-          </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/80 pb-4">
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            Dossiers du jour
+          </h1>
+          {date === today && (
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
+              Aujourd'hui
+            </span>
+          )}
         </div>
 
-        {/* Bouton d'action principal : Ouvrir le panneau d'ajout */}
+        {/* Bouton d'action principal */}
         <div className="flex items-center gap-2.5">
           <Bouton
             variante="primaire"
             onClick={() => { setTiroirAjoutOuvert(true); setErreur(null); setSucces(null); }}
           >
-            + Importer / Ajouter dossiers
+            + Importer des dossiers
           </Bouton>
         </div>
       </div>
@@ -292,11 +328,12 @@ export default function Dossiers() {
       {/* ========================================================================= */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-3 rounded-2xl border border-slate-200 shadow-xs">
         {/* Navigation Date */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => changerJour(-1)}
-            className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 text-xs font-bold transition cursor-pointer"
+            onClick={() => { setToutesDates(false); changerJour(-1); }}
+            disabled={toutesDates}
+            className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 text-xs font-bold transition cursor-pointer disabled:opacity-40"
             title="Jour précédent"
           >
             &larr; Précédent
@@ -305,32 +342,63 @@ export default function Dossiers() {
           <input
             type="date"
             value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-inner outline-none focus:border-sky-500 focus:bg-white transition"
+            disabled={toutesDates}
+            onChange={(e) => { setToutesDates(false); setDate(e.target.value); }}
+            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-800 shadow-inner outline-none focus:border-sky-500 focus:bg-white transition disabled:opacity-40"
           />
 
           <button
             type="button"
-            onClick={() => changerJour(1)}
-            className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 text-xs font-bold transition cursor-pointer"
+            onClick={() => { setToutesDates(false); changerJour(1); }}
+            disabled={toutesDates}
+            className="p-2 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 text-xs font-bold transition cursor-pointer disabled:opacity-40"
             title="Jour suivant"
           >
             Suivant &rarr;
           </button>
 
-          {date !== today && (
+          {date !== today && !toutesDates && (
             <button
               type="button"
-              onClick={() => setDate(today)}
+              onClick={() => { setToutesDates(false); setDate(today); }}
               className="ml-1 px-2.5 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition cursor-pointer"
             >
-              Revenir à aujourd'hui
+              Aujourd'hui
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setToutesDates(!toutesDates)}
+            className={`ml-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition border cursor-pointer ${
+              toutesDates
+                ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+            title="Afficher tous les dossiers de l'historique sans restriction de date"
+          >
+            {toutesDates ? '📅 Toutes dates : Activé' : '📅 Toutes dates'}
+          </button>
         </div>
 
-        {/* Sélecteur Ville & Vue */}
-        <div className="flex items-center gap-3">
+        {/* Sélecteur Équipe, Ville & Vue */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5 text-xs">
+            <span className="text-slate-500 font-medium">Équipe :</span>
+            <select
+              value={equipeFiltre}
+              onChange={(e) => setEquipeFiltre(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-sky-500"
+            >
+              <option value="tous">Toutes les équipes</option>
+              {listeEquipes.map((eq) => (
+                <option key={eq.id} value={eq.id}>
+                  {eq.nom}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {!compte.ville_id && listeVilles.length > 0 && (
             <div className="flex items-center gap-1.5 text-xs">
               <span className="text-slate-500 font-medium">Ville :</span>
@@ -383,17 +451,14 @@ export default function Dossiers() {
           onClick={() => setFiltreStatut('tous')}
           className={`text-left rounded-xl p-3 border transition-all cursor-pointer ${
             filtreStatut === 'tous'
-              ? 'bg-slate-900 text-white border-slate-900 shadow-md ring-2 ring-slate-900/20'
-              : 'bg-white text-slate-800 border-slate-200 hover:border-slate-300 shadow-xs'
+              ? 'bg-[#142D4E] text-white border-[#142D4E] shadow-2xs'
+              : 'bg-white text-slate-800 border-slate-200 hover:border-slate-300 shadow-2xs'
           }`}
         >
           <p className={`text-[11px] font-semibold uppercase tracking-wider ${filtreStatut === 'tous' ? 'text-slate-300' : 'text-slate-500'}`}>
             Total dossiers
           </p>
           <p className="mt-1 text-2xl font-bold">{stats.total}</p>
-          <p className={`text-[10px] mt-0.5 ${filtreStatut === 'tous' ? 'text-slate-400' : 'text-slate-400'}`}>
-            Toutes affectations
-          </p>
         </button>
 
         <button
@@ -401,17 +466,14 @@ export default function Dossiers() {
           onClick={() => setFiltreStatut('a_dispatcher')}
           className={`text-left rounded-xl p-3 border transition-all cursor-pointer ${
             filtreStatut === 'a_dispatcher'
-              ? 'bg-amber-600 text-white border-amber-600 shadow-md ring-2 ring-amber-500/20'
-              : 'bg-amber-50/60 text-amber-900 border-amber-200 hover:border-amber-300 shadow-xs'
+              ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+              : 'bg-amber-50/50 text-amber-900 border-amber-200 hover:border-amber-300 shadow-2xs'
           }`}
         >
           <p className={`text-[11px] font-semibold uppercase tracking-wider ${filtreStatut === 'a_dispatcher' ? 'text-amber-100' : 'text-amber-700'}`}>
             À dispatcher
           </p>
           <p className="mt-1 text-2xl font-bold">{stats.a_dispatcher}</p>
-          <p className={`text-[10px] mt-0.5 ${filtreStatut === 'a_dispatcher' ? 'text-amber-200' : 'text-amber-600'}`}>
-            En attente d'équipe
-          </p>
         </button>
 
         <button
@@ -419,17 +481,14 @@ export default function Dossiers() {
           onClick={() => setFiltreStatut('dispatche')}
           className={`text-left rounded-xl p-3 border transition-all cursor-pointer ${
             filtreStatut === 'dispatche'
-              ? 'bg-sky-600 text-white border-sky-600 shadow-md ring-2 ring-sky-500/20'
-              : 'bg-sky-50/60 text-sky-900 border-sky-200 hover:border-sky-300 shadow-xs'
+              ? 'bg-sky-600 text-white border-sky-600 shadow-2xs'
+              : 'bg-sky-50/50 text-sky-900 border-sky-200 hover:border-sky-300 shadow-2xs'
           }`}
         >
           <p className={`text-[11px] font-semibold uppercase tracking-wider ${filtreStatut === 'dispatche' ? 'text-sky-100' : 'text-sky-700'}`}>
             Dispatchés
           </p>
           <p className="mt-1 text-2xl font-bold">{stats.dispatche}</p>
-          <p className={`text-[10px] mt-0.5 ${filtreStatut === 'dispatche' ? 'text-sky-200' : 'text-sky-600'}`}>
-            Assignés aux équipes
-          </p>
         </button>
 
         <button
@@ -437,17 +496,14 @@ export default function Dossiers() {
           onClick={() => setFiltreStatut('en_cours')}
           className={`text-left rounded-xl p-3 border transition-all cursor-pointer ${
             filtreStatut === 'en_cours'
-              ? 'bg-blue-600 text-white border-blue-600 shadow-md ring-2 ring-blue-500/20'
-              : 'bg-blue-50/60 text-blue-900 border-blue-200 hover:border-blue-300 shadow-xs'
+              ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+              : 'bg-blue-50/50 text-blue-900 border-blue-200 hover:border-blue-300 shadow-2xs'
           }`}
         >
           <p className={`text-[11px] font-semibold uppercase tracking-wider ${filtreStatut === 'en_cours' ? 'text-blue-100' : 'text-blue-700'}`}>
             En cours
           </p>
           <p className="mt-1 text-2xl font-bold">{stats.en_cours}</p>
-          <p className={`text-[10px] mt-0.5 ${filtreStatut === 'en_cours' ? 'text-blue-200' : 'text-blue-600'}`}>
-            Sur chantiers
-          </p>
         </button>
 
         <button
@@ -455,17 +511,14 @@ export default function Dossiers() {
           onClick={() => setFiltreStatut('termine')}
           className={`text-left rounded-xl p-3 border transition-all cursor-pointer ${
             filtreStatut === 'termine'
-              ? 'bg-emerald-600 text-white border-emerald-600 shadow-md ring-2 ring-emerald-500/20'
-              : 'bg-emerald-50/60 text-emerald-900 border-emerald-200 hover:border-emerald-300 shadow-xs'
+              ? 'bg-emerald-600 text-white border-emerald-600 shadow-2xs'
+              : 'bg-emerald-50/50 text-emerald-900 border-emerald-200 hover:border-emerald-300 shadow-2xs'
           }`}
         >
           <p className={`text-[11px] font-semibold uppercase tracking-wider ${filtreStatut === 'termine' ? 'text-emerald-100' : 'text-emerald-700'}`}>
             Terminés
           </p>
           <p className="mt-1 text-2xl font-bold">{stats.termine}</p>
-          <p className={`text-[10px] mt-0.5 ${filtreStatut === 'termine' ? 'text-emerald-200' : 'text-emerald-600'}`}>
-            Raccordés & clôturés
-          </p>
         </button>
 
         <button
@@ -473,19 +526,45 @@ export default function Dossiers() {
           onClick={() => setFiltreStatut('non_traite')}
           className={`text-left rounded-xl p-3 border transition-all cursor-pointer ${
             filtreStatut === 'non_traite'
-              ? 'bg-rose-600 text-white border-rose-600 shadow-md ring-2 ring-rose-500/20'
-              : 'bg-rose-50/60 text-rose-900 border-rose-200 hover:border-rose-300 shadow-xs'
+              ? 'bg-rose-600 text-white border-rose-600 shadow-2xs'
+              : 'bg-rose-50/50 text-rose-900 border-rose-200 hover:border-rose-300 shadow-2xs'
           }`}
         >
           <p className={`text-[11px] font-semibold uppercase tracking-wider ${filtreStatut === 'non_traite' ? 'text-rose-100' : 'text-rose-700'}`}>
             Non traités
           </p>
           <p className="mt-1 text-2xl font-bold">{stats.non_traite}</p>
-          <p className={`text-[10px] mt-0.5 ${filtreStatut === 'non_traite' ? 'text-rose-200' : 'text-rose-600'}`}>
-            Échecs & reliquats
-          </p>
         </button>
       </div>
+
+      {stats.non_traite > 0 && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-3.5 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-rose-900">
+              {stats.non_traite} dossier{stats.non_traite > 1 ? 's' : ''} non traité{stats.non_traite > 1 ? 's' : ''} signalé{stats.non_traite > 1 ? 's' : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setFiltreStatut('non_traite')}
+              className="rounded-lg bg-rose-600 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-500 transition-colors"
+            >
+              Filtrer les non traités
+            </button>
+          </div>
+          <ul className="mt-2.5 divide-y divide-rose-200/60 text-xs text-rose-900">
+            {listeBrute.filter((d) => d.statut_distribution === 'non_traite' || d.statut === 'non_traite').slice(0, 5).map((d) => (
+              <li key={d.id} className="py-1 flex items-center justify-between">
+                <span>
+                  <strong className="font-semibold text-slate-900">{d.equipe?.nom || d.chef_nom || 'Équipe'}</strong> — {d.client_nom || 'Client'}
+                </span>
+                <span className="font-medium text-rose-800 bg-white/80 px-2 py-0.5 rounded border border-rose-200 text-[11px]">
+                  {d.motif_non_traite || 'Cause non précisée'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* 4. BARRE DE RECHERCHE ET PILULES DE FILTRES RAPIDES                       */}
@@ -612,7 +691,7 @@ export default function Dossiers() {
                     </div>
                     <div className="flex flex-col items-end gap-1">
                       <Badge valeur={d.statut_distribution || d.statut} />
-                      <EtapePraxedoBadge intervention={d} />
+                      <EtapeTerrainBadge intervention={d} />
                     </div>
                   </div>
 
@@ -670,14 +749,24 @@ export default function Dossiers() {
                       Consulter &rarr;
                     </button>
                     {peutSupprimerDossier && (
-                      <button
-                        type="button"
-                        onClick={() => supprimerDossier(d)}
-                        className="px-2 py-1 rounded-md text-rose-600 hover:bg-rose-50 font-medium text-[11px] transition cursor-pointer"
-                        title="Supprimer ce dossier"
-                      >
-                        Supprimer
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => { setModalReassigner(d); setNouvelleEquipeId(''); }}
+                          className="px-2 py-1 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-medium text-[11px] transition cursor-pointer"
+                          title="Réaffecter ce dossier à une autre équipe"
+                        >
+                          Réaffecter
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => supprimerDossier(d)}
+                          className="px-2 py-1 rounded-md text-rose-600 hover:bg-rose-50 font-medium text-[11px] transition cursor-pointer"
+                          title="Supprimer définitivement ce dossier"
+                        >
+                          Supprimer
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -732,9 +821,19 @@ export default function Dossiers() {
                   Consulter &rarr;
                 </button>
                 {peutSupprimerDossier && (
-                  <Bouton variante="danger" onClick={() => supprimerDossier(d)}>
-                    Supprimer
-                  </Bouton>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => { setModalReassigner(d); setNouvelleEquipeId(''); }}
+                      className="rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 cursor-pointer"
+                      title="Réaffecter ce dossier"
+                    >
+                      Réaffecter
+                    </button>
+                    <Bouton variante="danger" onClick={() => supprimerDossier(d)}>
+                      Supprimer
+                    </Bouton>
+                  </>
                 )}
               </div>
             )},
@@ -900,12 +999,59 @@ export default function Dossiers() {
                     value={form.mobile}
                     onChange={(e) => setForm({ ...form, mobile: e.target.value })}
                   />
-                  <Champ
-                    label="Boîtier FAT"
-                    placeholder="ex: FAT164"
-                    value={form.fat_ref}
-                    onChange={(e) => setForm({ ...form, fat_ref: e.target.value })}
-                  />
+                  <div className="space-y-1">
+                    <Champ
+                      label="Boîtier FAT"
+                      placeholder="ex: FAT164 (sélectionner ou saisir)"
+                      value={form.fat_ref}
+                      list="liste-fats-disponibles"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const match = listeFats.find(
+                          (f) => f.reference && f.reference.toUpperCase().trim() === val.toUpperCase().trim()
+                        );
+                        setForm({
+                          ...form,
+                          fat_ref: val,
+                          latitude_fat: match ? match.latitude : form.latitude_fat,
+                          longitude_fat: match ? match.longitude : form.longitude_fat,
+                        });
+                      }}
+                    />
+                    <datalist id="liste-fats-disponibles">
+                      {listeFats.map((f) => (
+                        <option key={f.reference} value={f.reference}>
+                          {f.quartier ? `${f.quartier} — ` : ''}{f.ports_occupes || 0}/{f.capacite_ports || 8} ports
+                        </option>
+                      ))}
+                    </datalist>
+
+                    {form.fat_ref && (
+                      (() => {
+                        const match = listeFats.find(
+                          (f) => f.reference && f.reference.toUpperCase().trim() === form.fat_ref.toUpperCase().trim()
+                        );
+                        if (match) {
+                          return (
+                            <div className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-2 flex items-center gap-1.5 animate-fade-in">
+                              <span>✓</span>
+                              <span>
+                                Boîtier trouvé dans le référentiel ({match.latitude.toFixed(5)}, {match.longitude.toFixed(5)}) — Les coordonnées GPS seront envoyées au technicien.
+                              </span>
+                            </div>
+                          );
+                        }
+                        return (
+                          <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-2 flex items-center gap-1.5 animate-fade-in">
+                            <span>ℹ</span>
+                            <span>
+                              Nouveau boîtier FAT : sa localisation GPS sera relevée et enregistrée par le technicien sur le terrain.
+                            </span>
+                          </div>
+                        );
+                      })()
+                    )}
+                  </div>
                   <Champ
                     label="MSAN / Central"
                     placeholder="ex: OGA-PL51"
@@ -944,6 +1090,53 @@ export default function Dossiers() {
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Modale de réaffectation rapide d'un dossier */}
+      {modalReassigner && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h4 className="font-bold text-slate-900 text-sm">
+                Réaffecter le dossier : {getNomClient(modalReassigner)}
+              </h4>
+              <button
+                type="button"
+                onClick={() => setModalReassigner(null)}
+                className="text-slate-400 hover:text-slate-600 text-lg leading-none cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              Sélectionnez la nouvelle équipe assignée pour cette intervention :
+            </p>
+            <select
+              value={nouvelleEquipeId}
+              onChange={(e) => setNouvelleEquipeId(e.target.value)}
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-sky-500 focus:bg-white"
+            >
+              <option value="">— Sélectionner une équipe —</option>
+              {listeEquipes.map((eq) => (
+                <option key={eq.id} value={eq.id}>
+                  {eq.nom} ({eq.chef?.nom ?? 'Chef non assigné'})
+                </option>
+              ))}
+            </select>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Bouton variante="neutre" onClick={() => setModalReassigner(null)}>
+                Annuler
+              </Bouton>
+              <Bouton
+                variante="primaire"
+                disabled={!nouvelleEquipeId}
+                onClick={executerReassignation}
+              >
+                Confirmer la réaffectation
+              </Bouton>
+            </div>
           </div>
         </div>
       )}

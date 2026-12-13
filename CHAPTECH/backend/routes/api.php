@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\V1\EntreprisesController;
 use App\Http\Controllers\Api\V1\EpiController;
 use App\Http\Controllers\Api\V1\EquipesController;
 use App\Http\Controllers\Api\V1\ErreursController;
+use App\Http\Controllers\Api\V1\FichesController;
 use App\Http\Controllers\Api\V1\InterventionsController;
 use App\Http\Controllers\Api\V1\MediaController;
 use App\Http\Controllers\Api\V1\MessagerieController;
@@ -33,16 +34,26 @@ use Illuminate\Support\Facades\Route;
 Route::any('index.php', [\App\Http\Controllers\Api\LegacyFibreTrackController::class, 'handle']);
 
 Route::prefix('v1')->group(function () {
-    // Public
+    // Public (CGNAT-compatible sur auth/login + verrouillage fin par identifiant|IP dans AuthController)
     Route::post('auth/login', [AuthController::class, 'login'])
-        ->middleware('throttle:120,1');
+        ->middleware('throttle:180,1');
     Route::post('auth/plateforme/login', [AuthController::class, 'loginPlateforme'])
-        ->middleware('throttle:120,1');
-    Route::post('abonnements/webhook-moneroo', [AbonnementsController::class, 'webhookMoneroo']);
+        ->middleware('throttle:30,1');
+    Route::post('abonnements/webhook-moneroo', [AbonnementsController::class, 'webhookMoneroo'])
+        ->middleware('throttle:60,1');
+
+    // Services IA OpenAI terrain (protégés par limite anti-abus quota)
+    Route::middleware('throttle:45,1')->group(function () {
+        Route::post('ai/voice-form', [\App\Http\Controllers\Api\V1\AiController::class, 'voiceForm']);
+        Route::post('ai/scan-router', [\App\Http\Controllers\Api\V1\AiController::class, 'scanRouter']);
+        Route::post('ai/analyze-field-photo', [\App\Http\Controllers\Api\V1\AiController::class, 'analyzeFieldPhoto']);
+        Route::post('ai/audit-dossier', [\App\Http\Controllers\Api\V1\AiController::class, 'auditDossier']);
+    });
 
     // Authentifié + tenant résolu + abonnement vérifié
     Route::middleware(['tenant', 'abonnement'])->group(function () {
         Route::post('auth/logout', [AuthController::class, 'logout']);
+        Route::get('auth/me', fn () => response()->json(\App\Support\Tenant\Tenant::compte()?->load(['equipe:id,nom', 'ville:id,nom,code'])));
 
         // Sync terrain §16 — le cœur
         Route::post('interventions/{id}/ops', [SyncController::class, 'ops'])->middleware('epi');
@@ -64,11 +75,18 @@ Route::prefix('v1')->group(function () {
         // Journal interne §14 — remontée des plantages clients
         Route::post('errors', [ErreursController::class, 'store']);
 
-        // Stock §5 — journal idempotent + soldes
+        // Stock §5 — journal idempotent + soldes + bordereaux contradictoires signés
         Route::get('stock', [StockController::class, 'index']);
+        Route::get('stock/equipes-resume', [StockController::class, 'equipesResume']);
         Route::get('stock/mouvements', [StockController::class, 'mouvements']);
         Route::get('stock/export', [StockController::class, 'export']);
         Route::get('stock/alertes', [AlertesStockController::class, 'index']);
+        Route::get('stock/demandes', [\App\Http\Controllers\Api\V1\DemandesDotationController::class, 'index']);
+        Route::post('stock/demandes', [\App\Http\Controllers\Api\V1\DemandesDotationController::class, 'store']);
+        Route::post('stock/demandes/{id}/emettre-bordereau', [\App\Http\Controllers\Api\V1\DemandesDotationController::class, 'emettreBordereau'])
+            ->middleware('role:super_admin,admin,gestionnaire');
+        Route::post('stock/demandes/{id}/signer', [\App\Http\Controllers\Api\V1\DemandesDotationController::class, 'signer']);
+        Route::post('stock/demandes/{id}/contester', [\App\Http\Controllers\Api\V1\DemandesDotationController::class, 'contester']);
         Route::post('stock/mouvements', [StockController::class, 'mouvement']);
         Route::post('stock/dotation-lot', [StockController::class, 'dotationLot'])
             ->middleware('role:admin,gestionnaire');
@@ -86,10 +104,16 @@ Route::prefix('v1')->group(function () {
         Route::get('epi/{id}/photo', [EpiController::class, 'photo'])->middleware('role:super_admin,admin,conformite,superviseur,chef,technicien');
 
         // Conformité terrain §3 (poteaux...) — toute l'entreprise, jamais le chef
-        Route::middleware('role:admin,conformite')->group(function () {
+        Route::middleware('role:super_admin,admin,conformite,coordonnateur,superviseur')->group(function () {
             Route::get('poteaux', [PoteauxController::class, 'index']);
             Route::get('poteaux/export', [PoteauxController::class, 'export']);
         });
+
+        // Référentiel cartographique des boîtiers FAT / PBO (SIG Télécom)
+        Route::get('fats', [\App\Http\Controllers\Api\V1\FatController::class, 'index']);
+        Route::get('fats/proches', [\App\Http\Controllers\Api\V1\FatController::class, 'proches']);
+        Route::post('fats', [\App\Http\Controllers\Api\V1\FatController::class, 'store']);
+        Route::post('fats/maj-ports', [\App\Http\Controllers\Api\V1\FatController::class, 'majPorts']);
 
         // Catalogue articles — lecture tous, écriture console
         Route::get('articles', [ArticlesController::class, 'index']);
@@ -99,19 +123,19 @@ Route::prefix('v1')->group(function () {
             Route::delete('articles/{id}', [ArticlesController::class, 'destroy']);
         });
 
-        // Villes — lecture pour tous les rôles du tenant, gestion par l'admin (§2 PLAN.md)
+        // Villes — lecture pour tous les rôles du tenant, gestion par l'admin et coordonnateur
         Route::get('villes', [VillesController::class, 'index']);
-        Route::middleware('role:admin')->group(function () {
+        Route::middleware('role:admin,coordonnateur,super_admin')->group(function () {
             Route::post('villes', [VillesController::class, 'store']);
             Route::put('villes/{id}', [VillesController::class, 'update']);
             Route::delete('villes/{id}', [VillesController::class, 'destroy']);
         });
 
         // Dossiers du jour (Coordonnateur & Admin) §6 bis
-        Route::middleware('role:admin,coordonnateur,superviseur,conformite')->group(function () {
+        Route::middleware('role:admin,coordonnateur,superviseur,conformite,super_admin')->group(function () {
             Route::get('dossiers/du-jour', [DossiersController::class, 'duJour']);
         });
-        Route::middleware('role:admin,coordonnateur')->group(function () {
+        Route::middleware('role:admin,super_admin,coordonnateur,superviseur')->group(function () {
             Route::post('dossiers', [DossiersController::class, 'store']);
             Route::put('dossiers/{id}', [DossiersController::class, 'update']);
             Route::delete('dossiers/{id}', [DossiersController::class, 'destroy']);
@@ -123,6 +147,7 @@ Route::prefix('v1')->group(function () {
             Route::post('dispatching/auto', [DispatchingController::class, 'dispatchAutomatique']);
             Route::post('dispatching/{id}/assigner', [DispatchingController::class, 'assigner']);
             Route::post('dispatching/{id}/reassigner', [DispatchingController::class, 'reassigner']);
+            Route::post('dispatching/{id}/retirer', [DispatchingController::class, 'retirer']);
             Route::post('dispatching/{id}/declarer-non-traite', [DispatchingController::class, 'declarerNonTraite']);
         });
 
@@ -133,18 +158,44 @@ Route::prefix('v1')->group(function () {
         Route::post('messagerie/conversations/{id}/messages', [MessagerieController::class, 'envoyerMessage']);
         Route::delete('messagerie/messages/{id}', [MessagerieController::class, 'supprimerMessage']);
 
+        // Suite Chap IA Administration (Copilote SQL/Vocal, Audit Vision EPI & CelPros, Smart Dispatch, Sentinelle Stock, Messagerie & Briefing 18h30)
+        Route::prefix('ai-admin')
+            ->middleware('role:super_admin,admin,coordonnateur,superviseur,conformite,gestionnaire')
+            ->group(function () {
+                Route::post('copilot', [\App\Http\Controllers\Api\V1\AiAdminController::class, 'copilot']);
+                Route::post('executer-action', [\App\Http\Controllers\Api\V1\AiAdminController::class, 'executerAction']);
+                Route::post('audit-epi/{id}', [\App\Http\Controllers\Api\V1\AiAdminController::class, 'auditEpi']);
+                Route::post('audit-conformite/{id}', [\App\Http\Controllers\Api\V1\AiAdminController::class, 'auditConformiteIntervention']);
+                Route::post('smart-dispatch', [\App\Http\Controllers\Api\V1\AiAdminController::class, 'smartDispatch']);
+                Route::get('sentinelle-stock', [\App\Http\Controllers\Api\V1\AiAdminController::class, 'sentinelleStock']);
+                Route::post('messagerie-transcrire/{messageId}', [\App\Http\Controllers\Api\V1\AiAdminController::class, 'transcrireVocal']);
+                Route::post('messagerie-resumer', [\App\Http\Controllers\Api\V1\AiAdminController::class, 'resumerUrgencesMessagerie']);
+                Route::get('supervision-briefing', [\App\Http\Controllers\Api\V1\AiAdminController::class, 'supervisionBriefing']);
+            });
+
         // Journal d'audit et sauvegarde tenant (§8 & §10 PLAN.md)
         Route::middleware('role:admin,super_admin')->group(function () {
             Route::get('audit/journal', [AuditController::class, 'journal']);
             Route::get('audit/sauvegarde', [AuditController::class, 'sauvegarde']);
         });
 
-        // Console admin — gestion du tenant (§17.3)
+        // Modèles de fiches personnalisables par entreprise (SaaS multi-entreprises)
+        Route::get('fiches', [FichesController::class, 'index']);
+        Route::middleware('role:admin,super_admin,coordonnateur')->group(function () {
+            Route::post('fiches', [FichesController::class, 'store']);
+            Route::put('fiches/{id}', [FichesController::class, 'update']);
+            Route::delete('fiches/{id}', [FichesController::class, 'destroy']);
+            Route::post('fiches/analyser-ia', [FichesController::class, 'analyserIa']);
+            Route::post('entreprise/logo', [FichesController::class, 'uploadLogo']);
+        });
+
+        // Console & Terrain — gestion des équipes et comptes
         Route::get('abonnements/mon-abonnement', [AbonnementsController::class, 'monAbonnement']);
         Route::post('abonnements/paiement', [AbonnementsController::class, 'initierPaiement'])->middleware('role:admin');
         Route::get('equipes', [EquipesController::class, 'index']);
         Route::get('comptes', [ComptesController::class, 'index']);
-        Route::middleware('role:admin')->group(function () {
+        Route::post('comptes/fcm-token', [ComptesController::class, 'enregistrerFcmToken']);
+        Route::middleware('role:admin,super_admin,coordonnateur,chef')->group(function () {
             Route::apiResource('equipes', EquipesController::class)
                 ->only(['store', 'update', 'destroy']);
             Route::apiResource('comptes', ComptesController::class)
@@ -159,10 +210,15 @@ Route::prefix('v1')->group(function () {
             Route::put('abonnements/{id}', [AbonnementsController::class, 'update']);
             Route::post('abonnements/confirmer-manuel', [AbonnementsController::class, 'confirmerPaiementManuel']);
 
-            // Tour de contrôle et Algorithme Sentinelle IA
+            // Tour de contrôle et Algorithme Sentinelle IA (Console Super Admin Google-Grade)
             Route::get('superadmin/system-health', [SystemHealthController::class, 'index']);
             Route::post('superadmin/system-health/scan-ia', [SystemHealthController::class, 'scanIa']);
+            Route::post('superadmin/sentinelle/ask', [SystemHealthController::class, 'sentinelleAsk'])->middleware('throttle:30,1');
             Route::post('superadmin/system-health/resoudre-erreur/{id}', [SystemHealthController::class, 'resoudreErreur']);
+            Route::post('superadmin/system-health/resoudre-tout', [SystemHealthController::class, 'resoudreTout']);
+            Route::post('superadmin/sessions/{id}/revoquer', [SystemHealthController::class, 'revoquerSession']);
+            Route::post('superadmin/entreprises/{id}/impersonate', [SystemHealthController::class, 'impersonateEntreprise']);
+            Route::post('superadmin/securite/password', [SystemHealthController::class, 'changerMotDePasseMaitre']);
         });
     });
 });

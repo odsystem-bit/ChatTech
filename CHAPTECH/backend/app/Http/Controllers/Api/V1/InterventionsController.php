@@ -9,6 +9,7 @@ use App\Models\Equipe;
 use App\Models\Intervention;
 use App\Support\Tenant\Tenant;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -26,7 +27,7 @@ class InterventionsController extends Controller
         $query = Intervention::with(['equipe:id,nom', 'ville:id,nom,code'])
             ->orderByDesc('updated_at')
             ->select('id', 'entreprise_id', 'ville_id', 'equipe_id', 'chef_nom', 'client_nom',
-                     'client_tel', 'mobile', 'adresse', 'latitude', 'longitude', 'latitude_fat', 'longitude_fat', 'fat_ref', 'msan',
+                     'client_tel', 'mobile', 'adresse', 'latitude_fat', 'longitude_fat', 'fat_ref', 'port', 'msan',
                      'statut', 'statut_distribution', 'etape_terrain', 'accepte_a', 'en_route_a', 'sur_place_a', 'cloture_a',
                      'type_intervention', 'motif_sav', 'statut_sav', 'dossier_origine_id',
                      'date', 'date_dossier', 'revision',
@@ -34,7 +35,13 @@ class InterventionsController extends Controller
                      'created_at', 'updated_at');
 
         if (in_array($compte->role, ['chef', 'technicien'], true)) {
-            $query->where('equipe_id', $compte->equipe_id);
+            $equipeIds = array_values(array_unique(array_filter(array_merge(
+                [$compte->equipe_id],
+                $compte->role === 'chef'
+                    ? Equipe::where('chef_compte_id', $compte->id)->whereNull('deleted_at')->pluck('id')->all()
+                    : []
+            ))));
+            $query->whereIn('equipe_id', $equipeIds ?: [0]);
         } elseif ($compte->isDeVille()) {
             $query->where('ville_id', $compte->ville_id);
         }
@@ -54,13 +61,30 @@ class InterventionsController extends Controller
         if ($request->filled('date')) {
             $query->whereDate('date_dossier', $request->date);
         }
+        if ($request->filled('updated_since')) {
+            $query->where('updated_at', '>', $request->query('updated_since'));
+        }
+        if ($request->filled('q')) {
+            $q = trim((string) $request->q);
+            $query->where(function ($w) use ($q) {
+                $w->where('client_nom', 'like', "%{$q}%")
+                  ->orWhere('client_tel', 'like', "%{$q}%")
+                  ->orWhere('mobile', 'like', "%{$q}%")
+                  ->orWhere('adresse', 'like', "%{$q}%")
+                  ->orWhere('chef_nom', 'like', "%{$q}%")
+                  ->orWhere('fat_ref', 'like', "%{$q}%")
+                  ->orWhere('id', 'like', "%{$q}%");
+            });
+        }
 
-        return response()->json($query->paginate(50));
+        $perPage = min(max((int) $request->input('per_page', $request->input('limit', 50)), 1), 250);
+        return response()->json($query->paginate($perPage));
     }
 
     /**
      * GET /api/v1/interventions/{id} — fiche complète (légère :
      * photos = métadonnées, pas de base64 — §16.1).
+     * Enrichie automatiquement avec les métriques et médias terrain (poteaux, photos, vidéos, client_repere).
      */
     public function show(string $id)
     {
@@ -72,9 +96,191 @@ class InterventionsController extends Controller
                 $q->select('id', 'intervention_id', 'type', 'fichier', 'nom',
                          'lat', 'lng', 'horodatage', 'ajoute_par');
             }
-        ])->findOrFail($id);
+        ])->find($id);
+
+        // Fallback si l'intervention existe dans la table terrain v1 (FibreTrack)
+        if (!$intervention) {
+            $rawV1 = DB::table('interventions')->where('id', $id)->first();
+            if ($rawV1) {
+                $data = (array) $rawV1;
+                $data['points_gps'] = !empty($rawV1->points_gps) ? (is_string($rawV1->points_gps) ? json_decode($rawV1->points_gps, true) : $rawV1->points_gps) : [];
+                $data['pointsGps'] = $data['points_gps'];
+                $data['photos'] = !empty($rawV1->whatsapp_photos) ? (is_string($rawV1->whatsapp_photos) ? json_decode($rawV1->whatsapp_photos, true) : $rawV1->whatsapp_photos) : [];
+                $data['whatsapp_photos'] = $data['photos'];
+                $data['videos_terrain'] = !empty($rawV1->videos_terrain) ? (is_string($rawV1->videos_terrain) ? json_decode($rawV1->videos_terrain, true) : $rawV1->videos_terrain) : [];
+                $data['materiel_pose'] = !empty($rawV1->materiel_pose) ? (is_string($rawV1->materiel_pose) ? json_decode($rawV1->materiel_pose, true) : $rawV1->materiel_pose) : [];
+                $data['client_nom'] = $rawV1->nom_client ?: $rawV1->nom_dossier ?: 'Client';
+                $data['client_tel'] = $rawV1->telephone_ligne ?: $rawV1->mobile ?: '';
+                $data['adresse'] = $rawV1->adresse_zone ?: '';
+                $data['notes'] = $rawV1->remarque_libre ?: '';
+                return response()->json($data);
+            }
+            abort(404, 'Dossier intervention non trouvé.');
+        }
 
         $this->assertAccesIntervention($intervention);
+
+        // Enrichissement systématique depuis la table interventions terrain
+        try {
+            $rawV1 = DB::table('interventions')->where('id', $id)->first();
+            if ($rawV1) {
+                // 1. Métriques et paramètres techniques
+                if (empty($intervention->client_repere) && !empty($rawV1->client_repere)) {
+                    $intervention->client_repere = $rawV1->client_repere;
+                }
+                if (!empty($rawV1->port)) {
+                    $intervention->port = $rawV1->port;
+                }
+                if (!empty($rawV1->ports_disponibles)) {
+                    $intervention->ports_disponibles = $rawV1->ports_disponibles;
+                }
+                if (!empty($rawV1->port_disponible)) {
+                    $intervention->port_disponible = $rawV1->port_disponible;
+                }
+                if (!empty($rawV1->fat_ref)) {
+                    $intervention->fat_ref = $rawV1->fat_ref;
+                }
+                if (!empty($rawV1->msan)) {
+                    $intervention->msan = $rawV1->msan;
+                }
+                if (!empty($rawV1->type_cable)) {
+                    $intervention->type_cable = $rawV1->type_cable;
+                }
+                if (!empty($rawV1->depart_m)) {
+                    $intervention->depart_m = $rawV1->depart_m;
+                }
+                if (!empty($rawV1->arrivee_m)) {
+                    $intervention->arrivee_m = $rawV1->arrivee_m;
+                }
+                if (!empty($rawV1->lineaire_m)) {
+                    $intervention->lineaire_m = $rawV1->lineaire_m;
+                }
+                if (!empty($rawV1->puissance_fat_dbm)) {
+                    $intervention->puissance_fat_dbm = $rawV1->puissance_fat_dbm;
+                }
+                if (!empty($rawV1->puissance_pto_dbm)) {
+                    $intervention->puissance_pto_dbm = $rawV1->puissance_pto_dbm;
+                }
+                if (!empty($rawV1->ont_sn)) {
+                    $intervention->ont_sn = $rawV1->ont_sn;
+                }
+                if (!empty($rawV1->mac)) {
+                    $intervention->mac = $rawV1->mac;
+                }
+                if (!empty($rawV1->sn)) {
+                    $intervention->sn = $rawV1->sn;
+                }
+                if (!empty($rawV1->nb_poteaux_traverses)) {
+                    $intervention->nb_poteaux_traverses = $rawV1->nb_poteaux_traverses;
+                }
+                if (!empty($rawV1->nb_poteaux_implantes)) {
+                    $intervention->nb_poteaux_implantes = $rawV1->nb_poteaux_implantes;
+                }
+                if (!empty($rawV1->nb_poteaux_armes)) {
+                    $intervention->nb_poteaux_armes = $rawV1->nb_poteaux_armes;
+                }
+                if (!empty($rawV1->materiel_pose)) {
+                    $intervention->materiel_pose = is_string($rawV1->materiel_pose) ? json_decode($rawV1->materiel_pose, true) : $rawV1->materiel_pose;
+                }
+                if (!empty($rawV1->signature_client)) {
+                    $intervention->signature_client = $rawV1->signature_client;
+                }
+                if (!empty($rawV1->signature_technicien)) {
+                    $intervention->signature_technicien = $rawV1->signature_technicien;
+                }
+                if (!empty($rawV1->duree_texte)) {
+                    $intervention->duree_texte = $rawV1->duree_texte;
+                }
+                if (!empty($rawV1->duree_minutes)) {
+                    $intervention->duree_minutes = $rawV1->duree_minutes;
+                }
+                if (!empty($rawV1->debit_descendant)) {
+                    $intervention->debit_descendant = $rawV1->debit_descendant;
+                }
+                if (!empty($rawV1->debit_montant)) {
+                    $intervention->debit_montant = $rawV1->debit_montant;
+                }
+                if (!empty($rawV1->debit_ping)) {
+                    $intervention->debit_ping = $rawV1->debit_ping;
+                }
+                if (!empty($rawV1->remarque_libre)) {
+                    $intervention->remarque_libre = $rawV1->remarque_libre;
+                    if (empty($intervention->notes)) {
+                        $intervention->notes = $rawV1->remarque_libre;
+                    }
+                }
+                if (!empty($rawV1->videos_terrain)) {
+                    $intervention->videos_terrain = is_string($rawV1->videos_terrain) ? json_decode($rawV1->videos_terrain, true) : $rawV1->videos_terrain;
+                }
+
+                // 2. Fusion et dédoublonnage de TOUTES les photos (CelPros + WhatsApp + Poteaux)
+                $allPhotos = [];
+                $seenUrls = [];
+
+                // A. Photos CelPros de la table interventions (contient les slots réels : mesure_fat, fat, cable, pto, ont_sn, contrat...)
+                if (!empty($rawV1->whatsapp_photos)) {
+                    $waList = is_string($rawV1->whatsapp_photos) ? json_decode($rawV1->whatsapp_photos, true) : $rawV1->whatsapp_photos;
+                    if (is_array($waList)) {
+                        foreach ($waList as $w) {
+                            $url = $w['url'] ?? $w['fichier'] ?? '';
+                            if ($url && !isset($seenUrls[$url])) {
+                                $seenUrls[$url] = true;
+                                $allPhotos[] = $w;
+                            }
+                        }
+                    }
+                }
+
+                // B. Photos de ct_photos qui ne sont pas déjà incluses
+                if (!empty($intervention->photos)) {
+                    foreach ($intervention->photos as $cp) {
+                        $url = $cp['fichier'] ?? $cp['url'] ?? '';
+                        if ($url && !isset($seenUrls[$url])) {
+                            // Ignorer les photos qui sont de simples doublons de poteaux
+                            $nom = strtolower($cp['nom'] ?? '');
+                            $seenUrls[$url] = true;
+                            $allPhotos[] = $cp;
+                        }
+                    }
+                }
+
+                $intervention->setRelation('photos', collect($allPhotos));
+                $intervention->photos = $allPhotos;
+                $intervention->whatsapp_photos = $allPhotos;
+
+                // 3. Fusion et Dédoublonnage strict des Poteaux & Points GPS par numéro (P1, P2, P3...)
+                $rawPts = !empty($rawV1->points_gps) ? (is_string($rawV1->points_gps) ? json_decode($rawV1->points_gps, true) : $rawV1->points_gps) : [];
+                if (empty($rawPts) && !empty($intervention->pointsGps)) {
+                    $rawPts = $intervention->pointsGps->toArray();
+                }
+
+                $cleanPts = [];
+                $seenPoles = [];
+                if (is_array($rawPts)) {
+                    foreach ($rawPts as $pt) {
+                        $type = strtolower($pt['type'] ?? '');
+                        $num = $pt['numero'] ?? null;
+                        if (str_contains($type, 'poteau') && $num !== null && $num !== '') {
+                            if (isset($seenPoles[$num])) continue; // Évite les doublons P1, P1, P3, P3
+                            $seenPoles[$num] = true;
+                        }
+                        $cleanPts[] = $pt;
+                    }
+                }
+
+                $intervention->setRelation('pointsGps', collect($cleanPts));
+                $intervention->points_gps = $cleanPts;
+
+                // Persister la synchronisation dans ct_interventions si des champs ont été mis à jour
+                try {
+                    if ($intervention->isDirty()) {
+                        $intervention->save();
+                    }
+                } catch (\Throwable $eSave) {}
+            }
+        } catch (\Throwable $e) {
+            // Silencieux
+        }
 
         return response()->json($intervention);
     }
@@ -203,12 +409,36 @@ class InterventionsController extends Controller
             'auteur' => $compte->nom,
         ]);
 
+        try {
+            $pdo = DB::connection()->getPdo();
+            $teamId = $equipe
+                ? (((int)$equipe->id === 1) ? 'team_telecom_btp_001' : ('ct_team_' . $equipe->id))
+                : '__unassigned__';
+            $now = date('Y-m-d H:i:s');
+            $pdo->prepare("INSERT INTO interventions (id, team_id, date, statut, etape_terrain, nom_technicien, nom_equipe, nom_client, nom_dossier, telephone_ligne, mobile, adresse_zone, remarque_libre, tournee_du_jour, modifie_le) VALUES (?, ?, ?, 'en_attente', 'a_faire', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE team_id = VALUES(team_id), nom_equipe = VALUES(nom_equipe), modifie_le = VALUES(modifie_le)")
+                ->execute([
+                    $intervention->id,
+                    $teamId,
+                    $now,
+                    $equipe?->chef?->nom ?? '',
+                    $equipe?->nom ?? '',
+                    $intervention->client_nom,
+                    '[SAV] ' . $intervention->client_nom,
+                    $intervention->client_tel ?? '',
+                    $intervention->mobile ?? '',
+                    $intervention->adresse ?? '',
+                    'SAV : ' . $intervention->motif_sav . ($intervention->notes ? ' — ' . $intervention->notes : ''),
+                    date('Y-m-d'),
+                    $now,
+                ]);
+        } catch (\Throwable $e) {}
+
         return response()->json($intervention->load(['ville:id,nom,code', 'equipe:id,nom']), 201);
     }
 
     /**
      * GET /api/v1/interventions/export-celtiis — Export conforme au format CelPros (Celtiis).
-     * Accessible aux admins, coordonnateurs, superviseurs et conformité (§8 PLAN.md).
+     * Accessible aux admins, coordonnateurs, superviseurs et conformité.
      */
     public function exportCeltiis(Request $request)
     {
@@ -217,7 +447,13 @@ class InterventionsController extends Controller
             ->orderByDesc('updated_at');
 
         if (in_array($compte->role, ['chef', 'technicien'], true)) {
-            $query->where('equipe_id', $compte->equipe_id);
+            $equipeIds = array_values(array_unique(array_filter(array_merge(
+                [$compte->equipe_id],
+                $compte->role === 'chef'
+                    ? Equipe::where('chef_compte_id', $compte->id)->whereNull('deleted_at')->pluck('id')->all()
+                    : []
+            ))));
+            $query->whereIn('equipe_id', $equipeIds ?: [0]);
         } elseif ($compte->isDeVille()) {
             $query->where('ville_id', $compte->ville_id);
         }
@@ -230,9 +466,24 @@ class InterventionsController extends Controller
         }
         if ($request->filled('statut')) {
             $query->where('statut', $request->statut);
+        } else {
+            // Par défaut pour les exports de clôture et points d'activité : dossiers terminés uniquement
+            $query->whereIn('statut', ['termine', 'cloture', 'valide']);
         }
         if ($request->filled('date')) {
             $query->whereDate('date_dossier', $request->date);
+        }
+        if ($request->filled('updated_since')) {
+            $query->where('updated_at', '>', $request->query('updated_since'));
+        }
+        if ($request->filled('mois')) {
+            $mois = $request->mois;
+            $query->where(function ($q) use ($mois) {
+                $q->where('date_dossier', 'like', "{$mois}%")
+                  ->orWhere(function ($sq) use ($mois) {
+                      $sq->whereNull('date_dossier')->where('date', 'like', "{$mois}%");
+                  });
+            });
         }
 
         $interventions = $query->get();
@@ -242,12 +493,18 @@ class InterventionsController extends Controller
                 'total' => $interventions->count(),
                 'donnees' => $interventions->map(function ($i) {
                     $gps = $i->pointsGps?->first();
+                    $nbImplantes = (int)($i->nb_poteaux_implantes ?? 0);
+                    $nbArmes = (int)($i->nb_poteaux_armes ?? 0);
+                    $nbTraverses = (int)($i->nb_poteaux_traverses ?? 0);
                     return [
                         'dossier_id' => $i->id,
                         'date' => $i->date ? $i->date->format('Y-m-d H:i') : null,
                         'ville' => $i->ville?->nom ?? '—',
                         'client_nom' => $i->client_nom ?? '—',
-                        'client_tel' => $i->client_tel ?? $i->mobile ?? '—',
+                        'numero_ligne' => $i->client_tel ?? $i->telephone_ligne ?? '—',
+                        'client_tel' => $i->client_tel ?? '—',
+                        'mobile' => $i->mobile ?? '—',
+                        'telephone' => $i->mobile ?? $i->client_tel ?? '—',
                         'adresse' => $i->adresse ?? '—',
                         'fat_ref' => $i->fat_ref ?? '—',
                         'port' => $i->port ?? '—',
@@ -256,6 +513,11 @@ class InterventionsController extends Controller
                         'sn_ont' => $i->ont_sn ?? $i->sn ?? '—',
                         'mac' => $i->mac ?? '—',
                         'lineaire_m' => $i->lineaire_m ?? 0,
+                        'nb_poteaux_implantes' => $nbImplantes,
+                        'nb_poteaux_armes' => $nbArmes,
+                        'nb_poteaux_traverses' => $nbTraverses,
+                        'poteau_implante' => $nbImplantes > 0 ? "Oui ({$nbImplantes})" : 'Non',
+                        'poteau_arme' => $nbArmes > 0 ? "Oui ({$nbArmes})" : 'Non',
                         'latitude' => $gps?->lat,
                         'longitude' => $gps?->lng,
                         'equipe' => $i->equipe?->nom ?? '—',
@@ -272,7 +534,8 @@ class InterventionsController extends Controller
             'Date Intervention',
             'Ville',
             'Nom Client',
-            'Telephone Client',
+            'Numero Ligne Client',
+            'Telephone Mobile Client',
             'Adresse Client',
             'Reference FAT',
             'Port FAT',
@@ -281,9 +544,11 @@ class InterventionsController extends Controller
             'SN ONT',
             'MAC ONT',
             'Metrage Cable Drop (m)',
+            'Poteau Implante (Oui/Non)',
+            'Nb Poteaux Implantes',
+            'Poteau Arme (Oui/Non)',
+            'Nb Poteaux Armes',
             'Poteaux Traverses',
-            'Poteaux Implantes',
-            'Poteaux Armes',
             'Latitude GPS',
             'Longitude GPS',
             'Equipe',
@@ -296,12 +561,19 @@ class InterventionsController extends Controller
 
         foreach ($interventions as $i) {
             $gps = $i->pointsGps?->first();
+            $nbImplantes = (int)($i->nb_poteaux_implantes ?? 0);
+            $nbArmes = (int)($i->nb_poteaux_armes ?? 0);
+            $nbTraverses = (int)($i->nb_poteaux_traverses ?? 0);
+            $poteauImp = $nbImplantes > 0 ? "Oui ($nbImplantes)" : 'Non';
+            $poteauArm = $nbArmes > 0 ? "Oui ($nbArmes)" : 'Non';
+
             $lignes[] = implode(';', [
                 '"' . str_replace('"', '""', $i->id) . '"',
                 '"' . ($i->date ? $i->date->format('Y-m-d H:i') : '') . '"',
                 '"' . str_replace('"', '""', $i->ville?->nom ?? '') . '"',
                 '"' . str_replace('"', '""', $i->client_nom ?? '') . '"',
-                '"' . str_replace('"', '""', $i->client_tel ?? $i->mobile ?? '') . '"',
+                '"' . str_replace('"', '""', $i->client_tel ?? $i->telephone_ligne ?? '') . '"',
+                '"' . str_replace('"', '""', $i->mobile ?? $i->client_tel ?? '') . '"',
                 '"' . str_replace('"', '""', $i->adresse ?? '') . '"',
                 '"' . str_replace('"', '""', $i->fat_ref ?? '') . '"',
                 '"' . str_replace('"', '""', (string)$i->port) . '"',
@@ -310,9 +582,11 @@ class InterventionsController extends Controller
                 '"' . str_replace('"', '""', $i->ont_sn ?? $i->sn ?? '') . '"',
                 '"' . str_replace('"', '""', $i->mac ?? '') . '"',
                 (string)($i->lineaire_m ?? 0),
-                (string)($i->nb_poteaux_traverses ?? 0),
-                (string)($i->nb_poteaux_implantes ?? 0),
-                (string)($i->nb_poteaux_armes ?? 0),
+                '"' . $poteauImp . '"',
+                (string)$nbImplantes,
+                '"' . $poteauArm . '"',
+                (string)$nbArmes,
+                (string)$nbTraverses,
                 $gps ? (string)$gps->lat : '',
                 $gps ? (string)$gps->lng : '',
                 '"' . str_replace('"', '""', $i->equipe?->nom ?? '') . '"',
@@ -375,6 +649,12 @@ class InterventionsController extends Controller
             'motif_non_traite' => trim($data['motif']),
             'notes' => ($intervention->notes ? $intervention->notes . "\n" : '') . "[Correction demandée par {$compte->nom}] : " . trim($data['motif']),
         ]);
+
+        try {
+            $pdo = DB::connection()->getPdo();
+            $pdo->prepare("UPDATE interventions SET statut = 'a_corriger', motif_non_traite = ?, modifie_le = NOW() WHERE id = ?")
+                ->execute([trim($data['motif']), $intervention->id]);
+        } catch (\Throwable $e) {}
 
         AuditLog::ecrire('demande_correction', 'intervention', $intervention->id, [
             'motif' => $data['motif'],

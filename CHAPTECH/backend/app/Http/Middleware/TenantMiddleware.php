@@ -30,40 +30,43 @@ class TenantMiddleware
 
             if ($authToken) {
                 $compte = $authToken->compte;
-                $authToken->update(['expires_at' => now()->addDays(90)]);
+                // Renouveler la fenêtre glissante de 90 jours au maximum 1 fois par semaine
+                // (évite un verrou d'écriture SQL sur chaque requête GET à haute charge).
+                if (!$authToken->expires_at || $authToken->expires_at->lt(now()->addDays(83))) {
+                    $authToken->update(['expires_at' => now()->addDays(90)]);
+                }
             }
         }
 
-        // Pont d'authentification transparent pour l'app mobile FibreTrack (en-têtes X-User-Code / X-Team-Id)
-        if (!$compte) {
-            $userCode = trim((string)($request->header('X-User-Code') ?? $request->query('user_code') ?? ''));
-            if ($userCode !== '') {
+        // Pont legacy restreint UNIQUEMENT aux techniciens/chefs terrain FibreTrack (jamais super_admin/admin/console)
+        $cheminSensibleConsole = $request->is(
+            'api/v1/entreprises*',
+            'api/v1/plateforme*',
+            'api/v1/comptes*',
+            'api/v1/abonnements*',
+            'api/v1/audit*',
+            'api/v1/ai-admin*'
+        );
+
+        if (!$compte && !$token && !$cheminSensibleConsole) {
+            $userCode = trim((string) ($request->header('X-User-Code') ?? ''));
+            if ($userCode !== '' && strtolower($userCode) !== '9999' && strtolower($userCode) !== 'admin' && strtolower($userCode) !== 'superadmin') {
                 $codeMap = [
-                    '9999' => 'admin',
                     '4040' => 'rodolfo',
                     '1010' => 'stanislas',
                     '6060' => 'steve',
                     '8080' => 'harold',
                     '5050' => 'roldy',
                 ];
-                $identifiant = $codeMap[$userCode] ?? $userCode;
-                $compte = Compte::withoutGlobalScopes()
-                    ->where(function ($q) use ($identifiant, $userCode) {
-                        $q->whereRaw('LOWER(identifiant) = ?', [strtolower($identifiant)])
-                          ->orWhereRaw('LOWER(nom) = ?', [strtolower($userCode)])
-                          ->orWhere('id', $userCode);
-                    })
-                    ->where('actif', true)
-                    ->first();
-            }
-
-            // Fallback si X-Team-Id est présent depuis FibreTrack
-            if (!$compte && $request->header('X-Team-Id')) {
-                $compte = Compte::withoutGlobalScopes()
-                    ->where('entreprise_id', 1)
-                    ->whereIn('identifiant', ['rodolfo', 'admin'])
-                    ->where('actif', true)
-                    ->first();
+                $identifiant = $codeMap[$userCode] ?? null;
+                if ($identifiant !== null) {
+                    $compte = Compte::withoutGlobalScopes()
+                        ->where('entreprise_id', 1)
+                        ->whereIn('role', ['technicien', 'chef', 'chef_equipe'])
+                        ->whereRaw('LOWER(identifiant) = ?', [strtolower($identifiant)])
+                        ->where('actif', true)
+                        ->first();
+                }
             }
         }
 
@@ -78,6 +81,11 @@ class TenantMiddleware
         Tenant::setCompte($compte);
         $request->attributes->set('compte', $compte);
 
-        return $next($request);
+        $response = $next($request);
+        $response->headers->set('X-Content-Type-Options', 'nosniff');
+        $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
+        $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+        return $response;
     }
 }

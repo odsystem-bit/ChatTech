@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import { Badge, EtapePraxedoBadge, Bouton, Champ, Select, Tableau, useCharge } from '../components/ui.jsx';
+import { Badge, EtapeTerrainBadge, Bouton, Champ, Select, Tableau, useCharge } from '../components/ui.jsx';
+import FicheDossierModal from '../components/FicheDossierModal.jsx';
 
 // Utilitaires de formatage sécurisés contre [object Object]
 function formatNom(val) {
@@ -48,6 +49,19 @@ function normaliserMaterielPose(val) {
   return [];
 }
 
+function resolvePhotoUrl(raw, dossierId) {
+  if (!raw) return null;
+  if (typeof raw === 'object') raw = raw.fichier || raw.url || raw.nom || '';
+  if (!raw || typeof raw !== 'string') return null;
+  if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+  if (raw.startsWith('data:image')) return raw;
+  if (raw.startsWith('/uploads/')) return `https://fibretrack.mantota.com/api${raw}`;
+  if (raw.startsWith('uploads/')) return `https://fibretrack.mantota.com/api/${raw}`;
+  if (raw.startsWith('/storage/')) return `https://chaptech.fibretrack.mantota.com${raw}`;
+  if (dossierId) return `https://fibretrack.mantota.com/api/uploads/photos/${dossierId}/${raw}`;
+  return `https://fibretrack.mantota.com/api/uploads/photos/${raw}`;
+}
+
 export default function Interventions() {
   const { compte } = useAuth();
   const peutSupprimer = ['admin', 'super_admin', 'coordonnateur', 'superviseur'].includes(compte?.role);
@@ -55,12 +69,22 @@ export default function Interventions() {
   const [typeIntervention, setTypeIntervention] = useState('');
   const [page, setPage] = useState(1);
   const [recherche, setRecherche] = useState('');
+  const [rechercheServeur, setRechercheServeur] = useState('');
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setRechercheServeur(recherche.trim());
+      setPage(1);
+    }, 320);
+    return () => clearTimeout(t);
+  }, [recherche]);
   const [ficheSelectionnee, setFicheSelectionnee] = useState(null);
   const [ongletModal, setOngletModal] = useState('infos');
   const [modalCelPros, setModalCelPros] = useState(false);
   const [modalRapportCloture, setModalRapportCloture] = useState(false);
   const [copieSucces, setCopieSucces] = useState(false);
   const [exportEnCours, setExportEnCours] = useState(false);
+  const [photoEnGrand, setPhotoEnGrand] = useState(null);
 
   // État de la modale SAV
   const [modalSavOuvert, setModalSavOuvert] = useState(false);
@@ -85,11 +109,12 @@ export default function Interventions() {
   const params = new URLSearchParams();
   if (statut) params.set('statut', statut);
   if (typeIntervention) params.set('type_intervention', typeIntervention);
+  if (rechercheServeur) params.set('q', rechercheServeur);
   params.set('page', page);
 
   const interventions = useCharge(
     () => api.get(`/interventions?${params}`),
-    [statut, typeIntervention, page],
+    [statut, typeIntervention, rechercheServeur, page],
   );
 
   const donnees = interventions.data;
@@ -168,6 +193,43 @@ export default function Interventions() {
   }
 
   // Filtrage local par recherche (client, tel, équipe, chef)
+  const [auditIaModal, setAuditIaModal] = useState(null);
+  const [auditIaChargement, setAuditIaChargement] = useState(false);
+  const [relanceIaEnCours, setRelanceIaEnCours] = useState(false);
+
+  async function ouvrirAuditIaConformite(iv) {
+    setAuditIaModal({ loading: true, client_nom: formatNom(iv.client_nom), intervention_id: iv.id });
+    setAuditIaChargement(true);
+    try {
+      const res = await api.post(`/ai-admin/audit-conformite/${iv.id}`);
+      setAuditIaModal(res);
+    } catch (err) {
+      setAuditIaModal({
+        erreur: err?.message || 'Audit IA indisponible.',
+        client_nom: formatNom(iv.client_nom),
+        intervention_id: iv.id,
+      });
+    } finally {
+      setAuditIaChargement(false);
+    }
+  }
+
+  async function envoyerRelanceAuditIa() {
+    if (!auditIaModal?.message_relance_suggere) return;
+    setRelanceIaEnCours(true);
+    try {
+      await api.post('/ai-admin/executer-action', {
+        code: 'relancer_blocage_chat',
+        payload: { message: auditIaModal.message_relance_suggere },
+      });
+      alert('Message de correction envoyé dans ChatTech avec succès.');
+    } catch (err) {
+      alert(err?.message || 'Impossible d\'envoyer la relance.');
+    } finally {
+      setRelanceIaEnCours(false);
+    }
+  }
+
   const listeFiltree = liste.filter((i) => {
     if (!recherche.trim()) return true;
     const term = recherche.toLowerCase();
@@ -411,7 +473,7 @@ export default function Interventions() {
                 rendu: (i) => (
                   <div className="flex flex-col gap-1 items-start">
                     <Badge valeur={i.statut} />
-                    <EtapePraxedoBadge intervention={i} />
+                    <EtapeTerrainBadge intervention={i} />
                   </div>
                 ),
               },
@@ -453,6 +515,13 @@ export default function Interventions() {
                     >
                       CelPros
                     </button>
+                    <button
+                      onClick={() => ouvrirAuditIaConformite(i)}
+                      className="rounded border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs font-bold text-indigo-800 shadow-sm hover:bg-indigo-100"
+                      title="Audit Qualité Chap IA (Score CelPros /100, Photomètre, Signature & Doublons)"
+                    >
+                      Audit IA
+                    </button>
                     {peutSupprimer && (
                       <button
                         onClick={() => supprimerIntervention(i)}
@@ -492,231 +561,113 @@ export default function Interventions() {
         </>
       )}
 
-      {/* Modal Détails d'Intervention avec Onglets */}
-      {ficheSelectionnee && !modalCelPros && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4">
-          <div className="w-full max-w-3xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+      {/* Modal Détails d'Intervention Complet (100% données terrain, timeline, photos, vidéos, poteaux) */}
+      {auditIaModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <h3 className="text-lg font-bold text-slate-900">
-                  Fiche Intervention : {formatNom(ficheSelectionnee.client_nom)}
+                <h3 className="text-base font-extrabold text-slate-900">
+                  Audit Conformité Chap IA : {formatNom(auditIaModal.client_nom)}
                 </h3>
-                <p className="text-xs text-slate-500 font-mono">ID : {ficheSelectionnee.id}</p>
+                <p className="text-xs text-slate-500">Contrôle CelPros automatisé avant soumission opérateur Celtiis</p>
               </div>
               <button
-                onClick={() => setFicheSelectionnee(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 text-lg leading-none"
+                type="button"
+                onClick={() => setAuditIaModal(null)}
+                className="rounded-lg px-2.5 py-1 text-xs font-bold text-slate-500 hover:bg-slate-100"
               >
-                &times;
+                Fermer
               </button>
             </div>
 
-            {/* Bannière SAV si type sav */}
-            {ficheSelectionnee.type_intervention === 'sav' && (
-              <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 flex items-start gap-3">
-                <span className="rounded-md bg-amber-600 px-2 py-0.5 text-[10px] font-extrabold uppercase text-white tracking-wider flex-shrink-0">
-                  Ticket SAV
-                </span>
-                <div>
-                  <p className="font-bold text-amber-950">Signalement du client / Motif de dépannage :</p>
-                  <p className="mt-0.5 text-amber-900 leading-relaxed font-medium">
-                    {ficheSelectionnee.motif_sav || 'Intervention de dépannage sur la ligne client'}
-                  </p>
-                  {ficheSelectionnee.dossier_origine_id && (
-                    <p className="mt-1 text-[11px] text-amber-700">
-                      Rattaché au dossier d'origine : <span className="font-mono">{ficheSelectionnee.dossier_origine_id}</span>
-                    </p>
-                  )}
+            {auditIaChargement || auditIaModal.loading ? (
+              <p className="py-8 text-center text-sm font-semibold text-sky-700 animate-pulse">
+                Inspection des mesures optiques, photos et signatures par Chap IA...
+              </p>
+            ) : auditIaModal.erreur ? (
+              <p className="text-sm font-semibold text-rose-600">{auditIaModal.erreur}</p>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                  <div>
+                    <p className="text-[11px] font-semibold text-slate-500">Score Qualité CelPros</p>
+                    <p className="text-2xl font-black text-slate-900">{auditIaModal.score_celpros} / 100</p>
+                  </div>
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-extrabold ${
+                      auditIaModal.pret_soumission_celtiis
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-900'
+                    }`}
+                  >
+                    {auditIaModal.pret_soumission_celtiis ? 'Prêt soumission Celtiis' : 'Corrections requises'}
+                  </span>
                 </div>
+
+                <p className="text-slate-600">
+                  Photos rattachées : <strong>{auditIaModal.nb_photos ?? 0}</strong>{' '}
+                  {Array.isArray(auditIaModal.slots_presents) && auditIaModal.slots_presents.length > 0 && (
+                    <span>({auditIaModal.slots_presents.join(', ')})</span>
+                  )}
+                </p>
+
+                {auditIaModal.analyse_ia && (
+                  <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 text-indigo-950">
+                    <p className="font-bold text-[11px] uppercase tracking-wider text-indigo-700 mb-1">Avis Chap IA</p>
+                    <p>{auditIaModal.analyse_ia}</p>
+                  </div>
+                )}
+
+                {Array.isArray(auditIaModal.points_bloquants) && auditIaModal.points_bloquants.length > 0 && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-rose-900 space-y-1">
+                    <p className="font-bold">Points bloquants détectés :</p>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {auditIaModal.points_bloquants.map((b, idx) => (
+                        <li key={idx}>{b}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {Array.isArray(auditIaModal.conseils) && auditIaModal.conseils.length > 0 && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-950 space-y-1">
+                    <p className="font-bold">Alertes et vérifications conseillées :</p>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {auditIaModal.conseils.map((c, idx) => (
+                        <li key={idx}>{c}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {auditIaModal.message_relance_suggere && (
+                  <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3 space-y-2">
+                    <p className="font-bold text-sky-950">Message ChatTech préparé :</p>
+                    <p className="rounded-lg bg-white p-2 text-slate-700 border border-sky-100">
+                      {auditIaModal.message_relance_suggere}
+                    </p>
+                    <Bouton disabled={relanceIaEnCours} onClick={envoyerRelanceAuditIa}>
+                      {relanceIaEnCours ? 'Envoi...' : 'Envoyer la relance dans ChatTech (1 clic)'}
+                    </Bouton>
+                  </div>
+                )}
               </div>
             )}
-
-            {/* Onglets Navigation */}
-            <div className="mt-4 flex flex-wrap gap-2 border-b border-slate-100 pb-3">
-              {[
-                { id: 'infos', label: 'Infos & Client' },
-                { id: 'technique', label: 'Technique Optique' },
-                { id: 'materiel', label: `Matériel Posé (${materielListe.length})` },
-                { id: 'poteaux', label: 'Poteaux & GPS' },
-                { id: 'photos', label: `Photos & Médias (${ficheSelectionnee.photos?.length ?? 0})` },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => setOngletModal(t.id)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
-                    ongletModal === t.id
-                      ? 'bg-sky-50 text-sky-700 border border-sky-200 shadow-xs'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-4">
-              {/* Onglet 1: Infos & Client */}
-              {ongletModal === 'infos' && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                  <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-4 space-y-2.5">
-                    <p className="font-semibold text-slate-900 border-b border-slate-200/60 pb-1">Coordonnées Client</p>
-                    <div><span className="text-slate-500">Nom complet :</span> <span className="font-semibold text-slate-900">{formatNom(ficheSelectionnee.client_nom)}</span></div>
-                    <div><span className="text-slate-500">Téléphone (ND) :</span> <span className="font-mono font-medium text-slate-900">{formatTel(ficheSelectionnee.client_tel, ficheSelectionnee.mobile)}</span></div>
-                    <div><span className="text-slate-500">Mobile alternatif :</span> <span className="font-mono text-slate-700">{ficheSelectionnee.mobile || '—'}</span></div>
-                    <div><span className="text-slate-500">Adresse de raccordement :</span> <span className="font-medium text-slate-900">{ficheSelectionnee.adresse || '—'}</span></div>
-                    <div><span className="text-slate-500">Zone / Ville :</span> <span className="font-medium text-sky-700">{ficheSelectionnee.ville?.nom || '—'}</span></div>
-                    <div><span className="text-slate-500">Offre souscrite :</span> <span className="font-medium text-slate-900">{ficheSelectionnee.offre_souscrite || 'Fibre Pro'}</span></div>
-                  </div>
-
-                  <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-4 space-y-2.5">
-                    <p className="font-semibold text-slate-900 border-b border-slate-200/60 pb-1">Affectation & Statut</p>
-                    <div><span className="text-slate-500">Équipe assignée :</span> <span className="font-semibold text-sky-700">{ficheSelectionnee.equipe?.nom || 'Non assignée'}</span></div>
-                    <div><span className="text-slate-500">Chef d'équipe :</span> <span className="font-medium text-slate-900">{ficheSelectionnee.chef_nom || '—'}</span></div>
-                    <div><span className="text-slate-500">Statut intervention :</span> <Badge valeur={ficheSelectionnee.statut} /></div>
-                    <div><span className="text-slate-500">Date d'intervention :</span> <span className="font-mono text-slate-800">{ficheSelectionnee.date ? ficheSelectionnee.date.slice(0, 16).replace('T', ' ') : '—'}</span></div>
-                    <div><span className="text-slate-500">Date dossier :</span> <span className="font-mono text-slate-800">{ficheSelectionnee.date_dossier ? ficheSelectionnee.date_dossier.slice(0, 10) : '—'}</span></div>
-                    <div><span className="text-slate-500">Notes de tournée :</span> <span className="text-slate-600 italic">{ficheSelectionnee.notes || 'Aucune'}</span></div>
-                  </div>
-                </div>
-              )}
-
-              {/* Onglet 2: Technique Optique */}
-              {ongletModal === 'technique' && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                  <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-4 space-y-2.5">
-                    <p className="font-semibold text-slate-900 border-b border-slate-200/60 pb-1">Point de Raccordement FAT / PBO</p>
-                    <div><span className="text-slate-500">Référence FAT / PBO :</span> <span className="font-semibold text-slate-900">{ficheSelectionnee.fat_ref || '—'}</span></div>
-                    <div><span className="text-slate-500">Port utilisé :</span> <span className="font-mono font-bold text-sky-700">Port {ficheSelectionnee.port ?? '—'}</span></div>
-                    <div><span className="text-slate-500">Ports disponibles sur le FAT :</span> <span className="font-mono text-slate-700">{ficheSelectionnee.ports_disponibles ?? '—'}</span></div>
-                    <div><span className="text-slate-500">MSAN :</span> <span className="font-mono text-slate-700">{ficheSelectionnee.msan || '—'}</span></div>
-                    <div><span className="text-slate-500">Puissance mesurée au FAT :</span> <span className="font-semibold text-slate-900">{ficheSelectionnee.puissance_fat_dbm ? `${ficheSelectionnee.puissance_fat_dbm} dBm` : '—'}</span></div>
-                  </div>
-
-                  <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-4 space-y-2.5">
-                    <p className="font-semibold text-slate-900 border-b border-slate-200/60 pb-1">Côté Client / Prise PTO</p>
-                    <div><span className="text-slate-500">Puissance mesurée au PTO :</span> <span className="font-semibold text-sky-700">{ficheSelectionnee.puissance_pto_dbm ? `${ficheSelectionnee.puissance_pto_dbm} dBm` : '—'}</span></div>
-                    <div><span className="text-slate-500">SN ONT :</span> <span className="font-mono font-medium text-slate-900">{ficheSelectionnee.ont_sn || ficheSelectionnee.sn || '—'}</span></div>
-                    <div><span className="text-slate-500">Adresse MAC :</span> <span className="font-mono text-slate-900">{ficheSelectionnee.mac || '—'}</span></div>
-                    <div><span className="text-slate-500">Type de câble Drop :</span> <span className="font-medium text-slate-800">{ficheSelectionnee.type_cable || 'CPC 1FO'}</span></div>
-                    <div><span className="text-slate-500">Linéaire de câble déroulé :</span> <span className="font-semibold text-slate-900">{ficheSelectionnee.lineaire_m ? `${ficheSelectionnee.lineaire_m} m` : '—'}</span></div>
-                  </div>
-                </div>
-              )}
-
-              {/* Onglet 3: Matériel Posé */}
-              {ongletModal === 'materiel' && (
-                <div className="space-y-3">
-                  {materielListe.length === 0 ? (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
-                      Aucun matériel spécifique déclaré posé sur cette fiche.
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                      {materielListe.map((m, idx) => (
-                        <div key={idx} className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs">
-                          <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">{m.libelle}</div>
-                          <div className="mt-1 text-lg font-bold text-sky-700">{m.quantite} <span className="text-xs font-normal text-slate-500">unité(s)</span></div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Onglet 4: Poteaux & GPS */}
-              {ongletModal === 'poteaux' && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-3 gap-3">
-                    <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs text-center">
-                      <span className="text-[11px] font-semibold uppercase text-slate-500">Poteaux Traversés</span>
-                      <div className="mt-1 text-2xl font-bold text-slate-900">{ficheSelectionnee.nb_poteaux_traverses ?? 0}</div>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs text-center">
-                      <span className="text-[11px] font-semibold uppercase text-slate-500">Poteaux Implantés</span>
-                      <div className="mt-1 text-2xl font-bold text-sky-700">{ficheSelectionnee.nb_poteaux_implantes ?? 0}</div>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs text-center">
-                      <span className="text-[11px] font-semibold uppercase text-slate-500">Poteaux Armés</span>
-                      <div className="mt-1 text-2xl font-bold text-emerald-700">{ficheSelectionnee.nb_poteaux_armes ?? 0}</div>
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-4">
-                    <p className="text-xs font-semibold text-slate-900 mb-2">Relevés de Coordonnées GPS</p>
-                    {ficheSelectionnee.points_gps && ficheSelectionnee.points_gps.length > 0 ? (
-                      <div className="space-y-2">
-                        {ficheSelectionnee.points_gps.map((pt, idx) => (
-                          <div key={idx} className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
-                            <span className="font-mono text-slate-700">Point #{idx + 1} : {pt.lat}, {pt.lng}</span>
-                            <span className="text-slate-400">{pt.type || 'Position'}</span>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-slate-500 italic">Aucun point GPS spécifique enregistré pour ce raccordement.</p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Onglet 5: Photos & Médias */}
-              {ongletModal === 'photos' && (
-                <div className="space-y-4">
-                  <div className="rounded-xl border border-slate-100 bg-slate-50/60 p-4">
-                    <p className="text-xs font-semibold text-slate-900 mb-2">Signatures Électroniques</p>
-                    <div className="grid grid-cols-2 gap-3 text-xs">
-                      <div className="rounded-lg border border-slate-200 bg-white p-3">
-                        <span className="text-slate-500">Signature Client :</span>
-                        <div className="font-semibold text-slate-900 mt-1">
-                          {ficheSelectionnee.signature_client ? 'Signé et validé' : 'Non signée'}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-slate-200 bg-white p-3">
-                        <span className="text-slate-500">Signature Technicien :</span>
-                        <div className="font-semibold text-slate-900 mt-1">
-                          {ficheSelectionnee.signature_technicien ? 'Signé et validé' : 'Non signée'}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {ficheSelectionnee.photos && ficheSelectionnee.photos.length > 0 ? (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                      {ficheSelectionnee.photos.map((ph) => (
-                        <div key={ph.id} className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs text-xs space-y-1">
-                          <div className="font-semibold text-slate-800 capitalize">{ph.type || 'Photo chantier'}</div>
-                          <div className="text-[11px] text-slate-400 truncate font-mono">{ph.nom || ph.fichier}</div>
-                          {ph.lat && ph.lng && (
-                            <div className="text-[10px] text-sky-700 font-mono">GPS: {ph.lat}, {ph.lng}</div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
-                      Aucune photo attachée à cette fiche d'intervention.
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="mt-6 flex items-center justify-end gap-3 border-t border-slate-100 pt-4">
-              <Bouton
-                variante="secondaire"
-                onClick={() => setModalCelPros(true)}
-              >
-                Format CelPros
-              </Bouton>
-              <Bouton
-                variante="neutre"
-                onClick={() => setFicheSelectionnee(null)}
-              >
-                Fermer
-              </Bouton>
-            </div>
           </div>
         </div>
+      )}
+
+      {ficheSelectionnee && !modalCelPros && !modalRapportCloture && (
+        <FicheDossierModal
+          dossierId={ficheSelectionnee.id}
+          initialDossier={ficheSelectionnee}
+          onClose={() => setFicheSelectionnee(null)}
+          onDossierUpdated={(maj) => {
+            setFicheSelectionnee(maj);
+            recharger();
+          }}
+        />
       )}
 
       {/* Modal Format Celtiis CelPros (Prêt à saisir / Copier-coller) */}
@@ -1127,6 +1078,37 @@ export default function Interventions() {
                   Fermer
                 </Bouton>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Zoom Photo HD */}
+      {photoEnGrand && (
+        <div
+          className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/85 backdrop-blur-xs p-4 animate-fade-in"
+          onClick={() => setPhotoEnGrand(null)}
+        >
+          <div
+            className="relative max-w-3xl w-full bg-[#08182B] rounded-2xl overflow-hidden shadow-2xl border border-slate-800"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 bg-[#08182B] border-b border-slate-800 text-white">
+              <span className="font-bold text-sm text-[#00B4FF]">{photoEnGrand.titre || 'Photo Haute Définition'}</span>
+              <button
+                type="button"
+                onClick={() => setPhotoEnGrand(null)}
+                className="text-slate-400 hover:text-white text-xl font-bold px-2 cursor-pointer"
+              >
+                &times;
+              </button>
+            </div>
+            <div className="p-3 flex items-center justify-center bg-black/70 min-h-[300px] max-h-[75vh]">
+              <img
+                src={photoEnGrand.url}
+                alt={photoEnGrand.titre}
+                className="max-h-[70vh] max-w-full object-contain rounded-lg shadow-lg"
+              />
             </div>
           </div>
         </div>

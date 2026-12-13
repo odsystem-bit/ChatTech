@@ -28,6 +28,6 @@ class ConversationMembre extends TenantModel
 
     public function compte(): BelongsTo
     {
-        return $this->belongsTo(Compte::class);
+        return $this->belongsTo(Compte::class)->withoutGlobalScopes()->withTrashed();
     }
 }

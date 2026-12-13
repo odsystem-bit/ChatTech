@@ -78,25 +78,27 @@ class PoteauxController extends Controller
             'equipe:id,nom',
             'pointsGps' => fn ($q) => $q->where('type', 'Poteau')
                 ->select('id', 'intervention_id', 'sous_type', 'lat', 'lng'),
-            'photos' => fn ($q) => $q->where('type', 'gps')
-                ->orWhere('nom', 'like', '%poteau%')
-                ->select('id', 'intervention_id', 'type', 'nom', 'fichier', 'lat', 'lng', 'horodatage'),
-        ])->orderBy('date');
+            'photos' => fn ($q) => $q->where(function ($sub) {
+                $sub->where('type', 'gps')
+                    ->orWhere('type', 'poteau')
+                    ->orWhere('nom', 'like', '%poteau%');
+            })->select('id', 'intervention_id', 'type', 'nom', 'fichier', 'lat', 'lng', 'horodatage'),
+        ])->orderByRaw('COALESCE(cloture_a, date) DESC')->orderByDesc('id');
 
         if (!empty($data['equipe'])) {
             $query->where('equipe_id', $data['equipe']);
         }
         if (!empty($data['debut'])) {
-            $query->whereDate('date', '>=', $data['debut']);
+            $query->whereRaw('DATE(COALESCE(cloture_a, date)) >= ?', [$data['debut']]);
         }
         if (!empty($data['fin'])) {
-            $query->whereDate('date', '<=', $data['fin']);
+            $query->whereRaw('DATE(COALESCE(cloture_a, date)) <= ?', [$data['fin']]);
         }
 
         $lignes = [];
         foreach ($query->get() as $i) {
-            $implantes = $i->pointsGps->where('sous_type', self::SOUS_TYPE_IMPLANTE);
-            $armes = $i->pointsGps->where('sous_type', self::SOUS_TYPE_ARME);
+            $implantes = $i->pointsGps->filter(fn ($p) => str_contains($p->sous_type ?? '', 'Implant') || $p->sous_type === self::SOUS_TYPE_IMPLANTE);
+            $armes = $i->pointsGps->filter(fn ($p) => str_contains($p->sous_type ?? '', 'Arm') || $p->sous_type === self::SOUS_TYPE_ARME);
 
             $nbImplantes = max((int) $i->nb_poteaux_implantes, $implantes->count());
             $nbArmes = max((int) $i->nb_poteaux_armes, $armes->count());
@@ -106,9 +108,78 @@ class PoteauxController extends Controller
                 continue;
             }
 
+            // Récupération dédoublonnée et exhaustive de toutes les photos de poteaux
+            $photosPoteaux = [];
+            $seenUrls = [];
+
+            foreach ($i->photos as $p) {
+                $url = str_starts_with($p->fichier, 'http') ? $p->fichier : "https://fibretrack.mantota.com/api/uploads/photos/{$i->id}/{$p->nom}";
+                if (isset($seenUrls[$url])) continue;
+                $seenUrls[$url] = true;
+                $photosPoteaux[] = [
+                    'id' => $p->id,
+                    'nom' => $p->nom,
+                    'url' => $url,
+                    'lat' => $p->lat,
+                    'lng' => $p->lng,
+                    'horodatage' => $p->horodatage?->format('d/m/Y H:i') ?? ($i->cloture_a?->format('d/m/Y H:i') ?? '—'),
+                ];
+            }
+
+            // Réconciliation avec les photos enregistrées dans interventions (whatsapp_photos / points_gps)
+            try {
+                $legacyRow = \Illuminate\Support\Facades\DB::table('interventions')
+                    ->where('id', $i->id)
+                    ->select('points_gps', 'whatsapp_photos')
+                    ->first();
+
+                if ($legacyRow) {
+                    $wa = json_decode($legacyRow->whatsapp_photos ?? '[]', true);
+                    if (is_array($wa)) {
+                        foreach ($wa as $wp) {
+                            $slot = (string)($wp['slot'] ?? '');
+                            $url = (string)($wp['url'] ?? '');
+                            if (!empty($url) && preg_match('/^poteau_(\d+)$/i', $slot, $sm)) {
+                                if (isset($seenUrls[$url])) continue;
+                                $seenUrls[$url] = true;
+                                $photosPoteaux[] = [
+                                    'id' => $wp['id'] ?? ('wa_' . $sm[1]),
+                                    'nom' => "Poteau {$sm[1]}",
+                                    'url' => $url,
+                                    'lat' => $wp['lat'] ?? null,
+                                    'lng' => $wp['lng'] ?? null,
+                                    'horodatage' => !empty($wp['horodatage']) ? date('d/m/Y H:i', strtotime($wp['horodatage'])) : ($i->cloture_a?->format('d/m/Y H:i') ?? '—'),
+                                ];
+                            }
+                        }
+                    }
+
+                    $pts = json_decode($legacyRow->points_gps ?? '[]', true);
+                    if (is_array($pts)) {
+                        foreach ($pts as $pt) {
+                            $pType = strtolower(trim((string)($pt['type'] ?? '')));
+                            $url = (string)($pt['photo'] ?? '');
+                            $num = (int)($pt['numero'] ?? 0);
+                            if ($pType === 'poteau' && !empty($url) && $num > 0) {
+                                if (isset($seenUrls[$url])) continue;
+                                $seenUrls[$url] = true;
+                                $photosPoteaux[] = [
+                                    'id' => $pt['id'] ?? ('gps_' . $num),
+                                    'nom' => "Poteau {$num}",
+                                    'url' => $url,
+                                    'lat' => $pt['lat'] ?? null,
+                                    'lng' => $pt['lng'] ?? null,
+                                    'horodatage' => !empty($pt['horodatage']) ? date('d/m/Y H:i', strtotime($pt['horodatage'])) : ($i->cloture_a?->format('d/m/Y H:i') ?? '—'),
+                                ];
+                            }
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {}
+
             $lignes[] = [
                 'id' => $i->id,
-                'date' => $i->date?->format('d/m/Y'),
+                'date' => $i->cloture_a ? $i->cloture_a->format('d/m/Y') : ($i->date ? $i->date->format('d/m/Y') : '—'),
                 'equipe_id' => $i->equipe_id,
                 'equipe' => $i->equipe?->nom,
                 'chef_nom' => trim((string) $i->chef_nom),
@@ -120,14 +191,7 @@ class PoteauxController extends Controller
                 'traverses' => $nbTraverses,
                 'gps_implantes' => $implantes->map(fn ($p) => "{$p->lat},{$p->lng}")->values()->all(),
                 'gps_armes' => $armes->map(fn ($p) => "{$p->lat},{$p->lng}")->values()->all(),
-                'photos_poteaux' => $i->photos->map(fn ($p) => [
-                    'id' => $p->id,
-                    'nom' => $p->nom,
-                    'url' => str_starts_with($p->fichier, 'http') ? $p->fichier : "https://fibretrack.mantota.com/api/uploads/photos/{$i->id}/{$p->nom}",
-                    'lat' => $p->lat,
-                    'lng' => $p->lng,
-                    'horodatage' => $p->horodatage?->format('d/m/Y H:i'),
-                ])->values()->all(),
+                'photos_poteaux' => $photosPoteaux,
             ];
         }
 

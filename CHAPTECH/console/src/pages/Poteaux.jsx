@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSearchParams, Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { Bouton, Champ, Select, Tableau, useCharge } from '../components/ui.jsx';
 import { imprimerBilanPoteaux } from '../lib/rapportPdf.js';
@@ -14,9 +15,10 @@ function Carte({ label, valeur, sousTitre }) {
 }
 
 export default function Poteaux() {
+  const [searchParams] = useSearchParams();
   const [debut, setDebut] = useState('');
   const [fin, setFin] = useState('');
-  const [equipe, setEquipe] = useState('');
+  const [equipe, setEquipe] = useState(searchParams.get('equipe') || '');
   const [erreurExport, setErreurExport] = useState(null);
   const [export_, setExport] = useState(false);
   const [modalGps, setModalGps] = useState(null);
@@ -83,9 +85,18 @@ export default function Poteaux() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Conformité — suivi des poteaux</h1>
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-1">
+            <Link to="/supervision" className="hover:text-sky-700 transition-colors">
+              &larr; Tableau de bord Supervision
+            </Link>
+            <span>&bull;</span>
+            <Link to="/epi" className="hover:text-sky-700 transition-colors">
+              Contrôle EPI du jour
+            </Link>
+          </div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Conformité — Suivi des Poteaux</h1>
           <p className="text-xs text-slate-500">
-            Suivi des poteaux implantés, armés et traversés sur le réseau télécom
+            Audit et conformité des poteaux implantés, armés et traversés sur le réseau télécom
           </p>
         </div>
 

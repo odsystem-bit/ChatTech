@@ -21,7 +21,7 @@ class Intervention extends TenantModel
         'client_nom', 'client_tel', 'mobile', 'adresse', 'date', 'notes',
         'type_intervention', 'motif_sav', 'statut_sav', 'dossier_origine_id',
         // Technique ligne
-        'etat', 'msan', 'fat_ref', 'port', 'ports_disponibles',
+        'etat', 'msan', 'fat_ref', 'latitude_fat', 'longitude_fat', 'fat_photo_url', 'port', 'ports_disponibles',
         'port_disponible', 'type_cable', 'depart_m', 'arrivee_m',
         'lineaire_m', 'puissance_fat_dbm', 'puissance_pto_dbm',
         'mac', 'sn', 'nb_poteaux_traverses', 'nb_poteaux_implantes',
@@ -38,6 +38,10 @@ class Intervention extends TenantModel
         'nom_client_declaration',
         // Signatures (uuid de la photo type 'signature')
         'signature_client', 'signature_technicien',
+        // Progression terrain, motif d'échec & métadonnées JSON
+        'etape_terrain', 'motif_non_traite',
+        'accepte_a', 'en_route_a', 'sur_place_a', 'cloture_a',
+        'fiches_custom_json',
     ];
 
     protected $fillable = [
@@ -45,7 +49,7 @@ class Intervention extends TenantModel
         'type_intervention', 'motif_sav', 'statut_sav', 'dossier_origine_id',
         'client_nom', 'client_tel', 'mobile', 'adresse', 'statut', 'statut_distribution',
         'date', 'date_dossier', 'notes', 'motif_non_traite', 'dispatche_par', 'dispatche_le',
-        'etat', 'msan', 'fat_ref', 'port',
+        'etat', 'msan', 'fat_ref', 'latitude_fat', 'longitude_fat', 'fat_photo_url', 'port',
         'ports_disponibles', 'port_disponible', 'type_cable',
         'depart_m', 'arrivee_m', 'lineaire_m', 'puissance_fat_dbm',
         'puissance_pto_dbm', 'mac', 'sn', 'nb_poteaux_traverses',
@@ -59,6 +63,7 @@ class Intervention extends TenantModel
         'nom_client_declaration', 'signature_client', 'signature_technicien',
         'revision', 'materiel_deduit', 'modifie_par',
         'etape_terrain', 'accepte_a', 'en_route_a', 'sur_place_a', 'cloture_a',
+        'fiches_custom_json',
     ];
 
     protected $casts = [
@@ -82,6 +87,7 @@ class Intervention extends TenantModel
         'explications_donnees' => 'boolean',
         'recommanderait' => 'boolean',
         'accepte_recontact' => 'boolean',
+        'latitude_fat' => 'float', 'longitude_fat' => 'float',
         'depart_m' => 'float', 'arrivee_m' => 'float', 'lineaire_m' => 'float',
         'puissance_fat_dbm' => 'float', 'puissance_pto_dbm' => 'float',
         'ports_disponibles' => 'integer', 'port_disponible' => 'integer',

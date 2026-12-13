@@ -22,20 +22,20 @@ return new class extends Migration
             // Date du dossier (permet la clôture journalière et la bascule en date antérieure)
             $table->date('date_dossier')->nullable()->after('date');
 
+            // Motif en cas de non traitement
+            $table->text('motif_non_traite')->nullable()->after('notes');
+
             // Traçabilité du dispatching
             $table->unsignedBigInteger('dispatche_par')->nullable()->after('motif_non_traite');
             $table->dateTime('dispatche_le')->nullable()->after('dispatche_par');
 
-            // Motif en cas de non traitement
-            $table->text('motif_non_traite')->nullable()->after('notes');
-
-            // Clés étrangères composites anti-fuite (§2.3)
-            $table->foreign(['entreprise_id', 'ville_id'])
-                ->references(['entreprise_id', 'id'])->on('villes')
+            // Clés étrangères (§2.3)
+            $table->foreign('ville_id')
+                ->references('id')->on('villes')
                 ->nullOnDelete();
 
-            $table->foreign(['entreprise_id', 'dispatche_par'])
-                ->references(['entreprise_id', 'id'])->on('comptes')
+            $table->foreign('dispatche_par')
+                ->references('id')->on('comptes')
                 ->nullOnDelete();
 
             // Index de filtrage rapide du dispatching journalier

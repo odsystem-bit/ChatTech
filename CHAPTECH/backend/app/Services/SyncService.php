@@ -75,6 +75,11 @@ class SyncService
                 $intervention->increment('revision');
                 $intervention->modifie_par = $compteId;
                 $intervention->save();
+
+                // Synchroniser immédiatement les ports utilisés et restants du boîtier FAT rattaché
+                if (!empty($intervention->fat_ref)) {
+                    \App\Http\Controllers\Api\V1\FatController::synchroniserUnFatDepuisIntervention($intervention);
+                }
             }
 
             return [
@@ -128,10 +133,17 @@ class SyncService
                 return ['ok' => true];
 
             case 'change_statut':
-                if (!in_array($op['valeur'], ['en_cours', 'termine'], true)) {
+                if (!in_array($op['valeur'], ['en_cours', 'termine', 'non_traite'], true)) {
                     throw new OperationInvalide("Statut inconnu : {$op['valeur']}");
                 }
-                $intervention->forceFill(['statut' => $op['valeur']])->save();
+                $updates = [
+                    'statut' => $op['valeur'],
+                    'statut_distribution' => $op['valeur'],
+                ];
+                if ($op['valeur'] === 'termine' && !$intervention->cloture_a) {
+                    $updates['cloture_a'] = now();
+                }
+                $intervention->forceFill($updates)->save();
                 if ($op['valeur'] === 'termine') {
                     // Déduction stock atomique, gardée par materiel_deduit (§5)
                     app(StockService::class)->deduirePose($intervention, $compteId);

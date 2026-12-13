@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { api } from '../api.js';
-import { Badge, Bouton, Champ, Select, Tableau, useCharge } from '../components/ui.jsx';
-import { imprimerBilanStockEquipe } from '../lib/rapportPdf.js';
+import { useAuth } from '../auth.jsx';
+import { Badge, Bouton, Champ, Select, Tableau, StatCard, useCharge } from '../components/ui.jsx';
+import { imprimerBilanStockEquipe, imprimerBordereauDotation } from '../lib/rapportPdf.js';
 
 // Libellé lisible d'un propriétaire de stock
 function proprietaire(s, equipes, villes) {
@@ -16,6 +17,8 @@ function proprietaire(s, equipes, villes) {
 }
 
 export default function Stock() {
+  const { compte } = useAuth();
+  const estAdmin = compte?.role === 'admin' || compte?.role === 'super_admin';
   const equipes = useCharge(() => api.get('/equipes'));
   const villes = useCharge(() => api.get('/villes'));
 
@@ -28,16 +31,131 @@ export default function Stock() {
   }
 
   const stocks = useCharge(() => api.get(chemin), [chemin]);
+  const stocksCentral = useCharge(() => api.get('/stock?central=1'));
   const alertes = useCharge(() => api.get('/stock/alertes'));
   const mouvementsHist = useCharge(() => api.get('/stock/mouvements?limit=300'));
+  const resumeEquipes = useCharge(() => api.get('/stock/equipes-resume'));
+  const demandesDotation = useCharge(() => api.get('/stock/demandes'));
 
-  // Mode de gestion : 'consulter' | 'journal_audit' | 'dotation_rapide' | 'import_csv' | 'mouvement_unitaire'
-  const [onglet, setOnglet] = useState('consulter');
+  // Mode de gestion : 'demandes_bordereaux' | 'suivi_equipes' | 'consulter' | 'journal_audit' | 'dotation_rapide' | 'import_csv' | 'mouvement_unitaire'
+  const [onglet, setOnglet] = useState('demandes_bordereaux');
+  const [filtreDemandesStatut, setFiltreDemandesStatut] = useState('tous');
+  const [emissionModal, setEmissionModal] = useState(null);
+  const [emissionEnCours, setEmissionEnCours] = useState(false);
+  const [apercuBordereau, setApercuBordereau] = useState(null);
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      demandesDotation.recharger();
+    }, 8000);
+    return () => clearInterval(t);
+  }, []);
+
+  function uniteNormalisee(code, uniteRaw) {
+    const c = String(code || '').toUpperCase();
+    if (/^CPC[_-]?\d+$/.test(c)) return 'pièce';
+    return uniteRaw || 'pièce';
+  }
+
+  function metrageCpcInfo(code, qte) {
+    const m = String(code || '').toUpperCase().match(/^CPC[_-]?(\d+)$/);
+    if (!m || !qte || Number(qte) <= 0) return null;
+    const unitaireM = Number(m[1]);
+    return `${Number(qte) * unitaireM}m (${qte}×${unitaireM}m)`;
+  }
+
+  function ouvrirModalEmission(demande) {
+    const centralList = Array.isArray(stocksCentral.data) ? stocksCentral.data : [];
+    const equipesResList = Array.isArray(resumeEquipes.data?.equipes) ? resumeEquipes.data.equipes : [];
+    const eqCourante = equipesResList.find((e) => Number(e.equipe_id) === Number(demande.equipe_id));
+
+    setEmissionModal({
+      id: demande.id,
+      reference: demande.reference,
+      equipeNom: demande.equipe?.nom || `#${demande.equipe_id}`,
+      demandeurNom: demande.demandeur?.nom || 'Chef d\'équipe',
+      note_demande: demande.note_demande || '',
+      note_gestionnaire: demande.note_gestionnaire || '',
+      de_type: compte?.ville_id ? 'ville' : 'central',
+      de_id: compte?.ville_id ? String(compte.ville_id) : '0',
+      lignes: (demande.lignes || []).map((l) => {
+        const stCentral = centralList.find((s) => Number(s.article_id) === Number(l.article_id));
+        const stEqLive = (eqCourante?.articles || []).find((a) => Number(a.article_id) === Number(l.article_id));
+        const code = l.article?.code || `#${l.article_id}`;
+        const restantDeclare = l.quantite_restante_equipe != null
+          ? Number(l.quantite_restante_equipe)
+          : (stEqLive ? Number(stEqLive.quantite) : 0);
+        const stockSys = l.stock_systeme_equipe != null
+          ? Number(l.stock_systeme_equipe)
+          : (stEqLive ? Number(stEqLive.quantite) : restantDeclare);
+
+        return {
+          article_id: l.article_id,
+          code,
+          libelle: l.article?.libelle || '',
+          unite: uniteNormalisee(code, l.article?.unite),
+          stock_systeme_equipe: stockSys,
+          quantite_restante_equipe: restantDeclare,
+          ecart_inventaire: restantDeclare - stockSys,
+          quantite_demandee: Number(l.quantite_demandee) || 0,
+          quantite_accordee: l.quantite_accordee != null ? Number(l.quantite_accordee) : (Number(l.quantite_demandee) || 0),
+          dispo_central: stCentral ? Number(stCentral.quantite) : 0,
+        };
+      }),
+    });
+  }
+
+  async function soumettreEmissionBordereau(e) {
+    e.preventDefault();
+    if (!emissionModal) return;
+    setEmissionEnCours(true);
+    setErreur(null);
+    setSucces(null);
+    try {
+      const res = await api.post(`/stock/demandes/${emissionModal.id}/emettre-bordereau`, {
+        de_type: emissionModal.de_type,
+        de_id: emissionModal.de_type === 'ville' ? Number(emissionModal.de_id || 0) : 0,
+        note_gestionnaire: emissionModal.note_gestionnaire,
+        lignes: emissionModal.lignes.map((l) => ({
+          article_id: l.article_id,
+          quantite_accordee: Math.max(0, Number(l.quantite_accordee) || 0),
+        })),
+      });
+      setSucces(res.message || `Bordereau ${emissionModal.reference} émis et envoyé au Chef d'équipe pour signature.`);
+      setEmissionModal(null);
+      demandesDotation.recharger();
+      stocks.recharger();
+      stocksCentral.recharger();
+      mouvementsHist.recharger();
+    } catch (err) {
+      setErreur(err.corps?.error ?? err.corps?.message ?? err.message ?? 'Échec d\'émission du bordereau.');
+    } finally {
+      setEmissionEnCours(false);
+    }
+  }
 
   // Filtres avancés pour le journal d'audit anti-détournement
   const [filtreAuditFlux, setFiltreAuditFlux] = useState('tous');
   const [rechercheAudit, setRechercheAudit] = useState('');
   const [filtreAuditAuteur, setFiltreAuditAuteur] = useState('');
+  const [filtreAuditEquipe, setFiltreAuditEquipe] = useState('');
+  const [articleAAjouter, setArticleAAjouter] = useState('');
+
+  // Sentinelle Stock Chap IA (Rupture J+5 & Anomalies de consommation)
+  const [sentinelleIa, setSentinelleIa] = useState(null);
+  const [sentinelleChargement, setSentinelleChargement] = useState(false);
+
+  async function chargerSentinelleStockIa() {
+    setSentinelleChargement(true);
+    try {
+      const res = await api.get('/ai-admin/sentinelle-stock');
+      setSentinelleIa(res);
+    } catch (err) {
+      setErreur(err?.message || 'Sentinelle Chap IA indisponible.');
+    } finally {
+      setSentinelleChargement(false);
+    }
+  }
 
   // État formulaire Mouvement Unitaire
   const [mvt, setMvt] = useState({
@@ -357,6 +475,14 @@ export default function Stock() {
       if (!matchArt && !matchMotif && !matchAuteur) return false;
     }
 
+    // Filtre Équipe (dotations + sorties + ajustements de cette équipe)
+    if (filtreAuditEquipe) {
+      const eqId = String(filtreAuditEquipe);
+      const matchVers = m.vers_type === 'equipe' && String(m.vers_id) === eqId;
+      const matchDe = m.de_type === 'equipe' && String(m.de_id) === eqId;
+      if (!matchVers && !matchDe) return false;
+    }
+
     // Filtre Auteur
     if (filtreAuditAuteur && (m.auteur?.nom !== filtreAuditAuteur)) return false;
 
@@ -369,198 +495,816 @@ export default function Stock() {
     return true;
   });
 
+  function nomTrajet(type, id) {
+    if (type === 'equipe') {
+      const eq = listeEquipes.find((e) => String(e.id) === String(id));
+      return eq ? `Équipe ${eq.nom}` : `Équipe #${id}`;
+    }
+    if (type === 'ville') {
+      const v = listeVilles.find((x) => String(x.id) === String(id));
+      return v ? `Dépôt ${v.nom}` : `Ville #${id}`;
+    }
+    if (type === 'central') return 'Stock Central';
+    if (type === 'transit' || type === 'transit_dotation') return `Transit Bordereau #${id} (Attente signature Chef)`;
+    if (type === 'exterieur') return 'Fournisseur / Extérieur';
+    if (type === 'rebut') return 'Régularisation / Rebut';
+    return `${type} #${id}`;
+  }
+
   // Export CSV propre du Journal d'Audit Anti-Détournement
   function exporterAuditJournalCsv() {
-    if (mouvementsFiltres.length === 0) return;
+    if (mouvementsFiltres.length === 0) {
+      alert('Aucun mouvement à exporter pour les filtres actuels.');
+      return;
+    }
     const lignes = [
       ['Date & Heure', 'Auteur', 'Rôle Auteur', 'Code Article', 'Libellé Article', 'De (Origine)', 'Vers (Destination)', 'Quantité', 'Unité', 'Motif Déclaré', 'Réf Opération'].join(';')
     ];
     mouvementsFiltres.forEach(m => {
       lignes.push([
         m.created_at ? new Date(m.created_at).toLocaleString('fr-FR') : '—',
-        `"${(m.auteur?.nom ?? 'Système').replace(/"/g, '""')}"`,
-        `"${(m.auteur?.role ?? 'admin').replace(/"/g, '""')}"`,
-        `"${(m.article?.code ?? '').replace(/"/g, '""')}"`,
-        `"${(m.article?.libelle ?? '').replace(/"/g, '""')}"`,
-        `"${m.de_type} #${m.de_id}"`,
-        `"${m.vers_type} #${m.vers_id}"`,
+        `"${String(m.auteur?.nom ?? 'Système').replace(/"/g, '""')}"`,
+        `"${String(m.auteur?.role ?? 'admin').replace(/"/g, '""')}"`,
+        `"${String(m.article?.code ?? '').replace(/"/g, '""')}"`,
+        `"${String(m.article?.libelle ?? '').replace(/"/g, '""')}"`,
+        `"${nomTrajet(m.de_type, m.de_id).replace(/"/g, '""')}"`,
+        `"${nomTrajet(m.vers_type, m.vers_id).replace(/"/g, '""')}"`,
         m.quantite,
-        `"${(m.article?.unite ?? 'U').replace(/"/g, '""')}"`,
-        `"${(m.motif ?? '').replace(/"/g, '""')}"`,
-        `"${(m.operation_id ?? m.intervention_id ?? '').replace(/"/g, '""')}"`
+        `"${String(m.article?.unite ?? 'U').replace(/"/g, '""')}"`,
+        `"${String(m.motif ?? '').replace(/"/g, '""')}"`,
+        `"${String(m.operation_id ?? m.intervention_id ?? '').replace(/"/g, '""')}"`
       ].join(';'));
     });
     const blob = new Blob(['\uFEFF' + lignes.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `audit_mouvements_stock_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `historique_stock_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
     link.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+
+  const totauxStock = useMemo(() => {
+    const listEq = resumeEquipes.data?.equipes ?? [];
+    const totalPiecesEquipes = listEq.reduce((acc, eq) => acc + (Number(eq.total_pieces) || 0), 0);
+    const alertesList = alertes.data ?? [];
+    const nbRuptures = alertesList.filter((a) => Number(a.quantite) <= 0).length;
+    const nbFaibles = alertesList.filter((a) => Number(a.quantite) > 0 && Number(a.quantite) <= 5).length;
+    return {
+      totalPieces: totalPiecesEquipes,
+      nbEquipes: listEq.length,
+      nbRuptures,
+      nbFaibles,
+      totalAlertes: alertesList.length,
+    };
+  }, [resumeEquipes.data, alertes.data]);
 
   return (
     <div className="space-y-6">
+      {/* En-tête épuré style GLPI / Google */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Gestion du Stock</h1>
-          <p className="text-xs text-slate-500">
-            Stock Central &rarr; Dépôts par Ville &rarr; Dotations d'Équipes terrain
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900">Stock & Matériel</h1>
+        <div className="flex items-center gap-2">
+          <Bouton
+            variante="primaire"
+            onClick={chargerSentinelleStockIa}
+            disabled={sentinelleChargement}
+          >
+            {sentinelleChargement ? 'Analyse IA...' : 'Sentinelle Chap IA (J+5)'}
+          </Bouton>
           <Bouton
             variante="neutre"
             onClick={exporterInventaire}
             disabled={exportEnCours}
             title="Télécharger l'inventaire filtré au format CSV / Excel"
           >
-            {exportEnCours ? 'Téléchargement…' : 'Exporter l’inventaire (Excel/CSV)'}
+            {exportEnCours ? 'Téléchargement…' : 'Exporter CSV'}
+          </Bouton>
+          <Bouton
+            variante="neutre"
+            onClick={() => {
+              demandesDotation.recharger();
+              stocks.recharger();
+              stocksCentral.recharger();
+              alertes.recharger();
+              resumeEquipes.recharger();
+              mouvementsHist.recharger();
+            }}
+          >
+            Actualiser
           </Bouton>
         </div>
       </div>
 
+      {/* Cartes KPI épurées (StatCards) */}
+      {sentinelleIa && (
+        <div className="rounded-2xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-4 shadow-xs">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900">Sentinelle Stock Chap IA : Prévision J+5 et Contrôle Anti-Coulage</h3>
+              <p className="text-xs text-slate-600">
+                Moyenne câble entreprise : <strong>{sentinelleIa.moyenne_entreprise_cable_m ?? 0} m / dossier clôturé</strong>
+                {sentinelleIa.total_dossiers_analyses ? ` (sur ${sentinelleIa.total_dossiers_analyses} raccordements mesurés)` : ''}
+              </p>
+              {sentinelleIa.synthese_ia && (
+                <p className="mt-1 text-xs font-medium text-indigo-950">{sentinelleIa.synthese_ia}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setSentinelleIa(null)}
+              className="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-50"
+            >
+              Fermer
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                Prévisions de rupture sous 7 jours ({sentinelleIa.ruptures_prevues_j5?.length || 0})
+              </p>
+              {(!sentinelleIa.ruptures_prevues_j5 || sentinelleIa.ruptures_prevues_j5.length === 0) ? (
+                <p className="text-xs text-emerald-700 font-medium">Aucune rupture imminente détectée au rythme actuel.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100 text-xs">
+                  {sentinelleIa.ruptures_prevues_j5.map((r, ri) => (
+                    <li key={ri} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-slate-900">{r.libelle}</span>{' '}
+                        <span className="font-mono text-[11px] text-slate-500">({r.code})</span>
+                        <p className="text-[11px] text-slate-500">
+                          Central : {r.stock_central} {r.unite} | Flux : {r.vitesse_jour}/j | Réappro : +{r.commande_suggeree}
+                        </p>
+                      </div>
+                      <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${r.urgence === 'critique' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'}`}>
+                        {r.jours_autonomie != null ? `${r.jours_autonomie} j` : 'Stock bas'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                Équipes à réapprovisionner ({sentinelleIa.equipes_a_reapprovisionner?.length || 0})
+              </p>
+              {(!sentinelleIa.equipes_a_reapprovisionner || sentinelleIa.equipes_a_reapprovisionner.length === 0) ? (
+                <p className="text-xs text-emerald-700 font-medium">Toutes les équipes disposent d'un kit complet (ONT, PTO, Câble).</p>
+              ) : (
+                <ul className="divide-y divide-slate-100 text-xs">
+                  {sentinelleIa.equipes_a_reapprovisionner.map((eq, ei) => (
+                    <li key={ei} className="py-2 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-900">{eq.equipe}</p>
+                        <p className="text-[11px] text-amber-800 font-medium">Stock restant : {eq.detail}</p>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                        À doter
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
+                Écarts de consommation & Rebuts ({sentinelleIa.anomalies_consommation?.length || 0})
+              </p>
+              {(!sentinelleIa.anomalies_consommation || sentinelleIa.anomalies_consommation.length === 0) ? (
+                <p className="text-xs text-emerald-700 font-medium">Aucun dépassement anormal détecté par rapport à la moyenne.</p>
+              ) : (
+                <ul className="space-y-2 text-xs">
+                  {sentinelleIa.anomalies_consommation.map((an, ai) => (
+                    <li key={ai} className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-rose-950">
+                      <p className="font-bold">{an.equipe}</p>
+                      <p className="text-[11px] mt-0.5">{an.alerte}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <StatCard
+          titre="Matériel en circulation"
+          valeur={totauxStock.totalPieces.toLocaleString('fr-FR')}
+          unite="unités"
+          statut="neutre"
+        />
+        <StatCard
+          titre="Équipes dotées"
+          valeur={totauxStock.nbEquipes}
+          unite="équipes"
+          statut="info"
+        />
+        <StatCard
+          titre="Alertes stock (≤ 5)"
+          valeur={totauxStock.nbFaibles}
+          statut={totauxStock.nbFaibles > 0 ? "alerte" : "succes"}
+          badge={totauxStock.nbFaibles > 0 ? "Réappro requis" : "OK"}
+        />
+        <StatCard
+          titre="Ruptures de stock"
+          valeur={totauxStock.nbRuptures}
+          statut={totauxStock.nbRuptures > 0 ? "danger" : "succes"}
+          badge={totauxStock.nbRuptures > 0 ? "Critique" : "0 rupture"}
+        />
+      </div>
+
+      {/* Alertes actives sous forme de bannière sobre */}
       {alertes.data?.length > 0 && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
-          <p className="font-semibold text-amber-800">
-            {alertes.data.length} stock{alertes.data.length > 1 ? 's' : ''} négatif{alertes.data.length > 1 ? 's' : ''} à régulariser
-          </p>
-          <ul className="mt-2 space-y-1 text-sm text-amber-900">
+        <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-wider text-amber-900">
+              {alertes.data.length} {alertes.data.length > 1 ? 'alertes' : 'alerte'} de stock signalée{alertes.data.length > 1 ? 's' : ''}
+            </span>
+            <span className="text-[11px] font-semibold text-amber-800">Seuil de sécurité ≤ 5</span>
+          </div>
+          <ul className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
             {alertes.data.map((a) => (
-              <li key={a.id}>
-                {a.proprietaire} — {a.article?.code} {a.article?.libelle} :{' '}
-                <span className="font-bold text-rose-600">{a.quantite}</span>
-                {a.article?.unite ? ` ${a.article.unite}` : ''}
+              <li key={a.id} className="bg-white rounded-lg p-2.5 border border-amber-200/80 flex items-center justify-between">
+                <div>
+                  <span className="font-semibold text-slate-800 block">{a.proprietaire}</span>
+                  <span className="text-[11px] text-slate-500">{a.article?.code} - {a.article?.libelle}</span>
+                </div>
+                <span className={`font-mono font-bold px-2 py-0.5 rounded text-xs ${
+                  a.quantite <= 0 ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-amber-50 text-amber-700 border border-amber-200'
+                }`}>
+                  {a.quantite <= 0 ? 'Rupture' : `${a.quantite} ${a.article?.unite || ''}`}
+                </span>
               </li>
             ))}
           </ul>
         </div>
       )}
 
-      {/* Onglets d'action rapide */}
-      <div className="flex border-b border-slate-200 space-x-4 overflow-x-auto">
+      {/* Onglets style pills segmentés sobres */}
+      <div className="flex border-b border-slate-200 space-x-1 overflow-x-auto">
         <button
           type="button"
-          onClick={() => { setOnglet('consulter'); setErreur(null); setSucces(null); }}
-          className={`pb-2.5 px-1 text-sm font-semibold border-b-2 whitespace-nowrap transition-all ${
-            onglet === 'consulter'
+          onClick={() => { setOnglet('demandes_bordereaux'); setErreur(null); setSucces(null); demandesDotation.recharger(); }}
+          className={`pb-2.5 px-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all flex items-center gap-1.5 ${
+            onglet === 'demandes_bordereaux'
               ? 'border-[#142D4E] text-[#142D4E]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Consulter l'Inventaire & Soldes
-        </button>
-
-        <button
-          type="button"
-          onClick={() => { setOnglet('journal_audit'); setErreur(null); setSucces(null); mouvementsHist.recharger(); }}
-          className={`pb-2.5 px-2 text-sm font-semibold border-b-2 whitespace-nowrap transition-all flex items-center gap-1.5 ${
-            onglet === 'journal_audit'
-              ? 'border-emerald-600 text-emerald-800 font-bold'
-              : 'border-transparent text-slate-600 hover:text-emerald-700'
-          }`}
-        >
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          <span>Historique des Mouvements</span>
-          {mouvementsListe.length > 0 && (
-            <span className="ml-1 text-[11px] px-1.5 py-0.2 rounded-full bg-emerald-100 text-emerald-800 font-bold">
-              {mouvementsListe.length}
+          <span>Demandes Équipes & Bordereaux</span>
+          {((demandesDotation.data?.compteurs?.soumise || 0) + (demandesDotation.data?.compteurs?.contestee || 0)) > 0 && (
+            <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-rose-600 text-white font-extrabold">
+              {(demandesDotation.data?.compteurs?.soumise || 0) + (demandesDotation.data?.compteurs?.contestee || 0)}
             </span>
           )}
         </button>
 
         <button
           type="button"
-          onClick={() => {
-            setOnglet('dotation_rapide');
-            setErreur(null);
-            setSucces(null);
-            if (lignesDotation.length === 0) appliquerPack('pack_standard');
-          }}
-          className={`pb-2.5 px-1 text-sm font-semibold border-b-2 transition-all ${
-            onglet === 'dotation_rapide'
+          onClick={() => { setOnglet('suivi_equipes'); setErreur(null); setSucces(null); resumeEquipes.recharger(); }}
+          className={`pb-2.5 px-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
+            onglet === 'suivi_equipes'
               ? 'border-[#142D4E] text-[#142D4E]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Attribution Équipe en 1 Clic (Dotation Lot)
+          Par équipe
+          {resumeEquipes.data?.equipes && (
+            <span className="ml-1.5 text-[10px] px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-700">
+              {resumeEquipes.data.equipes.length}
+            </span>
+          )}
         </button>
 
         <button
           type="button"
+          onClick={() => { setOnglet('consulter'); setErreur(null); setSucces(null); }}
+          className={`pb-2.5 px-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
+            onglet === 'consulter'
+              ? 'border-[#142D4E] text-[#142D4E]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Dépôt central & dépôts
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { setOnglet('journal_audit'); setErreur(null); setSucces(null); mouvementsHist.recharger(); }}
+          className={`pb-2.5 px-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
+            onglet === 'journal_audit'
+              ? 'border-[#142D4E] text-[#142D4E]'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          Journal des mouvements
+          {mouvementsListe.length > 0 && (
+            <span className="ml-1.5 text-[10px] px-1.5 py-0.2 rounded-full bg-slate-100 text-slate-700">
+              {mouvementsListe.length}
+            </span>
+          )}
+        </button>
+
+        {estAdmin && (
+          <button
+            type="button"
+            onClick={() => {
+              setOnglet('dotation_rapide');
+              setErreur(null);
+              setSucces(null);
+              if (lignesDotation.length === 0) appliquerPack('pack_standard');
+            }}
+            className={`pb-2.5 px-3 text-xs font-bold border-b-2 whitespace-nowrap transition-all ${
+              onglet === 'dotation_rapide'
+                ? 'border-[#142D4E] text-[#142D4E]'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Dotation d'urgence (Admin)
+          </button>
+        )}
+
+        <button
+          type="button"
           onClick={() => { setOnglet('import_csv'); setErreur(null); setSucces(null); }}
-          className={`pb-2.5 px-1 text-sm font-semibold border-b-2 transition-all ${
+          className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-all ${
             onglet === 'import_csv'
               ? 'border-[#142D4E] text-[#142D4E]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Importer un Inventaire (CSV / Excel)
+          Importer inventaire
         </button>
 
         <button
           type="button"
           onClick={() => { setOnglet('mouvement_unitaire'); setErreur(null); setSucces(null); }}
-          className={`pb-2.5 px-1 text-sm font-semibold border-b-2 transition-all ${
+          className={`pb-2.5 px-3 text-xs font-bold border-b-2 transition-all ${
             onglet === 'mouvement_unitaire'
               ? 'border-[#142D4E] text-[#142D4E]'
               : 'border-transparent text-slate-500 hover:text-slate-800'
           }`}
         >
-          Transfert Unitaire Manuel
+          Transfert manuel
         </button>
       </div>
 
+      {/* Messages globaux Succès / Erreur */}
+      {erreur && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800">
+          {erreur}
+        </div>
+      )}
+      {succes && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+          {succes}
+        </div>
+      )}
+
       {/* ========================================================================= */}
-      {/* ONGLET AUDIT : JOURNAL D'AUDIT & TRAÇABILITÉ ANTI-DÉTOURNEMENT            */}
+      {/* ONGLET DEMANDES ÉQUIPES & BORDEREAUX CONTRADICTOIRES SIGNÉS               */}
       {/* ========================================================================= */}
-      {onglet === 'journal_audit' && (
-        <div className="space-y-5 rounded-2xl border border-emerald-200/80 bg-white p-6 shadow-sm">
-          {/* Bannière de Sécurité & Conformité */}
-          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl bg-gradient-to-r from-emerald-950 via-slate-900 to-teal-950 p-4 text-white">
-            <div className="space-y-1">
-              <div className="inline-flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                  </svg>
-                </span>
-                <h2 className="text-base font-bold tracking-tight text-white">
-                  Historique des Mouvements de Stock
+      {onglet === 'demandes_bordereaux' && (() => {
+        const listeDem = Array.isArray(demandesDotation.data?.demandes) ? demandesDotation.data.demandes : [];
+        const cpt = demandesDotation.data?.compteurs || {};
+        const contestationsActives = listeDem.filter((d) => d.statut === 'contestee');
+        const demandesAffichees = filtreDemandesStatut === 'tous'
+          ? listeDem
+          : listeDem.filter((d) => d.statut === filtreDemandesStatut);
+
+        const badgeStatut = (st) => {
+          if (st === 'soumise') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800 border border-sky-200">À préparer (Demande Chef)</span>;
+          if (st === 'bordereau_emis') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300">En transit — Attente signature Chef</span>;
+          if (st === 'signee_validee') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">✓ Signé par le Chef & Crédité</span>;
+          if (st === 'contestee') return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300">🚨 Écart contesté par le Chef</span>;
+          return <span className="text-xs font-semibold text-slate-600">{st}</span>;
+        };
+
+        return (
+          <div className="space-y-4">
+            {/* Explication claire du protocole Double Verrou */}
+            <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#142D4E] uppercase tracking-wide">
+                  Protocole de Dotation à Double Verrou (Anti-Gruge)
                 </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  1. Seul le <strong>Chef d'équipe</strong> soumet la demande sur l'APK → 2. Le <strong>Gestionnaire</strong> prépare le lot et émet le Bordereau → 3. Le stock n'est imputé à l'équipe qu'après <strong>signature tactile du Chef</strong>.
+                </p>
               </div>
-              <p className="text-xs text-slate-300">
-                Traçabilité des entrées, sorties et transferts de matériel par équipe et gestionnaire.
-              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: 'tous', label: `Tous (${listeDem.length})` },
+                  { id: 'soumise', label: `À traiter (${cpt.soumise || 0})` },
+                  { id: 'bordereau_emis', label: `Attente signature (${cpt.bordereau_emis || 0})` },
+                  { id: 'signee_validee', label: `Signés (${cpt.signee_validee || 0})` },
+                  { id: 'contestee', label: `Contestés (${cpt.contestee || 0})` },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setFiltreDemandesStatut(f.id)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors ${
+                      filtreDemandesStatut === f.id
+                        ? 'bg-[#142D4E] text-white border-[#142D4E]'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={exporterAuditJournalCsv}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500 transition-colors shadow-sm"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-                <span>Télécharger Registre (Excel/CSV)</span>
-              </button>
+            {/* Bannière rouge immédiate pour l'Admin en cas d'écart signalé par un Chef */}
+            {contestationsActives.length > 0 && (
+              <div className="rounded-xl border-2 border-rose-300 bg-rose-50 p-4 space-y-2">
+                <p className="text-xs font-extrabold uppercase tracking-wider text-rose-900">
+                  🚨 {contestationsActives.length} bordereau(x) refusé(s) pour écart constaté par le Chef d'équipe (0 pièce imputée à l'équipe)
+                </p>
+                {contestationsActives.map((c) => (
+                  <div key={c.id} className="bg-white rounded-lg border border-rose-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-mono font-extrabold text-rose-800">{c.reference}</span>
+                      {' — '}
+                      <span className="font-bold text-slate-900">{c.equipe?.nom}</span>
+                      {' (Chef : '}
+                      <span className="font-semibold">{c.demandeur?.nom}</span>
+                      {') : '}
+                      <span className="text-rose-700 font-semibold">« {c.motif_contestation} »</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => ouvrirModalEmission(c)}
+                        className="rounded-lg bg-rose-700 text-white px-3 py-1.5 text-xs font-bold hover:bg-rose-800"
+                      >
+                        Corriger & Ré-émettre Bordereau
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
 
-              <button
-                type="button"
-                onClick={() => mouvementsHist.recharger()}
-                className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/20 transition-colors"
-                title="Actualiser en temps réel"
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
-                </svg>
-                <span>Actualiser</span>
-              </button>
+            {demandesDotation.chargement && listeDem.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500 bg-white rounded-xl border border-slate-200">
+                Chargement des demandes de dotation et bordereaux...
+              </div>
+            ) : demandesAffichees.length === 0 ? (
+              <div className="p-10 text-center bg-white rounded-xl border border-slate-200">
+                <p className="text-sm font-bold text-slate-700">Aucune demande de dotation ou bordereau dans cette vue.</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Dès qu'un Chef d'équipe lance une demande depuis l'APK ChapTech, elle apparaît ici en temps réel avec alerte sonore.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {demandesAffichees.map((d) => (
+                  <div key={d.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs hover:border-slate-300 transition-all">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-sm font-black text-[#142D4E]">{d.reference}</span>
+                          {badgeStatut(d.statut)}
+                          <span className="text-xs font-bold text-slate-800 bg-slate-100 px-2 py-0.5 rounded">
+                            Équipe : {d.equipe?.nom || `#${d.equipe_id}`}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600">
+                          Demandé par <strong>{d.demandeur?.nom || 'Chef'}</strong> le {d.created_at ? new Date(d.created_at).toLocaleString('fr-FR') : '—'}
+                          {d.gestionnaire && (
+                            <> • Préparé par <strong>{d.gestionnaire.nom}</strong></>
+                          )}
+                          {d.signe_le && (
+                            <> • <span className="text-emerald-700 font-semibold">Signé le {new Date(d.signe_le).toLocaleString('fr-FR')}</span></>
+                          )}
+                        </p>
+                        {d.note_demande && (
+                          <p className="text-xs text-slate-700 bg-slate-50 border border-slate-200/80 rounded px-2.5 py-1 inline-block mt-1">
+                            💬 Note du Chef : <em>{d.note_demande}</em>
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(d.statut === 'soumise' || d.statut === 'contestee') && (
+                          <Bouton onClick={() => ouvrirModalEmission(d)}>
+                            Préparer & Émettre Bordereau
+                          </Bouton>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setApercuBordereau(d)}
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                        >
+                          Voir Bordereau
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => imprimerBordereauDotation(d)}
+                          className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100"
+                        >
+                          Imprimer PDF
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Détail contradictoire des articles : Restant Équipe | Demandé | Accordé | Écart */}
+                    <div className="mt-3 pt-3 border-t border-slate-100 overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="text-[10px] uppercase text-slate-500 border-b border-slate-100">
+                          <tr>
+                            <th className="py-1.5 text-left">Article</th>
+                            <th className="py-1.5 text-right">Restant Équipe</th>
+                            <th className="py-1.5 text-right">Demandé</th>
+                            <th className="py-1.5 text-right">Accordé</th>
+                            <th className="py-1.5 text-right">Écart</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-50">
+                          {(d.lignes || []).map((l) => {
+                            const code = l.article?.code || `#${l.article_id}`;
+                            const unite = uniteNormalisee(code, l.article?.unite);
+                            const restant = l.quantite_restante_equipe ?? l.stock_systeme_equipe ?? 0;
+                            const ecartInv = Number(l.ecart_inventaire || 0);
+                            const ecartDot = l.quantite_accordee != null
+                              ? Number(l.quantite_accordee) - Number(l.quantite_demandee || 0)
+                              : null;
+                            const cpcInfo = metrageCpcInfo(code, l.quantite_accordee ?? l.quantite_demandee);
+
+                            return (
+                              <tr key={l.id}>
+                                <td className="py-1.5 pr-2">
+                                  <span className="font-bold text-slate-900">{code}</span>
+                                  <span className="text-slate-500 ml-1.5">{l.article?.libelle || ''}</span>
+                                  {cpcInfo && (
+                                    <span className="ml-1.5 inline-block rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-bold text-indigo-700 border border-indigo-200">
+                                      Câble : {cpcInfo}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-mono font-semibold text-slate-700">
+                                  {restant} {unite}
+                                  {ecartInv !== 0 && (
+                                    <span className="ml-1 text-[10px] font-extrabold text-rose-600">
+                                      (inv {ecartInv > 0 ? `+${ecartInv}` : ecartInv})
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-mono font-bold text-slate-900">
+                                  {l.quantite_demandee} {unite}
+                                </td>
+                                <td className="py-1.5 px-2 text-right font-mono font-extrabold text-sky-700">
+                                  {l.quantite_accordee != null ? `${l.quantite_accordee} ${unite}` : '—'}
+                                </td>
+                                <td className="py-1.5 pl-2 text-right font-mono font-extrabold">
+                                  {ecartDot != null ? (
+                                    <span className={ecartDot === 0 ? 'text-emerald-700' : ecartDot < 0 ? 'text-amber-700' : 'text-sky-700'}>
+                                      {ecartDot > 0 ? `+${ecartDot}` : ecartDot}
+                                    </span>
+                                  ) : (
+                                    <span className={ecartInv !== 0 ? 'text-rose-600' : 'text-slate-400'}>
+                                      {ecartInv !== 0 ? (ecartInv > 0 ? `+${ecartInv}` : ecartInv) : '0'}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* ========================================================================= */}
+      {/* ONGLET SUIVI EN DIRECT DES ÉQUIPES                                        */}
+      {/* ========================================================================= */}
+      {onglet === 'suivi_equipes' && (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between pb-1">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-600">Stock par équipe</h2>
+            <Bouton
+              variante="neutre"
+              onClick={() => {
+                resumeEquipes.recharger();
+                alertes.recharger();
+                mouvementsHist.recharger();
+              }}
+            >
+              Actualiser équipes
+            </Bouton>
+          </div>
+
+          {resumeEquipes.chargement && (
+            <div className="p-8 text-center text-sm font-semibold text-slate-500 bg-white rounded-2xl border border-slate-200">
+              Chargement des stocks d'équipes en temps réel...
+            </div>
+          )}
+
+          {resumeEquipes.data?.equipes && resumeEquipes.data.equipes.length === 0 && (
+            <div className="p-8 text-center text-sm text-slate-500 bg-white rounded-2xl border border-slate-200">
+              Aucune équipe active trouvée.
+            </div>
+          )}
+
+          {resumeEquipes.data?.equipes && resumeEquipes.data.equipes.map((eq) => (
+            <div key={eq.equipe_id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
+              {/* Entête Équipe */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#142D4E] text-white font-bold text-sm">
+                    {eq.nom.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-bold text-slate-900">
+                        {eq.nom}
+                      </h3>
+                      <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+                        #{eq.equipe_id}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
+                      <span>{eq.total_pieces} pièces</span>
+                      {eq.nb_ruptures > 0 && (
+                        <span className="text-rose-700 font-bold bg-rose-50 px-2 py-0.2 rounded border border-rose-200">
+                          {eq.nb_ruptures} rupture
+                        </span>
+                      )}
+                      {eq.nb_faibles > 0 && (
+                        <span className="text-amber-700 font-bold bg-amber-50 px-2 py-0.2 rounded border border-amber-200">
+                          {eq.nb_faibles} stock faible
+                        </span>
+                      )}
+                      {eq.nb_ruptures === 0 && eq.nb_faibles === 0 && (
+                        <span className="text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.2 rounded border border-emerald-200">
+                          Stock optimal
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Bouton
+                    variante="primaire"
+                    onClick={() => {
+                      setDotationEquipeId(String(eq.equipe_id));
+                      setOnglet('dotation_rapide');
+                      if (lignesDotation.length === 0) appliquerPack('pack_standard');
+                    }}
+                  >
+                    Doter l'équipe
+                  </Bouton>
+
+                  <Bouton
+                    variante="neutre"
+                    onClick={() => {
+                      setFiltreAuditEquipe(String(eq.equipe_id));
+                      setOnglet('journal_audit');
+                      mouvementsHist.recharger();
+                    }}
+                  >
+                    Historique
+                  </Bouton>
+                </div>
+              </div>
+
+              {/* Grille Matériel par Équipe */}
+              <div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-2">
+                  {eq.articles.map((art) => {
+                    let cardBorder = 'border-slate-200 bg-slate-50/50 text-slate-900';
+                    let badgeBg = 'bg-slate-100 text-slate-600';
+                    let statusLabel = 'OK';
+
+                    if (art.quantite <= 0) {
+                      cardBorder = 'border-rose-200 bg-rose-50/40 text-rose-900';
+                      badgeBg = 'bg-rose-100 text-rose-800 font-bold';
+                      statusLabel = 'Rupture';
+                    } else if (art.quantite <= 5) {
+                      cardBorder = 'border-amber-200 bg-amber-50/40 text-amber-900';
+                      badgeBg = 'bg-amber-100 text-amber-800 font-bold';
+                      statusLabel = 'Faible';
+                    } else {
+                      badgeBg = 'bg-emerald-50 text-emerald-800 font-semibold';
+                      statusLabel = 'Dispo';
+                    }
+
+                    return (
+                      <div key={art.article_id} className={`rounded-lg border p-2.5 flex flex-col justify-between ${cardBorder}`}>
+                        <div className="flex items-start justify-between gap-1 mb-1">
+                          <span className="font-mono text-xs font-bold tracking-tight">
+                            {art.code}
+                          </span>
+                          <span className={`text-[10px] px-1.5 py-0.2 rounded ${badgeBg}`}>
+                            {statusLabel}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate" title={art.libelle}>
+                          {art.libelle}
+                        </div>
+                        <div className="mt-2 text-right">
+                          <span className="font-mono text-base font-black">
+                            {art.quantite}
+                          </span>
+                          <span className="text-[10px] text-slate-400 ml-1">
+                            {art.unite || 'U'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Dernières Déductions / Consommations Terrain */}
+              <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Dernières consommations chantiers
+                  </h4>
+                </div>
+
+                {(!eq.derniers_mouvements || eq.derniers_mouvements.length === 0) ? (
+                  <p className="text-xs text-slate-400 italic py-1">
+                    Aucun mouvement récent enregistré.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-200/50 text-xs">
+                    {eq.derniers_mouvements.map((m) => (
+                      <div key={m.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className={`px-1.5 py-0.2 rounded font-mono font-bold text-xs ${
+                            m.type === 'sortie'
+                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          }`}>
+                            {m.type === 'sortie' ? `-${m.quantite}` : `+${m.quantite}`} {m.article_code}
+                          </span>
+                          <span className="text-slate-700 font-medium truncate max-w-xs" title={m.article_libelle}>
+                            {m.article_libelle}
+                          </span>
+                          {m.client_nom && (
+                            <span className="text-slate-600 font-medium text-[11px]">
+                              Client: {m.client_nom}
+                            </span>
+                          )}
+                          {m.motif && (
+                            <span className="text-slate-400 text-[11px]">
+                              ({m.motif.replace(/_/g, ' ')})
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 text-slate-400 font-mono text-[11px]">
+                          {m.intervention_id && (
+                            <span className="text-slate-500">
+                              Dossier: {m.intervention_id.slice(0, 8)}...
+                            </span>
+                          )}
+                          <span>{m.created_at || 'Récemment'}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* ONGLET AUDIT : JOURNAL D'AUDIT                                             */}
+      {/* ========================================================================= */}
+      {onglet === 'journal_audit' && (
+        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-2xs">
+          {/* En-tête sobre style GLPI */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <h2 className="text-base font-bold text-slate-900">
+              Journal des mouvements de stock
+            </h2>
+            <div className="flex items-center gap-2">
+              <Bouton variante="neutre" onClick={exporterAuditJournalCsv}>
+                Exporter CSV
+              </Bouton>
+              <Bouton variante="neutre" onClick={() => mouvementsHist.recharger()}>
+                Actualiser
+              </Bouton>
             </div>
           </div>
 
@@ -631,6 +1375,20 @@ export default function Stock() {
                 </select>
               </div>
 
+              <div className="flex items-center gap-1 text-xs">
+                <span className="text-slate-500 font-medium">Équipe :</span>
+                <select
+                  value={filtreAuditEquipe}
+                  onChange={(e) => setFiltreAuditEquipe(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none"
+                >
+                  <option value="">Toutes les équipes</option>
+                  {listeEquipes.map((eq) => (
+                    <option key={eq.id} value={eq.id}>{eq.nom}</option>
+                  ))}
+                </select>
+              </div>
+
               {auteursUniques.length > 0 && (
                 <div className="flex items-center gap-1 text-xs">
                   <span className="text-slate-500 font-medium">Auteur :</span>
@@ -697,10 +1455,10 @@ export default function Stock() {
                 rendu: (m) => (
                   <div>
                     <span className="font-mono text-xs font-bold text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded mr-1.5">
-                      {m.article?.code || 'ART'}
+                      {m.article?.code || m.article_code || (m.article_id ? `ART#${m.article_id}` : 'MAT')}
                     </span>
                     <span className="text-xs font-medium text-slate-800">
-                      {m.article?.libelle || '—'}
+                      {m.article?.libelle || m.article_libelle || 'Matériel réseau standard'}
                     </span>
                   </div>
                 ),
@@ -711,12 +1469,17 @@ export default function Stock() {
                 rendu: (m) => (
                   <div className="text-xs flex items-center gap-1.5 flex-wrap">
                     <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium capitalize border border-slate-200">
-                      {m.de_type === 'central' ? 'Magasin Central' : `${m.de_type} #${m.de_id}`}
+                      {m.de_type === 'central' ? 'Magasin Central' : m.de_type === 'equipe' ? `Équipe #${m.de_id}` : `${m.de_type} #${m.de_id}`}
                     </span>
                     <span className="text-slate-400 font-bold">&rarr;</span>
                     <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-800 font-bold capitalize border border-sky-200">
-                      {m.vers_type === 'equipe' ? `Camionnette Équipe #${m.vers_id}` : m.vers_type === 'abonne' ? `Abonné Chantier` : `${m.vers_type} #${m.vers_id}`}
+                      {m.vers_type === 'equipe' ? `Camionnette Équipe #${m.vers_id}` : m.vers_type === 'abonne' ? (m.intervention?.client_nom ? `Abonné: ${m.intervention.client_nom}` : `Abonné Chantier`) : `${m.vers_type} #${m.vers_id}`}
                     </span>
+                    {m.intervention_id && (
+                      <span className="font-mono text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200" title={m.intervention_id}>
+                        Dossier: {m.intervention_id.slice(0, 8)}...
+                      </span>
+                    )}
                   </div>
                 ),
               },
@@ -724,15 +1487,15 @@ export default function Stock() {
                 cle: 'quantite',
                 label: 'Quantité',
                 rendu: (m) => {
-                  const isEntree = m.vers_type === 'central' || m.de_type === 'fournisseur';
+                  const isSortie = m.vers_type === 'abonne' || m.motif === 'consommation_chantier' || m.vers_type === 'rebut';
                   return (
                     <div className="text-right pr-4">
                       <span className={`inline-flex items-center px-2 py-0.5 rounded-full font-mono font-bold text-xs ${
-                        isEntree 
+                        !isSortie 
                           ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' 
                           : 'bg-rose-50 text-rose-800 border border-rose-200'
                       }`}>
-                        {isEntree ? `+${m.quantite}` : `-${m.quantite}`} {m.article?.unite || 'U'}
+                        {!isSortie ? `+${m.quantite}` : `-${m.quantite}`} {m.article?.unite || 'U'}
                       </span>
                     </div>
                   );
@@ -760,19 +1523,14 @@ export default function Stock() {
       )}
 
       {/* ========================================================================= */}
-      {/* ONGLET 1 : ATTRIBUTION ÉQUIPE EN 1 CLIC (DOTATION RAPIDE)                 */}
+      {/* ONGLET 1 : ATTRIBUTION ÉQUIPE PAR LOT (DOTATION)                          */}
       {/* ========================================================================= */}
       {onglet === 'dotation_rapide' && (
-        <form onSubmit={soumettreDotationLot} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Attribution rapide de matériel à une équipe
-              </h2>
-              <p className="text-xs text-slate-500">
-                Alimente en 1 clic l'équipe depuis le Stock Central pour ses interventions.
-              </p>
-            </div>
+        <form onSubmit={soumettreDotationLot} className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <h2 className="text-base font-bold text-slate-900">
+              Dotation d'équipements par lot
+            </h2>
 
             <div className="w-72">
               <Select
@@ -789,8 +1547,8 @@ export default function Stock() {
             </div>
           </div>
 
-          {/* Sélection rapide de pack */}
-          <div className="flex items-center gap-2 pt-2">
+          {/* Sélection rapide de pack + ajout manuel d'article */}
+          <div className="flex flex-wrap items-center gap-2 pt-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Packs rapides :</span>
             <button
               type="button"
@@ -814,6 +1572,35 @@ export default function Stock() {
             >
               Pack Réappro Box & Prises (10 ONT, 10 PTO, 10 Jarretières)
             </button>
+
+            <div className="ml-auto flex items-center gap-2">
+              <select
+                value={articleAAjouter}
+                onChange={(e) => setArticleAAjouter(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-sky-500 focus:outline-none"
+              >
+                <option value="">— Ajouter un article au lot —</option>
+                {articles.map((a) => (
+                  <option key={a.id} value={a.id}>{a.code} — {a.libelle}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!articleAAjouter}
+                onClick={() => {
+                  const art = articles.find((a) => String(a.id) === String(articleAAjouter));
+                  if (!art) return;
+                  setLignesDotation((prev) => {
+                    if (prev.some((l) => String(l.article_id) === String(art.id))) return prev;
+                    return [...prev, { article_id: art.id, code: art.code, libelle: art.libelle, quantite: 10 }];
+                  });
+                  setArticleAAjouter('');
+                }}
+                className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-40"
+              >
+                + Ajouter
+              </button>
+            </div>
           </div>
 
           {/* Tableau des articles dans la dotation */}
@@ -951,16 +1738,11 @@ export default function Stock() {
       {/* ONGLET 3 : IMPORTATION CSV / EXCEL DEPUIS LIVRAISON EXTÉRIEURE            */}
       {/* ========================================================================= */}
       {onglet === 'import_csv' && (
-        <form onSubmit={soumettreImportCsv} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+        <form onSubmit={soumettreImportCsv} className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-            <div>
-              <h2 className="text-base font-bold text-slate-900">
-                Importation d'inventaire vers le Stock Central
-              </h2>
-              <p className="text-xs text-slate-500">
-                Alimente le Stock Central à partir d'un fichier fournisseur CSV ou Excel.
-              </p>
-            </div>
+            <h2 className="text-base font-bold text-slate-900">
+              Importation d'inventaire
+            </h2>
 
             <Bouton
               type="button"
@@ -968,7 +1750,7 @@ export default function Stock() {
               onClick={telechargerModeleCsv}
               title="Télécharger un fichier d'exemple pré-rempli avec vos articles"
             >
-              Télécharger Modèle CSV
+              Modèle CSV
             </Bouton>
           </div>
 
@@ -1068,6 +1850,7 @@ export default function Stock() {
       {/* ========================================================================= */}
       {/* VUE DU STOCK COURANT (FILTRAGE CENTRAL / VILLES / ÉQUIPES)                */}
       {/* ========================================================================= */}
+      {onglet === 'consulter' && (
       <div className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <label className="block">
@@ -1207,21 +1990,33 @@ export default function Stock() {
                     <button
                       type="button"
                       onClick={() => {
-                        setDotationEquipeId(s.proprietaire_type === 'equipe' ? String(s.proprietaire_id) : '');
-                        setLignesDotation([
-                          {
-                            article_id: s.article_id,
-                            code: s.article?.code || '',
-                            libelle: s.article?.libelle || '',
-                            quantite: 10,
-                          },
-                        ]);
-                        setOnglet('dotation_rapide');
+                        if (s.proprietaire_type === 'equipe' && !dotationEquipeId) {
+                          setDotationEquipeId(String(s.proprietaire_id));
+                        }
+                        setLignesDotation((prev) => {
+                          if (prev.some((l) => String(l.article_id) === String(s.article_id))) {
+                            return prev;
+                          }
+                          return [
+                            ...prev,
+                            {
+                              article_id: s.article_id,
+                              code: s.article?.code || '',
+                              libelle: s.article?.libelle || '',
+                              quantite: 10,
+                            },
+                          ];
+                        });
+                        setSucces(`Article ${s.article?.code || ''} ajouté au lot de dotation.`);
                       }}
-                      className="rounded-lg bg-sky-50 border border-sky-200 px-2.5 py-1 text-xs font-semibold text-sky-700 hover:bg-sky-100 transition-colors"
-                      title="Attribuer un lot de cet article à une équipe"
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        lignesDotation.some((l) => String(l.article_id) === String(s.article_id))
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                          : 'bg-sky-50 border-sky-200 text-sky-700 hover:bg-sky-100'
+                      }`}
+                      title="Ajouter cet article au lot de dotation"
                     >
-                      + Dotation
+                      {lignesDotation.some((l) => String(l.article_id) === String(s.article_id)) ? '✓ Dans le lot' : '+ Dotation'}
                     </button>
                   </div>
                 ),
@@ -1229,45 +2024,44 @@ export default function Stock() {
             ]}
           />
         )}
-      </div>
 
-      {/* ========================================================================= */}
-      {/* HISTORIQUE RÉCENT DES MOUVEMENTS DE STOCK                                */}
-      {/* ========================================================================= */}
-      {mouvementsHist.data && mouvementsHist.data.length > 0 && (
-        <div className="space-y-3 pt-6 border-t border-slate-200">
-          <h3 className="text-base font-bold text-slate-900">
-            Derniers mouvements de stock tracés
-          </h3>
-          <Tableau
-            lignes={mouvementsHist.data}
-            vide="Aucun mouvement tracé."
-            colonnes={[
-              { cle: 'date', label: 'Date', rendu: (m) => (
-                <span className="font-mono text-xs text-slate-600">
-                  {m.created_at ? new Date(m.created_at).toLocaleString() : '—'}
-                </span>
-              )},
-              { cle: 'article', label: 'Article', rendu: (m) => (
-                <span className="font-medium text-slate-900">{m.article?.code} - {m.article?.libelle}</span>
-              )},
-              { cle: 'trajet', label: 'De &rarr; Vers', rendu: (m) => (
-                <span className="text-xs text-slate-700">
-                  <span className="font-medium capitalize">{m.de_type}</span> &rarr; <span className="font-semibold capitalize text-sky-700">{m.vers_type} #{m.vers_id}</span>
-                </span>
-              )},
-              { cle: 'quantite', label: 'Quantité', rendu: (m) => (
-                <span className="font-mono font-bold text-slate-900">{m.quantite}</span>
-              )},
-              { cle: 'motif', label: 'Motif', rendu: (m) => (
-                <span className="text-xs text-slate-500">{m.motif}</span>
-              )},
-              { cle: 'par', label: 'Auteur', rendu: (m) => (
-                <span className="text-xs font-medium text-slate-700">{m.auteur?.nom ?? 'Système'}</span>
-              )},
-            ]}
-          />
-        </div>
+        {/* Historique récent de l'emplacement */}
+        {mouvementsHist.data && mouvementsHist.data.length > 0 && (
+          <div className="space-y-3 pt-6 border-t border-slate-200">
+            <h3 className="text-base font-bold text-slate-900">
+              Derniers mouvements de stock tracés
+            </h3>
+            <Tableau
+              lignes={mouvementsHist.data}
+              vide="Aucun mouvement tracé."
+              colonnes={[
+                { cle: 'date', label: 'Date', rendu: (m) => (
+                  <span className="font-mono text-xs text-slate-600">
+                    {m.created_at ? new Date(m.created_at).toLocaleString() : '—'}
+                  </span>
+                )},
+                { cle: 'article', label: 'Article', rendu: (m) => (
+                  <span className="font-medium text-slate-900">{m.article?.code} - {m.article?.libelle}</span>
+                )},
+                { cle: 'trajet', label: 'De → Vers', rendu: (m) => (
+                  <span className="text-xs text-slate-700">
+                    <span className="font-medium">{nomTrajet(m.de_type, m.de_id)}</span> &rarr; <span className="font-semibold text-sky-700">{nomTrajet(m.vers_type, m.vers_id)}</span>
+                  </span>
+                )},
+                { cle: 'quantite', label: 'Quantité', rendu: (m) => (
+                  <span className="font-mono font-bold text-slate-900">{m.quantite}</span>
+                )},
+                { cle: 'motif', label: 'Motif', rendu: (m) => (
+                  <span className="text-xs text-slate-500">{m.motif}</span>
+                )},
+                { cle: 'par', label: 'Auteur', rendu: (m) => (
+                  <span className="text-xs font-medium text-slate-700">{m.auteur?.nom ?? 'Système'}</span>
+                )},
+              ]}
+            />
+          </div>
+        )}
+      </div>
       )}
       {/* Modal Ajustement Direct Stock Central & Dépôts */}
       {ajustementModal && (
@@ -1328,6 +2122,269 @@ export default function Stock() {
                 </Bouton>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Préparation & Émission de Bordereau de Dotation (Gestionnaire / Admin) */}
+      {emissionModal && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-3 mb-4">
+              <div>
+                <h3 className="text-lg font-extrabold text-[#142D4E]">
+                  Émettre le Bordereau Officiel — {emissionModal.reference}
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Équipe : <strong>{emissionModal.equipeNom}</strong> • Demandeur : <strong>{emissionModal.demandeurNom}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEmissionModal(null)}
+                className="text-slate-400 hover:text-slate-700 font-bold text-sm"
+              >
+                ✕
+              </button>
+            </div>
+
+            {emissionModal.note_demande && (
+              <div className="mb-4 rounded-lg bg-sky-50 border border-sky-200 px-3 py-2 text-xs text-sky-900">
+                <strong>Message du Chef d'équipe :</strong> {emissionModal.note_demande}
+              </div>
+            )}
+
+            <form onSubmit={soumettreEmissionBordereau} className="space-y-4">
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-100 text-slate-700 uppercase text-[10px]">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Article</th>
+                      <th className="px-3 py-2 text-right">Dispo Central</th>
+                      <th className="px-3 py-2 text-right">Restant Équipe</th>
+                      <th className="px-3 py-2 text-right">Demandé</th>
+                      <th className="px-3 py-2 text-right">Accordé</th>
+                      <th className="px-3 py-2 text-right">Écart</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {emissionModal.lignes.map((l, idx) => {
+                      const ecartLive = (Number(l.quantite_accordee) || 0) - (Number(l.quantite_demandee) || 0);
+                      const cpcInfo = metrageCpcInfo(l.code, l.quantite_accordee);
+                      return (
+                        <tr key={l.article_id}>
+                          <td className="px-3 py-2.5">
+                            <span className="font-bold text-slate-900 block">{l.code}</span>
+                            <span className="text-[11px] text-slate-500 block">{l.libelle}</span>
+                            {cpcInfo && (
+                              <span className="text-[10px] font-bold text-indigo-700">Soit {cpcInfo}</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-600">
+                            {l.dispo_central} {l.unite}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold text-amber-800 bg-amber-50/40">
+                            {l.quantite_restante_equipe} {l.unite}
+                            {l.ecart_inventaire !== 0 && (
+                              <span className="block text-[10px] text-rose-600">
+                                Écart inv: {l.ecart_inventaire > 0 ? `+${l.ecart_inventaire}` : l.ecart_inventaire}
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold text-slate-800">
+                            {l.quantite_demandee} {l.unite}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <input
+                              type="number"
+                              min="0"
+                              max="10000"
+                              required
+                              value={l.quantite_accordee}
+                              onChange={(e) => {
+                                const copie = [...emissionModal.lignes];
+                                copie[idx] = { ...copie[idx], quantite_accordee: e.target.value };
+                                setEmissionModal({ ...emissionModal, lignes: copie });
+                              }}
+                              className="w-20 rounded-lg border border-slate-300 px-2 py-1 text-right font-mono font-extrabold text-slate-900 focus:border-sky-600 focus:outline-none"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-extrabold">
+                            <span className={`px-2 py-0.5 rounded ${
+                              ecartLive === 0
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : ecartLive < 0
+                                  ? 'bg-amber-50 text-amber-800'
+                                  : 'bg-sky-50 text-sky-800'
+                            }`}>
+                              {ecartLive > 0 ? `+${ecartLive}` : ecartLive}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+                  Observation du Gestionnaire (figurera sur le bordereau)
+                </label>
+                <input
+                  type="text"
+                  value={emissionModal.note_gestionnaire}
+                  onChange={(e) => setEmissionModal({ ...emissionModal, note_gestionnaire: e.target.value })}
+                  placeholder="Ex: Lot complet vérifié au magasin central, prêt pour enlèvement..."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:border-sky-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-[11px] text-amber-900">
+                <strong>Sécurité Double Verrou :</strong> En validant ce bordereau, le matériel est placé en réserve de transit et une notification est envoyée sur le téléphone du Chef d'équipe. Le stock ne sera crédité sur l'équipe qu'au moment précis où le Chef signera sur l'APK.
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEmissionModal(null)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                >
+                  Annuler
+                </button>
+                <Bouton type="submit" disabled={emissionEnCours}>
+                  {emissionEnCours ? 'Émission du bordereau…' : 'Émettre le Bordereau & Notifier le Chef'}
+                </Bouton>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Aperçu Officiel du Bordereau + Signature Tactile du Chef */}
+      {apercuBordereau && (
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+          <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3">
+              <div>
+                <p className="text-[11px] font-extrabold uppercase tracking-wider text-sky-700">Bordereau Officiel Contradictoire</p>
+                <h3 className="text-xl font-black text-[#142D4E] font-mono">{apercuBordereau.reference}</h3>
+              </div>
+              <div className="flex items-center gap-2">
+                <Bouton onClick={() => imprimerBordereauDotation(apercuBordereau)}>
+                  Imprimer / PDF
+                </Bouton>
+                <button
+                  type="button"
+                  onClick={() => setApercuBordereau(null)}
+                  className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                >
+                  Fermer
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1">
+                <div><strong>Équipe :</strong> {apercuBordereau.equipe?.nom || '—'}</div>
+                <div><strong>Chef demandeur :</strong> {apercuBordereau.demandeur?.nom || '—'}</div>
+                <div><strong>Demandé le :</strong> {apercuBordereau.created_at ? new Date(apercuBordereau.created_at).toLocaleString('fr-FR') : '—'}</div>
+              </div>
+              <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1">
+                <div><strong>Gestionnaire :</strong> {apercuBordereau.gestionnaire?.nom || 'En attente'}</div>
+                <div><strong>Émis le :</strong> {apercuBordereau.bordereau_emis_le ? new Date(apercuBordereau.bordereau_emis_le).toLocaleString('fr-FR') : '—'}</div>
+                <div><strong>Statut :</strong> <span className="font-bold uppercase">{apercuBordereau.statut}</span></div>
+              </div>
+            </div>
+
+            {apercuBordereau.statut === 'contestee' && apercuBordereau.motif_contestation && (
+              <div className="rounded-lg border border-rose-300 bg-rose-50 p-3 text-xs text-rose-900">
+                <strong>🚨 Écart signalé par le Chef :</strong> {apercuBordereau.motif_contestation}
+              </div>
+            )}
+
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-xs">
+                <thead className="bg-[#142D4E] text-white uppercase text-[10px]">
+                  <tr>
+                    <th className="px-3 py-2 text-left">Article</th>
+                    <th className="px-3 py-2 text-right">Restant Équipe</th>
+                    <th className="px-3 py-2 text-right">Demandé</th>
+                    <th className="px-3 py-2 text-right">Accordé</th>
+                    <th className="px-3 py-2 text-right">Écart</th>
+                    <th className="px-3 py-2 text-right">Reçu & Signé</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(apercuBordereau.lignes || []).map((l) => {
+                    const code = l.article?.code || '';
+                    const unite = uniteNormalisee(code, l.article?.unite);
+                    const restant = l.quantite_restante_equipe ?? l.stock_systeme_equipe ?? 0;
+                    const ecartDot = l.quantite_accordee != null
+                      ? Number(l.quantite_accordee) - Number(l.quantite_demandee || 0)
+                      : null;
+                    const cpcInfo = metrageCpcInfo(code, l.quantite_accordee ?? l.quantite_demandee);
+
+                    return (
+                      <tr key={l.id}>
+                        <td className="px-3 py-2">
+                          <span className="font-bold text-slate-900 block">{code} — {l.article?.libelle}</span>
+                          {cpcInfo && <span className="text-[10px] font-bold text-indigo-700">Câble : {cpcInfo}</span>}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono font-semibold text-amber-800">{restant} {unite}</td>
+                        <td className="px-3 py-2 text-right font-mono font-bold">{l.quantite_demandee} {unite}</td>
+                        <td className="px-3 py-2 text-right font-mono font-bold text-sky-700">
+                          {l.quantite_accordee != null ? `${l.quantite_accordee} ${unite}` : '—'}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono font-extrabold">
+                          {ecartDot != null ? (
+                            <span className={ecartDot === 0 ? 'text-emerald-700' : 'text-amber-700'}>
+                              {ecartDot > 0 ? `+${ecartDot}` : ecartDot}
+                            </span>
+                          ) : '0'}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono font-extrabold text-emerald-700">
+                          {apercuBordereau.statut === 'signee_validee' ? `${l.quantite_recue_declaree ?? l.quantite_accordee} ${unite}` : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-xl border border-slate-200 p-3 bg-slate-50/60">
+                <p className="font-extrabold uppercase text-[10px] text-slate-500 mb-1">1. Visa Magasinier</p>
+                <p className="font-bold text-slate-900">{apercuBordereau.gestionnaire?.nom || 'Non émis'}</p>
+                {apercuBordereau.bordereau_emis_le && (
+                  <p className="text-[11px] text-emerald-700 font-semibold mt-1">✓ Lot préparé et validé</p>
+                )}
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3 bg-slate-50/60">
+                <p className="font-extrabold uppercase text-[10px] text-slate-500 mb-1">2. Signature Tactile Chef d'Équipe</p>
+                {apercuBordereau.signature_chef ? (
+                  <div>
+                    <img
+                      src={String(apercuBordereau.signature_chef).startsWith('data:image') ? apercuBordereau.signature_chef : `data:image/png;base64,${apercuBordereau.signature_chef}`}
+                      alt="Signature Chef"
+                      className="max-h-20 mx-auto object-contain bg-white rounded border border-slate-200 p-1"
+                    />
+                    <p className="text-[10px] text-emerald-700 font-bold text-center mt-1">
+                      Signé par {apercuBordereau.signataire?.nom || apercuBordereau.demandeur?.nom} le {apercuBordereau.signe_le ? new Date(apercuBordereau.signe_le).toLocaleString('fr-FR') : ''}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-xs italic text-slate-400 py-4 text-center">En attente de signature sur l'APK</p>
+                )}
+              </div>
+            </div>
+
+            {apercuBordereau.hash_integrite && (
+              <div className="rounded-lg bg-slate-100 px-3 py-2 font-mono text-[10px] text-slate-600 break-all">
+                <strong>SHA-256 :</strong> {apercuBordereau.hash_integrite}
+              </div>
+            )}
           </div>
         </div>
       )}

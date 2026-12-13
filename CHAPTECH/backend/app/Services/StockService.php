@@ -50,8 +50,8 @@ class StockService
                 'operation_id' => $operationId,
             ]);
 
-            $this->ajusterSolde($articleId, $deType, $deId, -$quantite, $entrepriseId);
-            $this->ajusterSolde($articleId, $versType, $versId, $quantite, $entrepriseId);
+            $this->ajusterSolde($articleId, $deType, $deId, -$quantite, $entrepriseId, $motif === 'pose');
+            $this->ajusterSolde($articleId, $versType, $versId, $quantite, $entrepriseId, true);
 
             return $mouvement;
         });
@@ -60,7 +60,7 @@ class StockService
     /**
      * Verrou de ligne + ajustement du cache solde (§5).
      */
-    private function ajusterSolde(int $articleId, string $type, int $id, int $delta, ?int $entrepriseId = null): void
+    private function ajusterSolde(int $articleId, string $type, int $id, int $delta, ?int $entrepriseId = null, bool $autoriserNegatifTerrain = false): void
     {
         // Requête bornée au tenant explicitement — fiable aussi hors
         // contexte HTTP (queue, tinker) où TenantScope est inerte.
@@ -72,8 +72,15 @@ class StockService
             ->lockForUpdate()
             ->first();
 
+        $actuel = $stock ? (int) $stock->quantite : 0;
+        $nouveau = $actuel + $delta;
+        if (!$autoriserNegatifTerrain && $delta < 0 && in_array($type, ['central', 'ville', 'equipe'], true) && $nouveau < 0) {
+            $code = (string) Article::withoutGlobalScopes()->where('id', $articleId)->value('code');
+            abort(422, "Stock insuffisant pour {$code} ({$actuel} disponible(s), " . abs($delta) . " demandé(s)). Veuillez approvisionner avant de continuer.");
+        }
+
         if ($stock) {
-            $stock->quantite += $delta;
+            $stock->quantite = $nouveau;
             $stock->save();
             $solde = $stock->quantite;
         } else {
@@ -82,12 +89,35 @@ class StockService
                 'article_id' => $articleId,
                 'proprietaire_type' => $type,
                 'proprietaire_id' => $id,
-                'quantite' => $delta,
+                'quantite' => $nouveau,
             ]);
-            $solde = $delta;
+            $solde = $nouveau;
         }
 
         $this->suivreAlerte($articleId, $type, $id, $solde, $entrepriseId);
+
+        if ($type === 'equipe' && $id > 0) {
+            self::syncFibreTrackTeamStock($articleId, $id, (int) $solde);
+        }
+    }
+
+    public static function syncFibreTrackTeamStock(int $articleId, int $equipeId, int $solde): void
+    {
+        try {
+            $code = (string) Article::withoutGlobalScopes()->where('id', $articleId)->value('code');
+            if ($code === '') return;
+            $codeMap = [
+                'ONT' => 'ont', 'PTO' => 'pto', 'JAR' => 'jarretiere', 'PIT' => 'piton',
+                'CHE' => 'cheville', '1FO' => 'fibre_1fo', 'CRO' => 'crochets',
+                'CT_13' => 'traverse_13t', 'CT_15' => 'traverse_15t',
+                'PIN' => 'pince', 'SUS' => 'susp', 'CON' => 'connecteur', 'CLO' => 'closer',
+            ];
+            $designation = $codeMap[strtoupper($code)] ?? strtolower($code);
+            $ftTeamId = ($equipeId === 1) ? 'team_telecom_btp_001' : ('ct_team_' . $equipeId);
+            $pdo = DB::connection()->getPdo();
+            $pdo->prepare('INSERT INTO stock (team_id, designation, quantite, updated_at) VALUES (?, ?, ?, NOW()) ON DUPLICATE KEY UPDATE quantite = VALUES(quantite), updated_at = NOW()')
+                ->execute([$ftTeamId, $designation, max(0, $solde)]);
+        } catch (\Throwable $e) {}
     }
 
     /**
@@ -97,7 +127,7 @@ class StockService
      * Seuls les stocks réels (équipe, central) sont surveillés : 'exterieur'
      * et 'intervention' sont des contreparties comptables, négatives par nature.
      */
-    private function suivreAlerte(int $articleId, string $type, int $id, int $solde, ?int $entrepriseId): void
+    public function suivreAlerte(int $articleId, string $type, int $id, int $solde, ?int $entrepriseId): void
     {
         if (!in_array($type, ['equipe', 'central', 'ville'], true)) {
             return;
@@ -110,7 +140,7 @@ class StockService
             ->where('proprietaire_id', $id)
             ->whereNull('resolue_le');
 
-        if ($solde < 0) {
+        if ($solde <= 5) {
             $alerte = $ouverte->first();
             if ($alerte) {
                 $alerte->update(['quantite' => $solde]);
@@ -142,9 +172,63 @@ class StockService
             }
 
             $par = $parCompteId ?? $locked->modifie_par ?? $locked->cree_par;
-            $pose = $locked->materiel_pose ?? [];
+            $pose = is_array($locked->materiel_pose) ? $locked->materiel_pose : [];
 
-            if ($pose !== []) {
+            // Normaliser $pose vers [article_id (int > 0) => quantite (int > 0)]
+            // Gère à la fois : {"8": 2}, {"crochets": 6, "pto": 1}, et [{"article_id": 8, "libelle": "ONT", "quantite": 1}]
+            $articlesEntreprise = Article::withoutGlobalScopes()
+                ->where('entreprise_id', $locked->entreprise_id)
+                ->get(['id', 'code', 'libelle']);
+
+            $aliasCode = [
+                'ont' => 'ONT', 'pto' => 'PTO', 'jarretiere' => 'JAR', 'piton' => 'PIT',
+                'cheville' => 'CHE', 'fibre_1fo' => '1FO', 'crochets' => 'CRO',
+                'traverse_13t' => 'CT_13', 'traverse_15t' => 'CT_15',
+                'pince' => 'PINCE', 'susp' => 'SUSP', 'connecteur' => 'CONN', 'closer' => 'CLOSER',
+            ];
+
+            $resoudreArticleId = function ($cleOuItem) use ($articlesEntreprise, $aliasCode): ?int {
+                if (is_numeric($cleOuItem) && (int) $cleOuItem > 0) {
+                    $idNum = (int) $cleOuItem;
+                    if ($articlesEntreprise->firstWhere('id', $idNum)) {
+                        return $idNum;
+                    }
+                }
+                if (is_string($cleOuItem) && trim($cleOuItem) !== '') {
+                    $needle = strtolower(trim($cleOuItem));
+                    $mappedCode = $aliasCode[$needle] ?? strtoupper($needle);
+                    $byCode = $articlesEntreprise->first(fn ($a) => strtoupper((string) $a->code) === strtoupper($mappedCode));
+                    if ($byCode) {
+                        return (int) $byCode->id;
+                    }
+                    $byName = $articlesEntreprise->first(fn ($a) => str_contains(strtolower((string) $a->libelle), $needle) || str_contains($needle, strtolower((string) $a->code)));
+                    if ($byName) {
+                        return (int) $byName->id;
+                    }
+                }
+                return null;
+            };
+
+            $lignesValides = [];
+            $estListeSequentielle = array_is_list($pose);
+            foreach ($pose as $cle => $val) {
+                $artId = null;
+                $qte = 0;
+                if ($estListeSequentielle && is_array($val)) {
+                    $qte = (int) ($val['quantite'] ?? $val['qte'] ?? 0);
+                    $artId = !empty($val['article_id'])
+                        ? $resoudreArticleId($val['article_id'])
+                        : $resoudreArticleId($val['code'] ?? $val['libelle'] ?? '');
+                } elseif (!is_array($val)) {
+                    $qte = (int) $val;
+                    $artId = $resoudreArticleId($cle);
+                }
+                if ($artId && $artId > 0 && $qte > 0) {
+                    $lignesValides[$artId] = ($lignesValides[$artId] ?? 0) + $qte;
+                }
+            }
+
+            if ($lignesValides !== [] && $locked->equipe_id) {
                 // Une seule opération trace tout le batch de déduction
                 // (journal §5 + idempotence §16.2).
                 $operation = Operation::create([
@@ -153,22 +237,15 @@ class StockService
                     'compte_id' => $par,
                     'intervention_id' => $locked->id,
                     'type' => 'deduction_pose',
-                    'payload' => $pose,
+                    'payload' => $lignesValides,
                     'applique_le' => now(),
                 ]);
 
-                foreach ($pose as $articleId => $quantite) {
-                    $quantite = (int) $quantite;
-                    if ($quantite <= 0) {
-                        continue;
-                    }
-                    // Le matériel quitte le stock de l'ÉQUIPE vers la fiche.
-                    // vers_id = 0 : la granularité par fiche est portée par
-                    // mouvements_stock.intervention_id (uuid), pas par le solde.
+                foreach ($lignesValides as $articleId => $quantite) {
                     $this->mouvement(
-                        (int) $articleId, 'equipe', $locked->equipe_id,
-                        'intervention', 0, $quantite,
-                        $par, 'pose', $operation->id, $locked->id
+                        (int) $articleId, 'equipe', (int) $locked->equipe_id,
+                        'intervention', 0, (int) $quantite,
+                        (int) $par, 'pose', $operation->id, $locked->id
                     );
                 }
             }

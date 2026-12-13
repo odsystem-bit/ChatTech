@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Intervention;
+use App\Models\ReferentielFat;
 use App\Models\Ville;
 use App\Support\Tenant\Tenant;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -20,7 +22,8 @@ class DossiersController extends Controller
     public function duJour(Request $request)
     {
         $compte = Tenant::compte();
-        $date = $request->query('date', now()->toDateString());
+        $dateParam = $request->query('date');
+        $date = ($dateParam && $dateParam !== 'tous' && $dateParam !== 'all') ? $dateParam : 'tous';
         $villeId = $request->query('ville_id');
 
         // Isolation de ville (§2, §3 PLAN.md) :
@@ -29,18 +32,37 @@ class DossiersController extends Controller
             $villeId = $compte->ville_id;
         }
 
-        $query = Intervention::with([
+        $withRelations = [
             'ville:id,nom,code',
             'equipe:id,nom',
             'dispatchePar:id,nom',
-            'pointsGps',
-            'photos',
-        ])
-        ->whereDate('date_dossier', $date)
-        ->orderBy('created_at', 'asc');
+            'pointsGps:id,intervention_id,type,lat,lng,numero',
+        ];
+        if ($request->boolean('include_photos')) {
+            $withRelations[] = 'photos:id,intervention_id,type,fichier,nom,lat,lng';
+        }
+
+        $query = Intervention::with($withRelations)
+            ->select('id', 'entreprise_id', 'ville_id', 'equipe_id', 'chef_nom', 'client_nom',
+                     'client_tel', 'mobile', 'adresse', 'fat_ref', 'latitude_fat', 'longitude_fat', 'fat_photo_url',
+                     'statut', 'statut_distribution', 'etape_terrain', 'type_intervention', 'motif_sav',
+                     'date', 'date_dossier', 'dispatche_par', 'dispatche_le', 'motif_non_traite',
+                     'puissance_fat_dbm', 'puissance_pto_dbm', 'lineaire_m', 'port', 'ports_disponibles', 'port_disponible',
+                     'type_cable', 'mac', 'sn', 'ont_sn', 'materiel_pose', 'notes',
+                     'created_at', 'updated_at')
+            ->orderBy('created_at', 'desc');
+
+        // Si une date spécifique est demandée (et pas 'tous' / 'all') :
+        if ($dateParam && $dateParam !== 'tous' && $dateParam !== 'all') {
+            $query->whereDate('date_dossier', $dateParam);
+        }
 
         if ($villeId) {
             $query->where('ville_id', $villeId);
+        }
+
+        if ($equipeId = $request->query('equipe_id')) {
+            $query->where('equipe_id', $equipeId);
         }
 
         $dossiers = $query->get();
@@ -83,6 +105,9 @@ class DossiersController extends Controller
                 'mobile' => 'nullable|string|max:50',
                 'adresse' => 'nullable|string|max:255',
                 'fat_ref' => 'nullable|string|max:100',
+                'latitude_fat' => 'nullable|numeric',
+                'longitude_fat' => 'nullable|numeric',
+                'fat_photo_url' => 'nullable|string',
                 'msan' => 'nullable|string|max:100',
                 'offre_souscrite' => 'nullable|string|max:100',
                 'ville_id' => [
@@ -101,6 +126,22 @@ class DossiersController extends Controller
             }
 
             $dateDossier = !empty($data['date_dossier']) ? $data['date_dossier'] : now()->toDateString();
+            $fatRef = !empty($data['fat_ref']) ? trim($data['fat_ref']) : null;
+            $latFat = !empty($data['latitude_fat']) ? (float)$data['latitude_fat'] : null;
+            $lngFat = !empty($data['longitude_fat']) ? (float)$data['longitude_fat'] : null;
+            $photoFat = !empty($data['fat_photo_url']) ? trim($data['fat_photo_url']) : null;
+
+            // Si le boîtier FAT est dans le référentiel, auto-compléter ses coordonnées GPS pour le technicien
+            if ($fatRef && (!$latFat || !$lngFat)) {
+                $refFat = ReferentielFat::where('reference', $fatRef)->first();
+                if ($refFat) {
+                    $latFat = (float)$refFat->latitude;
+                    $lngFat = (float)$refFat->longitude;
+                    if (!$photoFat && $refFat->photo_url) {
+                        $photoFat = $refFat->photo_url;
+                    }
+                }
+            }
 
             $intervention = Intervention::create([
                 'id' => (string) Str::uuid(),
@@ -111,7 +152,10 @@ class DossiersController extends Controller
                 'client_tel' => !empty($data['client_tel']) ? trim($data['client_tel']) : null,
                 'mobile' => !empty($data['mobile']) ? trim($data['mobile']) : null,
                 'adresse' => !empty($data['adresse']) ? trim($data['adresse']) : null,
-                'fat_ref' => !empty($data['fat_ref']) ? trim($data['fat_ref']) : null,
+                'fat_ref' => $fatRef,
+                'latitude_fat' => $latFat,
+                'longitude_fat' => $lngFat,
+                'fat_photo_url' => $photoFat,
                 'msan' => !empty($data['msan']) ? trim($data['msan']) : null,
                 'offre_souscrite' => !empty($data['offre_souscrite']) ? trim($data['offre_souscrite']) : null,
                 'notes' => !empty($data['notes']) ? trim($data['notes']) : null,
@@ -150,6 +194,9 @@ class DossiersController extends Controller
             'mobile' => 'nullable|string|max:50',
             'adresse' => 'nullable|string|max:255',
             'fat_ref' => 'nullable|string|max:100',
+            'latitude_fat' => 'nullable|numeric',
+            'longitude_fat' => 'nullable|numeric',
+            'fat_photo_url' => 'nullable|string',
             'msan' => 'nullable|string|max:100',
             'offre_souscrite' => 'nullable|string|max:100',
             'notes' => 'nullable|string',
@@ -159,6 +206,17 @@ class DossiersController extends Controller
             ],
             'date_dossier' => 'sometimes|date',
         ]);
+
+        if (isset($data['fat_ref']) && !empty($data['fat_ref']) && empty($data['latitude_fat'])) {
+            $refFat = ReferentielFat::where('reference', trim($data['fat_ref']))->first();
+            if ($refFat) {
+                $data['latitude_fat'] = (float)$refFat->latitude;
+                $data['longitude_fat'] = (float)$refFat->longitude;
+                if (empty($data['fat_photo_url']) && $refFat->photo_url) {
+                    $data['fat_photo_url'] = $refFat->photo_url;
+                }
+            }
+        }
 
         if (isset($data['ville_id']) && $compte->isDeVille() && (int) $data['ville_id'] !== (int) $compte->ville_id) {
             return response()->json(['error' => 'Impossible d\'assigner à une autre ville'], 403);
@@ -170,7 +228,8 @@ class DossiersController extends Controller
     }
 
     /**
-     * DELETE /api/v1/dossiers/{id} — suppression d'un dossier non encore dispatché.
+     * DELETE /api/v1/dossiers/{id} — suppression définitive d'un dossier.
+     * Accessible par admin, super_admin, coordonnateur, superviseur.
      */
     public function destroy(string $id)
     {
@@ -181,15 +240,35 @@ class DossiersController extends Controller
             ], 403);
         }
 
-        $dossier = Intervention::findOrFail($id);
+        $dossier = Intervention::withTrashed()->findOrFail($id);
 
         if ($compte->isDeVille() && (int) $dossier->ville_id !== (int) $compte->ville_id) {
             return response()->json(['error' => 'Dossier hors de votre ville'], 403);
         }
 
+        $nomClient = $dossier->client_nom;
+        $equipeId = $dossier->equipe_id;
+
         $dossier->pointsGps()->delete();
         $dossier->photos()->delete();
-        $dossier->delete();
+        $dossier->forceDelete();
+
+        // Synchroniser immédiatement la suppression dans FibreTrack et consigner dans deleted_interventions
+        try {
+            DB::table('interventions')->where('id', $id)->delete();
+            $teamId = $equipeId ? ('team_telecom_btp_' . str_pad($equipeId, 3, '0', STR_PAD_LEFT)) : 'team_telecom_btp_001';
+            DB::table('deleted_interventions')->updateOrInsert(
+                ['id' => $id],
+                ['team_id' => $teamId, 'deleted_at' => now()]
+            );
+        } catch (\Throwable $e) {
+            // Tolérance si table absente
+        }
+
+        AuditLog::ecrire('suppression_dossier', 'intervention', $id, [
+            'client' => $nomClient,
+            'supprime_par' => $compte->nom,
+        ]);
 
         return response()->json(['ok' => true, 'message' => 'Dossier supprimé définitivement.']);
     }

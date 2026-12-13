@@ -55,14 +55,14 @@ class EntreprisesController extends Controller
             'admin_identifiant' => ['required', 'string', 'max:60',
                                     Rule::unique('comptes', 'identifiant')->withoutTrashed()],
             'admin_nom' => 'required|string|max:255',
-            'admin_password' => 'required|string|min:8',
+            'admin_password' => 'required|string|min:4',
         ]);
 
         return DB::transaction(function () use ($data) {
             $entreprise = Entreprise::create([
                 'nom' => $data['nom'],
                 'etat_abonnement' => $data['etat_abonnement'] ?? 'essai',
-                'fin_abonnement' => $data['fin_abonnement'] ?? null,
+                'fin_abonnement' => $data['fin_abonnement'] ?? now()->addMonth(),
                 'limite_equipes' => $data['limite_equipes'] ?? 5,
                 'epi_obligatoire' => $data['epi_obligatoire'] ?? false,
             ]);
@@ -73,7 +73,13 @@ class EntreprisesController extends Controller
                 'nom' => $data['admin_nom'],
                 'password_hash' => password_hash($data['admin_password'], PASSWORD_BCRYPT),
                 'role' => 'admin',
+                'actif' => true,
             ]);
+
+            try {
+                MessagerieController::synchroniserCanaux($entreprise->id);
+            } catch (\Throwable) {
+            }
 
             AuditLog::ecrire('creation_entreprise', 'entreprise', $entreprise->id,
                 ['nom' => $entreprise->nom, 'admin' => $admin->identifiant],
@@ -98,9 +104,27 @@ class EntreprisesController extends Controller
             'fin_abonnement' => 'nullable|date',
             'limite_equipes' => 'sometimes|integer|min:1',
             'epi_obligatoire' => 'sometimes|boolean',
+            'admin_password' => 'nullable|string|min:4',
         ]);
 
+        $adminPassword = $data['admin_password'] ?? null;
+        unset($data['admin_password']);
+
         $entreprise->update($data);
+
+        if ($adminPassword) {
+            $adminCompte = Compte::withoutGlobalScopes()
+                ->where('entreprise_id', $entreprise->id)
+                ->where('role', 'admin')
+                ->orderBy('id')
+                ->first();
+            if ($adminCompte) {
+                $adminCompte->update(['password_hash' => password_hash($adminPassword, PASSWORD_BCRYPT)]);
+                AuditLog::ecrire('reinit_password_admin_entreprise', 'compte', $adminCompte->id, [
+                    'entreprise' => $entreprise->nom,
+                ], $entreprise->id);
+            }
+        }
 
         AuditLog::ecrire('modification_entreprise', 'entreprise', $entreprise->id,
             $data, $entreprise->id);

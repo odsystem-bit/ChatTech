@@ -29,16 +29,53 @@ export function Select({ label, children, ...props }) {
 
 export function Bouton({ variante = 'primaire', ...props }) {
   const styles = {
-    primaire: 'bg-[#142D4E] text-white hover:bg-[#0F223C] shadow-sm',
-    accent: 'bg-sky-600 text-white hover:bg-sky-500 shadow-sm',
-    danger: 'bg-rose-600 text-white hover:bg-rose-500 shadow-sm',
-    neutre: 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-sm',
+    primaire: 'bg-[#142D4E] text-white hover:bg-[#0F223C] shadow-2xs active:scale-[0.99]',
+    accent: 'bg-sky-600 text-white hover:bg-sky-500 shadow-2xs active:scale-[0.99]',
+    danger: 'bg-rose-600 text-white hover:bg-rose-500 shadow-2xs active:scale-[0.99]',
+    neutre: 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 shadow-2xs active:scale-[0.99]',
+    secondaire: 'bg-slate-100 text-slate-700 hover:bg-slate-200 active:scale-[0.99]',
   };
   return (
     <button
-      className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${styles[variante] ?? styles.primaire}`}
+      className={`rounded-lg px-3.5 py-2 text-xs font-bold transition-all disabled:opacity-50 ${styles[variante] ?? styles.primaire}`}
       {...props}
     />
+  );
+}
+
+export function StatCard({ titre, valeur, unite = '', statut = 'neutre', badge, action }) {
+  const styles = {
+    neutre: 'border-slate-200 bg-white text-slate-900',
+    succes: 'border-emerald-200/80 bg-white text-slate-900',
+    alerte: 'border-amber-200/80 bg-white text-slate-900',
+    danger: 'border-rose-200/80 bg-white text-slate-900',
+    info: 'border-sky-200/80 bg-white text-slate-900',
+  };
+
+  const badgeStyles = {
+    neutre: 'bg-slate-100 text-slate-700',
+    succes: 'bg-emerald-50 text-emerald-700 border border-emerald-200/60',
+    alerte: 'bg-amber-50 text-amber-700 border border-amber-200/60',
+    danger: 'bg-rose-50 text-rose-700 border border-rose-200/60',
+    info: 'bg-sky-50 text-sky-700 border border-sky-200/60',
+  };
+
+  return (
+    <div className={`rounded-xl border p-4 shadow-2xs transition-all ${styles[statut] ?? styles.neutre}`}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{titre}</span>
+        {badge && (
+          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${badgeStyles[statut] ?? badgeStyles.neutre}`}>
+            {badge}
+          </span>
+        )}
+      </div>
+      <div className="mt-2 flex items-baseline gap-1.5">
+        <span className="text-2xl font-black tracking-tight text-slate-900">{valeur}</span>
+        {unite && <span className="text-xs font-semibold text-slate-500">{unite}</span>}
+      </div>
+      {action && <div className="mt-2.5 pt-2 border-t border-slate-100">{action}</div>}
+    </div>
   );
 }
 
@@ -91,6 +128,15 @@ const COULEURS = {
   valide: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   rejete: 'bg-rose-50 text-rose-700 border-rose-200',
   en_attente: 'bg-amber-50 text-amber-700 border-amber-200',
+  super_admin: 'bg-purple-50 text-purple-800 border-purple-200 font-bold',
+  admin: 'bg-indigo-50 text-indigo-800 border-indigo-200 font-bold',
+  coordonnateur: 'bg-sky-50 text-sky-800 border-sky-200 font-semibold',
+  superviseur: 'bg-cyan-50 text-cyan-800 border-cyan-200 font-semibold',
+  gestionnaire: 'bg-amber-50 text-amber-800 border-amber-200 font-semibold',
+  conformite: 'bg-teal-50 text-teal-800 border-teal-200 font-semibold',
+  chef: 'bg-emerald-50 text-emerald-800 border-emerald-300 font-bold',
+  chef_equipe: 'bg-emerald-50 text-emerald-800 border-emerald-300 font-bold',
+  technicien: 'bg-slate-100 text-slate-700 border-slate-200',
 };
 
 const LABELS = {
@@ -106,6 +152,15 @@ const LABELS = {
   valide: 'Validé',
   rejete: 'Rejeté',
   en_attente: 'En attente',
+  super_admin: 'Super Admin',
+  admin: 'Administrateur',
+  coordonnateur: 'Coordonnateur',
+  superviseur: 'Superviseur',
+  gestionnaire: 'Gestionnaire Stock',
+  conformite: 'Conformité',
+  chef: "Chef d'équipe",
+  chef_equipe: "Chef d'équipe",
+  technicien: 'Technicien',
 };
 
 export function Badge({ valeur }) {
@@ -118,7 +173,7 @@ export function Badge({ valeur }) {
   );
 }
 
-export function EtapePraxedoBadge({ intervention }) {
+export function EtapeTerrainBadge({ intervention }) {
   if (!intervention) return null;
   const isDone = intervention.statut === 'termine' || intervention.statut_distribution === 'termine';
   const etape = isDone ? 'cloture' : (intervention.etape_terrain || 'accepte');

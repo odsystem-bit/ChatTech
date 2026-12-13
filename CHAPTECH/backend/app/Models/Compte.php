@@ -16,7 +16,7 @@ class Compte extends TenantModel
 
     protected $fillable = [
         'entreprise_id', 'ville_id', 'equipe_id', 'identifiant', 'nom',
-        'password_hash', 'role', 'actif',
+        'password_hash', 'role', 'actif', 'fcm_token', 'fcm_platform',
     ];
 
     protected $hidden = ['password_hash'];

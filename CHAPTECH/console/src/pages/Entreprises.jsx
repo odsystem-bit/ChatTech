@@ -66,7 +66,7 @@ export default function Entreprises() {
           onChange={(e) => setForm({ ...form, admin_identifiant: e.target.value })} />
         <Champ label="Admin — nom complet *" required value={form.admin_nom}
           onChange={(e) => setForm({ ...form, admin_nom: e.target.value })} />
-        <Champ label="Admin — mot de passe *" type="password" required minLength={8}
+        <Champ label="Admin — mot de passe *" type="password" required minLength={4}
           value={form.admin_password}
           onChange={(e) => setForm({ ...form, admin_password: e.target.value })} />
         <div className="col-span-3 flex items-end pt-2">

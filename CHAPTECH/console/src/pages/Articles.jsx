@@ -5,7 +5,7 @@ import { Bouton, Champ, Tableau, useCharge } from '../components/ui.jsx';
 export default function Articles() {
   const [q, setQ] = useState('');
   const articles = useCharge(() => api.get(`/articles${q ? `?q=${encodeURIComponent(q)}` : ''}`), [q]);
-  const [form, setForm] = useState({ code: '', libelle: '', unite: '' });
+  const [form, setForm] = useState({ code: '', libelle: '', unite: '', quantite_initiale: '' });
   const [erreur, setErreur] = useState(null);
   const [envoi, setEnvoi] = useState(false);
 
@@ -14,8 +14,12 @@ export default function Articles() {
     setErreur(null);
     setEnvoi(true);
     try {
-      await api.post('/articles', { ...form, unite: form.unite || null });
-      setForm({ code: '', libelle: '', unite: '' });
+      await api.post('/articles', {
+        ...form,
+        unite: form.unite || null,
+        quantite_initiale: form.quantite_initiale ? Number(form.quantite_initiale) : 0,
+      });
+      setForm({ code: '', libelle: '', unite: '', quantite_initiale: '' });
       articles.recharger();
     } catch (err) {
       setErreur(err.corps?.errors
@@ -42,17 +46,19 @@ export default function Articles() {
       </div>
 
       <form onSubmit={creer}
-        className="grid gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-4">
+        className="grid gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-5">
         <Champ label="Code *" required placeholder="ex: CAB-FO-01" value={form.code}
           onChange={(e) => setForm({ ...form, code: e.target.value })} />
         <Champ label="Libellé *" required placeholder="ex: Câble Drop 1FO" value={form.libelle}
           onChange={(e) => setForm({ ...form, libelle: e.target.value })} />
         <Champ label="Unité (m, u, rouleau…)" placeholder="ex: m" value={form.unite}
           onChange={(e) => setForm({ ...form, unite: e.target.value })} />
+        <Champ label="Stock Central Initial" type="number" min="0" placeholder="ex: 100 (optionnel)" value={form.quantite_initiale}
+          onChange={(e) => setForm({ ...form, quantite_initiale: e.target.value })} />
         <div className="flex items-end">
           <Bouton type="submit" disabled={envoi}>Créer l'article</Bouton>
         </div>
-        {erreur && <p className="col-span-4 text-sm font-medium text-rose-600">{erreur}</p>}
+        {erreur && <p className="col-span-5 text-sm font-medium text-rose-600">{erreur}</p>}
       </form>
 
       <div className="max-w-md">

@@ -65,6 +65,10 @@ class EpiService
                 'statut' => $epi->statut,
                 'motif' => $epi->motif,
                 'envoye_le' => $epi->envoye_le,
+                'prise_le' => $epi->prise_le,
+                'lat' => $epi->lat,
+                'lng' => $epi->lng,
+                'precision_gps' => $epi->precision_gps,
             ] : null,
             'auto_a' => null,
         ];

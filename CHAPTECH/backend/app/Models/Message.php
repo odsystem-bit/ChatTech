@@ -29,11 +29,11 @@ class Message extends TenantModel
 
     public function auteur(): BelongsTo
     {
-        return $this->belongsTo(Compte::class, 'auteur_id');
+        return $this->belongsTo(Compte::class, 'auteur_id')->withoutGlobalScopes()->withTrashed();
     }
 
     public function supprimePar(): BelongsTo
     {
-        return $this->belongsTo(Compte::class, 'supprime_par');
+        return $this->belongsTo(Compte::class, 'supprime_par')->withoutGlobalScopes()->withTrashed();
     }
 }

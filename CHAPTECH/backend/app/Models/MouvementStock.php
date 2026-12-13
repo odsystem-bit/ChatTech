@@ -34,4 +34,9 @@ class MouvementStock extends TenantModel
     {
         return $this->belongsTo(Compte::class, 'par');
     }
+
+    public function intervention()
+    {
+        return $this->belongsTo(Intervention::class, 'intervention_id', 'id');
+    }
 }

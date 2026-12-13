@@ -23,15 +23,9 @@ return new class extends Migration
             $table->softDeletes();
 
             $table->unique(['entreprise_id', 'id']);
-            $table->foreign(['entreprise_id', 'equipe_id'])
-                ->references(['entreprise_id', 'id'])->on('equipes')
-                ->nullOnDelete();
-            $table->foreign(['entreprise_id', 'ville_id'])
-                ->references(['entreprise_id', 'id'])->on('villes')
-                ->nullOnDelete();
-            $table->foreign(['entreprise_id', 'cree_par'])
-                ->references(['entreprise_id', 'id'])->on('comptes')
-                ->nullOnDelete();
+            $table->foreign('equipe_id')->references('id')->on('equipes')->nullOnDelete();
+            $table->foreign('ville_id')->references('id')->on('villes')->nullOnDelete();
+            $table->foreign('cree_par')->references('id')->on('comptes')->nullOnDelete();
         });
 
         // 2. Membres d'une conversation (super-admin invisible grâce à est_cache §6 ter)
@@ -74,8 +68,8 @@ return new class extends Migration
             $table->foreign(['entreprise_id', 'auteur_id'])
                 ->references(['entreprise_id', 'id'])->on('comptes')
                 ->cascadeOnDelete();
-            $table->foreign(['entreprise_id', 'supprime_par'])
-                ->references(['entreprise_id', 'id'])->on('comptes')
+            $table->foreign('supprime_par')
+                ->references('id')->on('comptes')
                 ->nullOnDelete();
         });
     }

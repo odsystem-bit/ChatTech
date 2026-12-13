@@ -7,6 +7,7 @@ use App\Models\Article;
 use App\Models\Equipe;
 use App\Models\Operation;
 use App\Models\Stock;
+use App\Models\Ville;
 use App\Services\StockService;
 use App\Support\Tenant\Tenant;
 use Illuminate\Database\QueryException;
@@ -40,7 +41,7 @@ class StockController extends Controller
 
         $targetEquipeId = null;
         if (in_array($compte->role, ['chef', 'technicien'], true)) {
-            $targetEquipeId = $compte->equipe_id ?? 0;
+            $targetEquipeId = DemandesDotationController::resoudreEquipeId($compte) ?? 0;
         } elseif ($request->filled('equipe')) {
             Equipe::findOrFail($request->equipe); // TenantScope → 404 si étranger
             $targetEquipeId = (int)$request->equipe;
@@ -98,6 +99,13 @@ class StockController extends Controller
         ]);
 
         $compte = Tenant::compte();
+
+        // Sécurité anti-gruge : un gestionnaire ne peut pas imputer du matériel directement à une équipe sans signature du Chef sur Bordereau
+        if ($compte->role === 'gestionnaire' && $data['vers_type'] === 'equipe') {
+            return response()->json([
+                'error' => 'Imputation directe interdite : veuillez émettre un Bordereau sur une Demande de dotation afin que le Chef d\'équipe vérifie et signe la réception.',
+            ], 403);
+        }
 
         // Règle de stock multi-villes (§3, §5 PLAN.md) :
         // Le gestionnaire de base est le SEUL à alimenter les villes (central -> ville)
@@ -219,6 +227,13 @@ class StockController extends Controller
         ]);
 
         $compte = Tenant::compte();
+
+        // Sécurité anti-gruge : un gestionnaire ne peut pas modifier directement le stock d'une équipe sans signature du Chef sur Bordereau
+        if ($compte->role === 'gestionnaire' && $data['proprietaire_type'] === 'equipe') {
+            return response()->json([
+                'error' => 'Ajustement direct sur une équipe interdit au gestionnaire : toute dotation équipe nécessite une demande du Chef et sa signature sur Bordereau.',
+            ], 403);
+        }
         $entrepriseId = Tenant::entrepriseId() ?? ($compte?->entreprise_id ?: 1);
         $article = Article::findOrFail($data['article_id']);
         $type = $data['proprietaire_type'];
@@ -293,6 +308,12 @@ class StockController extends Controller
                 'motif' => $motif,
             ]);
 
+            app(StockService::class)->suivreAlerte($article->id, $type, $id, (int) $nouvelleQte, $entrepriseId);
+
+            if ($type === 'equipe' && $id > 0) {
+                StockService::syncFibreTrackTeamStock($article->id, $id, (int) $nouvelleQte);
+            }
+
             return response()->json([
                 'succes' => true,
                 'message' => 'Stock mis à jour avec succès.',
@@ -317,6 +338,13 @@ class StockController extends Controller
         ]);
 
         $compte = Tenant::compte();
+
+        // Sécurité anti-gruge : un gestionnaire doit passer par une Demande de dotation du Chef + Bordereau signé
+        if ($compte->role === 'gestionnaire') {
+            return response()->json([
+                'error' => 'Dotation directe bloquée : le Chef d\'équipe doit d\'abord lancer une demande de dotation sur l\'APK, puis vous émettez le Bordereau qu\'il devra signer.',
+            ], 403);
+        }
         $equipe = Equipe::findOrFail($data['equipe_id']);
 
         $deType = $data['de_type'] ?? ($compte->isDeVille() ? 'ville' : 'central');
@@ -376,12 +404,110 @@ class StockController extends Controller
     }
 
     /**
+     * GET /api/v1/stock/equipes-resume — vue consolidée temps réel du stock de toutes les équipes
+     * Permet au gestionnaire de stock de surveiller l'évolution et les consommations terrain par équipe.
+     */
+    public function equipesResume(Request $request)
+    {
+        $compte = Tenant::compte();
+        $entrepriseId = Tenant::entrepriseId() ?? ($compte?->entreprise_id ?: 1);
+
+        $equipes = Equipe::where('entreprise_id', $entrepriseId)
+            ->where('actif', 1)
+            ->orderBy('nom')
+            ->get();
+
+        $articles = Article::where('entreprise_id', $entrepriseId)
+            ->orderBy('id')
+            ->get();
+
+        $allStocks = Stock::where('entreprise_id', $entrepriseId)
+            ->where('proprietaire_type', 'equipe')
+            ->get()
+            ->groupBy('proprietaire_id');
+
+        $derniersMouvements = \App\Models\MouvementStock::with(['article', 'intervention'])
+            ->where('entreprise_id', $entrepriseId)
+            ->where(function ($q) {
+                $q->where('de_type', 'equipe')->orWhere('vers_type', 'equipe');
+            })
+            ->latest('id')
+            ->limit(200)
+            ->get();
+
+        $res = [];
+        foreach ($equipes as $eq) {
+            $stocksEq = $allStocks->get($eq->id, collect());
+            $articlesResume = [];
+            $nbFaibles = 0;
+            $nbRuptures = 0;
+            $totalArticles = 0;
+
+            foreach ($articles as $art) {
+                $st = $stocksEq->firstWhere('article_id', $art->id);
+                $qte = $st ? (int)$st->quantite : 0;
+                $statut = 'normal';
+                if ($qte <= 0) {
+                    $statut = 'rupture';
+                    $nbRuptures++;
+                } elseif ($qte <= 5) {
+                    $statut = 'faible';
+                    $nbFaibles++;
+                }
+                $totalArticles += $qte;
+
+                $articlesResume[] = [
+                    'article_id' => $art->id,
+                    'code' => $art->code,
+                    'libelle' => $art->libelle,
+                    'unite' => $art->unite,
+                    'quantite' => $qte,
+                    'statut' => $statut,
+                ];
+            }
+
+            $mvtsEq = $derniersMouvements->filter(function ($m) use ($eq) {
+                return ($m->de_type === 'equipe' && (int)$m->de_id === (int)$eq->id)
+                    || ($m->vers_type === 'equipe' && (int)$m->vers_id === (int)$eq->id);
+            })->take(10)->map(function ($m) use ($eq) {
+                $estSortie = ($m->de_type === 'equipe' && (int)$m->de_id === (int)$eq->id);
+                return [
+                    'id' => $m->id,
+                    'type' => $estSortie ? 'sortie' : 'entree',
+                    'article_code' => $m->article ? $m->article->code : 'MAT',
+                    'article_libelle' => $m->article ? $m->article->libelle : '',
+                    'quantite' => (int)$m->quantite,
+                    'motif' => $m->motif,
+                    'intervention_id' => $m->intervention_id,
+                    'client_nom' => $m->intervention ? $m->intervention->client_nom : null,
+                    'created_at' => $m->created_at ? $m->created_at->format('Y-m-d H:i') : null,
+                ];
+            })->values();
+
+            $res[] = [
+                'equipe_id' => $eq->id,
+                'nom' => $eq->nom,
+                'total_pieces' => $totalArticles,
+                'nb_faibles' => $nbFaibles,
+                'nb_ruptures' => $nbRuptures,
+                'articles' => $articlesResume,
+                'derniers_mouvements' => $mvtsEq,
+            ];
+        }
+
+        return response()->json([
+            'equipes' => $res,
+            'timestamp' => now()->toIso8601String(),
+        ]);
+    }
+
+    /**
      * GET /api/v1/stock/mouvements — historique et audit des mouvements de stock (anti-détournement).
      */
     public function mouvements(Request $request)
     {
         $limit = min((int) ($request->get('limit', 100)), 500);
-        $query = \App\Models\MouvementStock::with(['article', 'auteur'])
+        $query = \App\Models\MouvementStock::with(['article', 'auteur', 'intervention'])
             ->latest('id');
 
         if ($request->filled('article_id')) {
@@ -409,12 +535,13 @@ class StockController extends Controller
         }
 
         $compte = Tenant::compte();
-        if (in_array($compte->role, ['chef', 'technicien'], true) && $compte->equipe_id) {
-            $query->where(function ($q) use ($compte) {
-                $q->where(function ($sq) use ($compte) {
-                    $sq->where('de_type', 'equipe')->where('de_id', $compte->equipe_id);
-                })->orWhere(function ($sq) use ($compte) {
-                    $sq->where('vers_type', 'equipe')->where('vers_id', $compte->equipe_id);
+        if (in_array($compte->role, ['chef', 'technicien'], true)) {
+            $eqId = DemandesDotationController::resoudreEquipeId($compte) ?? 0;
+            $query->where(function ($q) use ($eqId) {
+                $q->where(function ($sq) use ($eqId) {
+                    $sq->where('de_type', 'equipe')->where('de_id', $eqId);
+                })->orWhere(function ($sq) use ($eqId) {
+                    $sq->where('vers_type', 'equipe')->where('vers_id', $eqId);
                 });
             });
         }
@@ -430,11 +557,16 @@ class StockController extends Controller
         $compte = Tenant::compte();
         $query = Stock::with('article')->orderBy('proprietaire_type');
 
-        if ($request->filled('equipe')) {
-            $query->where('proprietaire_type', 'equipe')->where('proprietaire_id', $request->equipe);
-        } elseif ($request->filled('ville')) {
-            $query->where('proprietaire_type', 'ville')->where('proprietaire_id', $request->ville);
-        } elseif ($request->boolean('central')) {
+        $propType = $request->input('proprietaire_type');
+        $propId = $request->input('proprietaire_id');
+
+        if ($request->filled('equipe') || ($propType === 'equipe' && $propId)) {
+            $eqId = $request->input('equipe') ?: $propId;
+            $query->where('proprietaire_type', 'equipe')->where('proprietaire_id', $eqId);
+        } elseif ($request->filled('ville') || ($propType === 'ville' && $propId)) {
+            $vId = $request->input('ville') ?: $propId;
+            $query->where('proprietaire_type', 'ville')->where('proprietaire_id', $vId);
+        } elseif ($request->boolean('central') || $propType === 'central') {
             $query->where('proprietaire_type', 'central')->where('proprietaire_id', Stock::CENTRAL);
         }
 

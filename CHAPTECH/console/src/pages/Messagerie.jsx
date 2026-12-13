@@ -9,7 +9,13 @@ function AudioPlayerConsole({ audioUrl, duration, isMine }) {
   const [currentTime, setCurrentTime] = useState(0);
   const audioRef = useRef(null);
 
-  const cleanUrl = audioUrl ? audioUrl.replace(/^https?:\/\/[^\/]+\/storage\//i, '/storage/') : '';
+  const cleanUrl = (function() {
+    if (!audioUrl) return '';
+    if (audioUrl.startsWith('blob:')) return audioUrl;
+    if (audioUrl.startsWith('http://') || audioUrl.startsWith('https://')) return audioUrl;
+    if (audioUrl.startsWith('/storage/')) return `https://chaptech.mantota.com${audioUrl}`;
+    return audioUrl;
+  })();
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -132,14 +138,53 @@ export default function Messagerie() {
   const [conversationActiveId, setConversationActiveId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [texte, setTexte] = useState('');
-  const [photoFichier, setPhotoFichier] = useState(null);
-  const [photoApercu, setPhotoApercu] = useState(null);
+  const [photosFichiers, setPhotosFichiers] = useState([]);
+  const [photosApercus, setPhotosApercus] = useState([]);
   const [envoi, setEnvoi] = useState(false);
   const [modalNouveau, setModalNouveau] = useState(false);
   const [destinataireId, setDestinataireId] = useState('');
 
+  // Gestion des tags de dossier (#DOSSIER)
+  const [modalTagDossier, setModalTagDossier] = useState(false);
+  const [listeDossiers, setListeDossiers] = useState([]);
+  const [rechercheDossier, setRechercheDossier] = useState('');
+  const [dossierApercu, setDossierApercu] = useState(null);
+  const [chargementDossiers, setChargementDossiers] = useState(false);
+
   const fileInputRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const messagesContainerRef = useRef(null);
+  const prevConvIdRef = useRef(null);
+  const prevLastMsgIdRef = useRef(null);
+  const pollCountRef = useRef(0);
+  const [hasNewBelow, setHasNewBelow] = useState(false);
+  const [transcriptionsIa, setTranscriptionsIa] = useState({});
+  const [resumeUrgencesIa, setResumeUrgencesIa] = useState(null);
+  const [resumeChargementIa, setResumeChargementIa] = useState(false);
+
+  async function transcrireNoteVocale(msgId) {
+    setTranscriptionsIa((prev) => ({ ...prev, [msgId]: { loading: true } }));
+    try {
+      const res = await api.post(`/ai-admin/messagerie-transcrire/${msgId}`);
+      setTranscriptionsIa((prev) => ({ ...prev, [msgId]: { texte: res.transcription } }));
+    } catch (err) {
+      setTranscriptionsIa((prev) => ({ ...prev, [msgId]: { texte: err?.message || 'Transcription indisponible.' } }));
+    }
+  }
+
+  async function genererResumeUrgences(tousCanaux = false) {
+    setResumeChargementIa(true);
+    try {
+      const res = await api.post('/ai-admin/messagerie-resumer', {
+        conversation_id: tousCanaux ? 0 : (convActive?.id || 0),
+      });
+      setResumeUrgencesIa(res);
+    } catch (err) {
+      alert(err?.message || 'Résumé IA indisponible.');
+    } finally {
+      setResumeChargementIa(false);
+    }
+  }
 
   // Charger les conversations
   const conversations = useCharge(() => api.get('/messagerie/conversations'));
@@ -164,24 +209,55 @@ export default function Messagerie() {
     return () => clearInterval(convTimer);
   }, []);
 
-  // Charger les messages du canal actif + polling régulier (toutes les 4 secondes)
+  function scrollToBottom(smooth = false) {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    el.scrollTo({
+      top: el.scrollHeight,
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+    setHasNewBelow(false);
+  }
+
+  function estProcheDuBas() {
+    const el = messagesContainerRef.current;
+    if (!el) return true;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 150;
+  }
+
+  // Charger les messages du canal actif + polling léger sans bloquer ni forcer le scroll utilisateur
   useEffect(() => {
     if (!convActive?.id) return;
 
     let monte = true;
-    async function chargerMessages() {
+    pollCountRef.current = 0;
+
+    async function chargerMessages(initial = false) {
       try {
+        pollCountRef.current += 1;
         const res = await api.get(`/messagerie/conversations/${convActive.id}/messages`);
-        if (monte) {
-          setMessages(res.messages ?? []);
-        }
+        if (!monte) return;
+        const nextMsgs = res.messages ?? [];
+
+        setMessages((prev) => {
+          // Ne jamais recréer le tableau si rien n'a changé (évite les re-rendus et sauts de scroll)
+          if (
+            !initial &&
+            prev.length === nextMsgs.length &&
+            (prev[prev.length - 1]?.id ?? 0) === (nextMsgs[nextMsgs.length - 1]?.id ?? 0) &&
+            (prev[0]?.id ?? 0) === (nextMsgs[0]?.id ?? 0)
+          ) {
+            return prev;
+          }
+          return nextMsgs;
+        });
       } catch (err) {
         console.error('Erreur chargement messages', err);
       }
     }
 
-    chargerMessages();
-    const timer = setInterval(chargerMessages, 2500);
+    chargerMessages(true);
+    const timer = setInterval(() => chargerMessages(false), 3500);
 
     return () => {
       monte = false;
@@ -189,23 +265,121 @@ export default function Messagerie() {
     };
   }, [convActive?.id]);
 
-  // Défilement automatique vers le bas
+  // Défilement intelligent : uniquement au changement de canal, à l'envoi par soi-même, ou si l'utilisateur était déjà en bas
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    const convChanged = String(prevConvIdRef.current) !== String(convActive?.id);
+    const lastMsg = messages[messages.length - 1];
+    const lastId = lastMsg?.id ?? 0;
+    const msgAdded = lastId > 0 && lastId !== prevLastMsgIdRef.current;
 
-  function gererPhoto(e) {
-    const file = e.target.files?.[0];
-    if (file) {
-      setPhotoFichier(file);
-      setPhotoApercu(URL.createObjectURL(file));
+    if (convChanged) {
+      prevConvIdRef.current = convActive?.id ?? null;
+      prevLastMsgIdRef.current = lastId;
+      requestAnimationFrame(() => scrollToBottom(false));
+      return;
+    }
+
+    if (msgAdded) {
+      prevLastMsgIdRef.current = lastId;
+      if (lastMsg?.est_moi || estProcheDuBas()) {
+        requestAnimationFrame(() => scrollToBottom(true));
+      } else {
+        setHasNewBelow(true);
+      }
+    }
+  }, [messages, convActive?.id]);
+
+  function gererPhotos(e) {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const newPreviews = files.map((f) => ({
+      name: f.name,
+      url: URL.createObjectURL(f),
+      file: f,
+    }));
+    setPhotosFichiers((prev) => [...prev, ...files]);
+    setPhotosApercus((prev) => [...prev, ...newPreviews]);
+  }
+
+  function supprimerPhoto(idx) {
+    setPhotosFichiers((prev) => prev.filter((_, i) => i !== idx));
+    setPhotosApercus((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  function annulerToutesPhotos() {
+    setPhotosFichiers([]);
+    setPhotosApercus([]);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  }
+
+  async function ouvrirSelecteurDossier() {
+    setChargementDossiers(true);
+    try {
+      const res = await api.get('/interventions?limit=100');
+      const items = res?.data ?? (Array.isArray(res) ? res : []);
+      setListeDossiers(Array.isArray(items) ? items : []);
+    } catch (err) {
+      console.warn('Erreur chargement dossiers', err);
+      setListeDossiers([]);
+    } finally {
+      setChargementDossiers(false);
+    }
+    setRechercheDossier('');
+    setModalTagDossier(true);
+  }
+
+  function insererTagDossier(d) {
+    const nom = (typeof d.client_nom === 'object' ? d.client_nom?.nom : d.client_nom) || d.client || 'Dossier';
+    const tag = `#DOS-${String(d.id || '').toUpperCase()} [${nom}] `;
+    setTexte((prev) => prev + (prev && !prev.endsWith(' ') ? ' ' : '') + tag);
+    setModalTagDossier(false);
+  }
+
+  async function inspecterTagDossier(tag) {
+    const match = tag.match(/#DOS-([A-Za-z0-9_-]+)/);
+    if (!match) return;
+    const code = match[1];
+    try {
+      const res = await api.get(`/interventions/${code}`);
+      const dossier = res?.data || (res?.id ? res : null);
+      if (dossier) {
+        setDossierApercu(dossier);
+        return;
+      }
+    } catch {}
+    try {
+      const res = await api.get(`/interventions?recherche=${code}`);
+      const items = res?.data ?? (Array.isArray(res) ? res : []);
+      if (items.length > 0) {
+        setDossierApercu(items[0]);
+      } else {
+        alert(`Dossier #${code} introuvable.`);
+      }
+    } catch {
+      alert(`Impossible de charger les détails du dossier #${code}.`);
     }
   }
 
-  function annulerPhoto() {
-    setPhotoFichier(null);
-    setPhotoApercu(null);
-    if (fileInputRef.current) fileInputRef.current.value = '';
+  function renderContenuAvecTags(txt) {
+    if (!txt) return null;
+    const regex = /(#DOS-[A-Za-z0-9_-]+(?:\s*\[[^\]]+\])?)/g;
+    const parts = txt.split(regex);
+    return parts.map((part, index) => {
+      if (part && part.startsWith('#DOS-')) {
+        return (
+          <button
+            key={index}
+            type="button"
+            onClick={() => inspecterTagDossier(part)}
+            className="inline-flex items-center gap-1 mx-1 px-2 py-0.5 rounded-md font-bold text-xs bg-sky-100 text-sky-800 border border-sky-300 hover:bg-sky-200 transition-colors cursor-pointer"
+            title="Cliquer pour afficher la fiche du dossier"
+          >
+            {part}
+          </button>
+        );
+      }
+      return part;
+    });
   }
 
   // Enregistrement Audio / Note Vocale
@@ -279,6 +453,7 @@ export default function Messagerie() {
     const recorder = mediaRecorderRef.current;
 
     recorder.onstop = async () => {
+      const tempId = 'temp_audio_' + Date.now();
       try {
         const mimeType = recorder.mimeType || 'audio/webm';
         const audioBlob = new Blob(audioChunksRef.current, { type: mimeType });
@@ -292,28 +467,49 @@ export default function Messagerie() {
         else if (mimeType.includes('ogg')) ext = 'ogg';
         else if (mimeType.includes('wav')) ext = 'wav';
 
-        const audioFile = new File([audioBlob], `vocal_${Date.now()}.${ext}`, { type: mimeType });
+        const localUrl = URL.createObjectURL(audioBlob);
 
-        setEnvoi(true);
+        // Optimiste instantané
+        const msgOptimiste = {
+          id: tempId,
+          contenu: null,
+          photo_url: null,
+          audio_url: localUrl,
+          audio_duree: duration,
+          auteur: {
+            id: compte?.id || 1,
+            nom: compte?.nom || 'Moi',
+            role: compte?.role || 'admin',
+          },
+          est_moi: true,
+          created_at: new Date().toISOString(),
+          _pending: true,
+        };
+        setMessages((prev) => [...prev, msgOptimiste]);
+
         const formData = new FormData();
-        formData.append('audio', audioFile);
+        formData.append('audio', audioBlob, `vocal_${Date.now()}.${ext}`);
         formData.append('audio_duree', String(duration));
 
         const token = localStorage.getItem('chaptech.token') || '';
-        const reponse = await fetch(`/api/v1/messagerie/conversations/${convActive.id}/messages`, {
+        fetch(`/api/v1/messagerie/conversations/${convActive.id}/messages`, {
           method: 'POST',
           headers: token ? { Authorization: `Bearer ${token}` } : {},
           body: formData,
-        });
-
-        if (!reponse.ok) throw new Error("Échec de l'envoi de la note vocale");
-        const nouveau = await reponse.json();
-        setMessages((prev) => [...prev, nouveau]);
-        conversations.recharger();
+        })
+          .then(async (res) => {
+            const nouveau = await res.json().catch(() => null);
+            if (!res.ok) throw new Error(nouveau?.error || "Échec de l'envoi de la note vocale");
+            setMessages((prev) => prev.map((m) => m.id === tempId ? { ...nouveau, est_moi: true, _pending: false } : m));
+            conversations.recharger();
+          })
+          .catch((err) => {
+            console.error('Erreur envoi audio:', err);
+            setMessages((prev) => prev.map((m) => m.id === tempId ? { ...m, _error: true, _pending: false } : m));
+          });
       } catch (err) {
         alert(err.message ?? "Erreur lors de l'envoi de la note vocale");
       } finally {
-        setEnvoi(false);
         if (mediaStreamRef.current) {
           try { mediaStreamRef.current.getTracks().forEach((track) => track.stop()); } catch {}
         }
@@ -332,66 +528,92 @@ export default function Messagerie() {
 
   async function envoyer(e) {
     e?.preventDefault();
-    if (!texte.trim() && !photoFichier) return;
+    if (!texte.trim() && photosFichiers.length === 0) return;
     if (!convActive?.id) return;
 
-    setEnvoi(true);
-    try {
-      if (photoFichier) {
-        const formData = new FormData();
-        if (texte.trim()) formData.append('contenu', texte.trim());
-        formData.append('photo', photoFichier);
+    if (photosFichiers.length > 0) {
+      const filesToUpload = [...photosFichiers];
+      const initialText = texte.trim();
+      setTexte('');
+      annulerToutesPhotos();
 
-        const token = localStorage.getItem('chaptech.token') || '';
-        const headers = { Accept: 'application/json' };
-        if (token) headers['Authorization'] = `Bearer ${token}`;
+      const token = localStorage.getItem('chaptech.token') || '';
+      const headers = { Accept: 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
 
-        // Appel direct fetch avec FormData pour préserver le fichier
-        const reponse = await fetch(`/api/v1/messagerie/conversations/${convActive.id}/messages`, {
-          method: 'POST',
-          headers,
-          body: formData,
-        });
-        const resData = await reponse.json().catch(() => null);
-        if (!reponse.ok) throw new Error(resData?.error || resData?.message || 'Échec upload photo');
-        setMessages((prev) => [...prev, resData]);
-      } else {
-        const texteAEnvoyer = texte.trim();
-        setTexte('');
-        const tempId = 'temp_' + Date.now();
+      filesToUpload.forEach((photo, i) => {
+        const tempId = `temp_photo_${Date.now()}_${i}`;
+        const localUrl = URL.createObjectURL(photo);
         const msgOptimiste = {
           id: tempId,
-          contenu: texteAEnvoyer,
+          contenu: i === 0 && initialText ? initialText : null,
+          photo_url: localUrl,
+          photo_nom: photo.name,
           auteur: {
             id: compte?.id || 1,
             nom: compte?.nom || 'Moi',
             role: compte?.role || 'admin',
           },
+          est_moi: true,
           created_at: new Date().toISOString(),
           _pending: true,
         };
         setMessages((prev) => [...prev, msgOptimiste]);
 
-        try {
-          const nouveau = await api.post(`/messagerie/conversations/${convActive.id}/messages`, {
-            contenu: texteAEnvoyer,
-          });
-          setMessages((prev) => prev.map((m) => m.id === tempId ? nouveau : m));
-        } catch (postErr) {
-          setMessages((prev) => prev.filter((m) => m.id !== tempId));
-          setTexte(texteAEnvoyer);
-          throw postErr;
+        const formData = new FormData();
+        if (i === 0 && initialText) {
+          formData.append('contenu', initialText);
         }
-      }
+        formData.append('photo', photo);
 
-      setTexte('');
-      annulerPhoto();
-      conversations.recharger();
-    } catch (err) {
-      alert(err.message ?? 'Erreur envoi message');
-    } finally {
-      setEnvoi(false);
+        fetch(`/api/v1/messagerie/conversations/${convActive.id}/messages`, {
+          method: 'POST',
+          headers,
+          body: formData,
+        })
+          .then(async (res) => {
+            const data = await res.json().catch(() => null);
+            if (!res.ok) throw new Error(data?.error || 'Échec upload photo');
+            setMessages((prev) => prev.map((m) => m.id === tempId ? { ...data, est_moi: true, _pending: false } : m));
+            conversations.recharger();
+          })
+          .catch((err) => {
+            console.error('Erreur upload:', err);
+            setMessages((prev) => prev.map((m) => m.id === tempId ? { ...m, _error: true, _pending: false } : m));
+          });
+      });
+      return;
     }
+
+    const texteAEnvoyer = texte.trim();
+    setTexte('');
+    const tempId = 'temp_' + Date.now();
+    const msgOptimiste = {
+      id: tempId,
+      contenu: texteAEnvoyer,
+      auteur: {
+        id: compte?.id || 1,
+        nom: compte?.nom || 'Moi',
+        role: compte?.role || 'admin',
+      },
+      est_moi: true,
+      created_at: new Date().toISOString(),
+      _pending: true,
+    };
+    setMessages((prev) => [...prev, msgOptimiste]);
+
+    api.post(`/messagerie/conversations/${convActive.id}/messages`, {
+      contenu: texteAEnvoyer,
+    })
+      .then((nouveau) => {
+        setMessages((prev) => prev.map((m) => m.id === tempId ? { ...nouveau, est_moi: true, _pending: false } : m));
+        conversations.recharger();
+      })
+      .catch((postErr) => {
+        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setTexte(texteAEnvoyer);
+        alert(postErr.message ?? 'Erreur envoi message');
+      });
   }
 
   async function supprimer(msgId) {
@@ -430,9 +652,9 @@ export default function Messagerie() {
   const discussionsDirectes = listeConversations.filter((c) => c.type === 'direct');
 
   return (
-    <div className="flex h-[calc(100vh-6.5rem)] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div className="flex flex-col md:flex-row h-[calc(100dvh-5rem)] lg:h-[calc(100dvh-2.5rem)] min-h-[500px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       {/* 1. Colonne de gauche : Canaux et discussions */}
-      <aside className="w-80 flex-shrink-0 flex flex-col border-r border-slate-200 bg-slate-50/70">
+      <aside className="w-full md:w-72 lg:w-80 max-h-48 md:max-h-none flex-shrink-0 min-h-0 flex flex-col border-b md:border-b-0 md:border-r border-slate-200 bg-slate-50/70">
         <div className="flex items-center justify-between border-b border-slate-200 p-4 bg-white">
           <div>
             <h2 className="font-bold text-slate-900 flex items-center gap-2">
@@ -449,7 +671,7 @@ export default function Messagerie() {
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-4">
           {/* Canaux généraux */}
           <div className="space-y-1">
             <p className="px-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
@@ -520,24 +742,73 @@ export default function Messagerie() {
       </aside>
 
       {/* 2. Fenêtre de discussion principale */}
-      <section className="flex flex-1 flex-col overflow-hidden bg-white">
+      <section className="relative flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden bg-white">
         {convActive ? (
           <>
             {/* En-tête de la discussion active */}
-            <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3 shadow-xs">
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3 shadow-xs">
               <div>
                 <h3 className="font-bold text-slate-900 flex items-center gap-2">
                   <span>{convActive.titre}</span>
                   <Badge valeur={convActive.type} />
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {convActive.membres?.length ?? 0} membres connectés dans ce canal
+                  {convActive.membres_count ?? convActive.membres?.length ?? 0} membres connectés dans ce canal
                 </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={resumeChargementIa}
+                  onClick={() => genererResumeUrgences(false)}
+                  className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-bold text-sky-800 hover:bg-sky-100 disabled:opacity-50"
+                >
+                  {resumeChargementIa ? 'Analyse IA...' : 'Résumer ce canal (IA)'}
+                </button>
+                <button
+                  type="button"
+                  disabled={resumeChargementIa}
+                  onClick={() => genererResumeUrgences(true)}
+                  className="rounded-lg bg-[#142D4E] px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-800 disabled:opacity-50"
+                >
+                  Urgences tous canaux
+                </button>
               </div>
             </header>
 
+            {resumeUrgencesIa && (
+              <div className="border-b border-indigo-200 bg-indigo-50/70 px-6 py-3 text-xs space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-extrabold text-indigo-950">Synthèse Chap IA des urgences terrain</span>
+                  <button
+                    type="button"
+                    onClick={() => setResumeUrgencesIa(null)}
+                    className="font-bold text-slate-500 hover:text-slate-800"
+                  >
+                    Fermer
+                  </button>
+                </div>
+                <p className="text-slate-800">{resumeUrgencesIa.resume}</p>
+                {Array.isArray(resumeUrgencesIa.urgences) && resumeUrgencesIa.urgences.length > 0 && (
+                  <ul className="space-y-1">
+                    {resumeUrgencesIa.urgences.map((u, ui) => (
+                      <li key={ui} className="rounded-lg border border-indigo-100 bg-white px-2.5 py-1.5 text-slate-800">
+                        <span className="font-bold text-sky-800">[{u.categorie} | {u.canal}]</span> {u.detail}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
             {/* Zone des messages */}
-            <div className="flex-1 overflow-y-auto p-6 space-y-4 bg-slate-50/30">
+            <div
+              ref={messagesContainerRef}
+              onScroll={() => {
+                if (estProcheDuBas() && hasNewBelow) setHasNewBelow(false);
+              }}
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 bg-slate-50/30"
+            >
               {messages.length === 0 && (
                 <div className="flex h-full items-center justify-center text-center text-slate-400 text-sm">
                   <p>Aucun message pour l'instant dans ce canal.</p>
@@ -590,17 +861,41 @@ export default function Messagerie() {
 
                     {/* Note vocale */}
                     {m.audio_url && (
-                      <div className="my-1">
+                      <div className="my-1 space-y-1.5">
                         <AudioPlayerConsole
                           audioUrl={m.audio_url}
                           duration={m.audio_duree}
                           isMine={m.est_moi}
                         />
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => transcrireNoteVocale(m.id)}
+                            className={`text-[11px] font-bold underline ${
+                              m.est_moi ? 'text-sky-200 hover:text-white' : 'text-sky-700 hover:text-sky-900'
+                            }`}
+                          >
+                            {transcriptionsIa[m.id]?.loading ? 'Transcription Whisper...' : 'Transcrire vocal (IA)'}
+                          </button>
+                        </div>
+                        {transcriptionsIa[m.id]?.texte && (
+                          <p
+                            className={`rounded-lg px-2.5 py-1.5 text-xs ${
+                              m.est_moi ? 'bg-white/15 text-white' : 'bg-slate-100 text-slate-800'
+                            }`}
+                          >
+                            {transcriptionsIa[m.id].texte}
+                          </p>
+                        )}
                       </div>
                     )}
 
                     {/* Texte du message */}
-                    {m.contenu && <p className="whitespace-pre-wrap">{m.contenu}</p>}
+                    {m.contenu && (
+                      <p className="whitespace-pre-wrap leading-relaxed">
+                        {renderContenuAvecTags(m.contenu)}
+                      </p>
+                    )}
 
                     {/* Action de suppression */}
                     {(m.est_moi || compte.role === 'admin' || compte.role === 'super_admin') && (
@@ -620,23 +915,50 @@ export default function Messagerie() {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* Aperçu de la photo sélectionnée avant envoi */}
-            {photoApercu && (
-              <div className="flex items-center gap-3 border-t border-slate-200 bg-slate-50 p-2.5 px-6">
-                <div className="relative">
-                  <img
-                    src={photoApercu}
-                    alt="Aperçu"
-                    className="h-16 w-16 rounded-lg object-cover border border-slate-200"
-                  />
+            {hasNewBelow && (
+              <div className="flex justify-center -mt-10 mb-2 z-10 pointer-events-none">
+                <button
+                  type="button"
+                  onClick={() => scrollToBottom(true)}
+                  className="pointer-events-auto rounded-full bg-[#142D4E] text-white px-3.5 py-1.5 text-xs font-bold shadow-lg hover:bg-sky-700 transition-colors"
+                >
+                  ↓ Nouveaux messages en bas
+                </button>
+              </div>
+            )}
+
+            {/* Aperçu des photos sélectionnées avant envoi */}
+            {photosApercus.length > 0 && (
+              <div className="flex items-center gap-3 border-t border-slate-200 bg-slate-50 p-2.5 px-6 overflow-x-auto">
+                <div className="flex items-center gap-2">
+                  {photosApercus.map((p, idx) => (
+                    <div key={idx} className="relative shrink-0">
+                      <img
+                        src={p.url}
+                        alt={p.name}
+                        className="h-16 w-16 rounded-lg object-cover border border-slate-200 shadow-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => supprimerPhoto(idx)}
+                        className="absolute -top-1.5 -right-1.5 rounded-full bg-rose-600 text-white p-0.5 w-4 h-4 flex items-center justify-center font-bold text-xs shadow-xs hover:bg-rose-700"
+                        title="Retirer cette image"
+                      >
+                        &times;
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-col gap-1 text-xs text-slate-600">
+                  <span className="font-semibold">{photosApercus.length} photo(s) sélectionnée(s)</span>
                   <button
-                    onClick={annulerPhoto}
-                    className="absolute -top-1.5 -right-1.5 rounded-full bg-rose-600 text-white p-0.5 w-4 h-4 flex items-center justify-center font-bold text-xs"
+                    type="button"
+                    onClick={annulerToutesPhotos}
+                    className="text-[11px] text-rose-600 hover:underline text-left font-medium"
                   >
-                    &times;
+                    Tout retirer
                   </button>
                 </div>
-                <span className="text-xs text-slate-700 truncate">{photoFichier?.name}</span>
               </div>
             )}
 
@@ -675,19 +997,20 @@ export default function Messagerie() {
               </div>
             ) : (
               <form onSubmit={envoyer} className="border-t border-slate-200 bg-white p-4">
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2.5">
                   <input
                     type="file"
                     accept="image/*"
+                    multiple
                     ref={fileInputRef}
-                    onChange={gererPhoto}
+                    onChange={gererPhotos}
                     className="hidden"
                     id="chat-photo-input"
                   />
                   <label
                     htmlFor="chat-photo-input"
                     className="cursor-pointer rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors shadow-xs"
-                    title="Ajouter une image"
+                    title="Ajouter des photos (sélection multiple supportée)"
                   >
                     <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
@@ -700,11 +1023,24 @@ export default function Messagerie() {
                     onClick={startRecording}
                     className="rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-colors shadow-xs"
                     title="Enregistrer une note vocale (micro)"
-                    disabled={envoi || !convActive}
+                    disabled={!convActive}
                   >
                     <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
                     </svg>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={ouvrirSelecteurDossier}
+                    className="rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-2 text-sky-700 hover:bg-sky-100 transition-colors shadow-xs text-xs font-bold flex items-center gap-1"
+                    title="Taguer un dossier dans ce message (#DOSSIER)"
+                    disabled={!convActive}
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                    </svg>
+                    <span className="hidden sm:inline">#Dossier</span>
                   </button>
 
                   <input
@@ -715,8 +1051,8 @@ export default function Messagerie() {
                     className="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 shadow-sm outline-none transition-colors focus:border-sky-500"
                   />
 
-                  <Bouton type="submit" disabled={envoi || (!texte.trim() && !photoFichier)}>
-                    {envoi ? '…' : 'Envoyer'}
+                  <Bouton type="submit" disabled={!texte.trim() && photosFichiers.length === 0}>
+                    Envoyer
                   </Bouton>
                 </div>
               </form>
@@ -751,10 +1087,10 @@ export default function Messagerie() {
                 onChange={(e) => setDestinataireId(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-sm text-slate-900 shadow-sm outline-none focus:border-sky-500"
               >
-                <option value="">— Choisir un contact —</option>
+                <option value="">Choisir un contact</option>
                 {contacts.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.nom} ({c.role}{c.ville ? ` - ${c.ville.nom}` : ''})
+                    {c.nom} ({c.role}{c.ville ? `, ${c.ville.nom}` : ''})
                   </option>
                 ))}
               </select>
@@ -769,6 +1105,173 @@ export default function Messagerie() {
               </Bouton>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Modal Sélection Dossier à taguer (#DOSSIER) */}
+      {modalTagDossier && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <span>Taguer un Dossier d'Intervention</span>
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Sélectionnez le dossier à référencer dans la discussion. Un badge cliquable sera inséré.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalTagDossier(false)}
+                className="text-slate-400 hover:text-slate-700 text-lg font-bold p-1"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="relative">
+              <input
+                type="text"
+                placeholder="Rechercher par nom de client, ID dossier, ville ou adresse..."
+                value={rechercheDossier}
+                onChange={(e) => setRechercheDossier(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 focus:bg-white transition-colors"
+                autoFocus
+              />
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1 min-h-[220px]">
+              {chargementDossiers ? (
+                <div className="flex items-center justify-center h-32 text-xs text-slate-400">
+                  Chargement des dossiers en cours...
+                </div>
+              ) : (
+                (() => {
+                  const q = rechercheDossier.toLowerCase().trim();
+                  const filtres = listeDossiers.filter((d) => {
+                    if (!q) return true;
+                    const nom = ((typeof d.client_nom === 'object' ? d.client_nom?.nom : d.client_nom) || d.client || '').toLowerCase();
+                    const id = String(d.id || '').toLowerCase();
+                    const ville = (d.ville?.nom || d.ville || '').toLowerCase();
+                    const adr = String(d.adresse || '').toLowerCase();
+                    return nom.includes(q) || id.includes(q) || ville.includes(q) || adr.includes(q);
+                  });
+
+                  if (filtres.length === 0) {
+                    return (
+                      <div className="flex items-center justify-center h-32 text-xs text-slate-400 italic">
+                        Aucun dossier ne correspond à la recherche.
+                      </div>
+                    );
+                  }
+
+                  return filtres.map((d) => {
+                    const clientNom = (typeof d.client_nom === 'object' ? d.client_nom?.nom : d.client_nom) || d.client || 'Client inconnu';
+                    return (
+                      <div
+                        key={d.id}
+                        onClick={() => insererTagDossier(d)}
+                        className="group flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-sky-50 hover:border-sky-300 transition-all cursor-pointer"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-sky-700 bg-sky-100 px-2 py-0.5 rounded">
+                              #{String(d.id).slice(0, 8)}
+                            </span>
+                            <span className="font-bold text-slate-900 text-xs truncate">
+                              {clientNom}
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              {d.ville?.nom || d.ville || ''}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 truncate mt-1">
+                            {d.adresse || 'Adresse non spécifiée'}
+                          </p>
+                        </div>
+                        <span className="shrink-0 text-xs font-bold text-sky-600 opacity-0 group-hover:opacity-100 transition-opacity ml-2">
+                          + Insérer
+                        </span>
+                      </div>
+                    );
+                  });
+                })()
+              )}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-slate-100">
+              <Bouton type="button" variante="neutre" onClick={() => setModalTagDossier(false)}>
+                Fermer
+              </Bouton>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Aperçu Rapide Dossier Tagué (#DOSSIER) */}
+      {dossierApercu && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <span className="font-mono text-xs font-bold text-sky-700 bg-sky-100 px-2 py-0.5 rounded">
+                  #{String(dossierApercu.id).slice(0, 8).toUpperCase()}
+                </span>
+                <h3 className="text-base font-bold text-slate-900 mt-1">
+                  {(typeof dossierApercu.client_nom === 'object' ? dossierApercu.client_nom?.nom : dossierApercu.client_nom) || dossierApercu.client || 'Dossier'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDossierApercu(null)}
+                className="text-slate-400 hover:text-slate-700 text-lg font-bold p-1"
+              >
+                &times;
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Téléphone</span>
+                <span className="font-semibold text-slate-800">{dossierApercu.client_tel || dossierApercu.mobile || 'Non renseigné'}</span>
+              </div>
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Statut</span>
+                <span className="font-semibold text-sky-700">{dossierApercu.statut || 'En cours'}</span>
+              </div>
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 col-span-2">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Adresse & Ville</span>
+                <span className="font-semibold text-slate-800">{dossierApercu.adresse || 'Non renseignée'} ({dossierApercu.ville?.nom || dossierApercu.ville || 'Non renseignée'})</span>
+              </div>
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">FAT / Port</span>
+                <span className="font-semibold text-slate-800">{dossierApercu.fat_ref || 'N/A'} / P{dossierApercu.port ?? 'N/A'}</span>
+              </div>
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">SN ONT / MAC</span>
+                <span className="font-semibold text-slate-800">{dossierApercu.ont_sn || dossierApercu.sn || 'Non renseigné'}</span>
+              </div>
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 col-span-2">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Équipe terrain</span>
+                <span className="font-semibold text-slate-800">{dossierApercu.equipe?.nom || dossierApercu.nom_equipe || 'Non assignée'}</span>
+              </div>
+            </div>
+
+            <div className="flex justify-between items-center pt-2 border-t border-slate-100">
+              <a
+                href={`/interventions?recherche=${dossierApercu.id}`}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs font-bold text-sky-600 hover:text-sky-800 hover:underline"
+              >
+                Ouvrir fiche complète &rarr;
+              </a>
+              <Bouton type="button" onClick={() => setDossierApercu(null)}>
+                Fermer
+              </Bouton>
+            </div>
+          </div>
         </div>
       )}
     </div>

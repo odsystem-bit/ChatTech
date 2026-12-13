@@ -13,6 +13,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->validateCsrfTokens(except: [
+            'api/*',
+            'api/index.php',
+            'index.php',
+        ]);
         $middleware->alias([
             'tenant' => \App\Http\Middleware\TenantMiddleware::class,
             'abonnement' => \App\Http\Middleware\AbonnementMiddleware::class,

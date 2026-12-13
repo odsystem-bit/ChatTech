@@ -80,10 +80,19 @@ class EpiController extends Controller
             'motif' => null,
             'decide_par' => null,
             'decide_le' => null,
+            'lat' => $request->filled('lat') ? (float)$request->input('lat') : null,
+            'lng' => $request->filled('lng') ? (float)$request->input('lng') : null,
+            'precision_gps' => $request->filled('precision_gps') ? (float)$request->input('precision_gps') : null,
         ];
 
         if ($existante) {
             Storage::disk('local')->delete($existante->fichier);
+            // Purger les miniatures de l'ancienne photo rejetée
+            foreach (Storage::disk('local')->files('uploads/thumbs') as $f) {
+                if (str_starts_with(basename($f), 'epi_fast_' . $existante->id . '_')) {
+                    Storage::disk('local')->delete($f);
+                }
+            }
             $existante->update($champs);
             $epi = $existante;
         } else {
@@ -153,6 +162,23 @@ class EpiController extends Controller
             'decide_le' => now(),
         ]);
 
+        // Notifier le technicien ou chef qui a soumis la photo EPI
+        try {
+            $auteurId = $epi->envoye_par ?? null;
+            if ($auteurId && class_exists(\App\Services\NotificationPushService::class)) {
+                $technicien = \App\Models\Compte::withoutGlobalScopes()->find($auteurId);
+                if ($technicien) {
+                    \App\Services\NotificationPushService::notifierDecisionEpi(
+                        $technicien,
+                        $data['decision'],
+                        $data['decision'] === 'rejete' ? $data['motif'] : null
+                    );
+                }
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning("[EpiController] Erreur notification push: " . $e->getMessage());
+        }
+
         return response()->json($this->epi->statut($epi->entreprise_id, $epi->equipe_id, $epi));
     }
 
@@ -169,7 +195,43 @@ class EpiController extends Controller
             return response()->json(['error' => 'Fichier manquant'], 404);
         }
 
-        return Storage::disk('local')->response($epi->fichier, 'epi-' . Str::slug($epi->date->toDateString()) . '.jpg');
+        // Générer et servir une miniature optimisée (~100 Ko au lieu de >1 Mo) pour ouverture instantanée
+        // Miniature versionnée par fichier ET par date d'envoi : une reprise de photo ne ressert jamais l'ancienne image
+        $thumbRel = 'uploads/thumbs/epi_fast_' . $epi->id . '_' . md5((string) $epi->fichier . '|' . (string) $epi->envoye_le) . '.jpg';
+        if (!Storage::disk('local')->exists($thumbRel) && function_exists('imagecreatefromstring')) {
+            try {
+                $rawBytes = Storage::disk('local')->get($epi->fichier);
+                $srcImg = @imagecreatefromstring($rawBytes);
+                if ($srcImg !== false) {
+                    $w = imagesx($srcImg);
+                    $h = imagesy($srcImg);
+                    if ($w > 1080) {
+                        $scaled = imagescale($srcImg, 1080);
+                        if ($scaled !== false) {
+                            imagedestroy($srcImg);
+                            $srcImg = $scaled;
+                        }
+                    }
+                    ob_start();
+                    imagejpeg($srcImg, null, 78);
+                    $jpegData = ob_get_clean();
+                    imagedestroy($srcImg);
+                    if ($jpegData) {
+                        Storage::disk('local')->put($thumbRel, $jpegData);
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Fallback sur le fichier original si GD indisponible
+            }
+        }
+
+        $servePath = Storage::disk('local')->exists($thumbRel) ? $thumbRel : $epi->fichier;
+
+        return Storage::disk('local')->response(
+            $servePath,
+            'epi-' . Str::slug($epi->date->toDateString()) . '.jpg',
+            ['Cache-Control' => 'private, no-cache, must-revalidate', 'ETag' => '"' . md5($servePath . '|' . (string) $epi->envoye_le) . '"']
+        );
     }
 
     /**
