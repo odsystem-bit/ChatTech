@@ -177,8 +177,10 @@ export default function Stock() {
     motif: 'attribution_equipe',
   });
 
-  // État formulaire Dotation Rapide en 1 clic
+  // État formulaire Dotation Rapide en 1 clic (Équipe ou Dépôt de Ville)
+  const [dotationVersType, setDotationVersType] = useState('equipe'); // 'equipe' | 'ville'
   const [dotationEquipeId, setDotationEquipeId] = useState('');
+  const [dotationVilleId, setDotationVilleId] = useState('');
   const [packSelectionne, setPackSelectionne] = useState('pack_standard');
   const [lignesDotation, setLignesDotation] = useState([]);
 
@@ -266,7 +268,11 @@ export default function Stock() {
     setErreur(null);
     setSucces(null);
 
-    if (!dotationEquipeId) {
+    if (dotationVersType === 'ville' && !dotationVilleId) {
+      setErreur('Veuillez sélectionner la ville bénéficiaire de la dotation.');
+      return;
+    }
+    if (dotationVersType === 'equipe' && !dotationEquipeId) {
       setErreur('Veuillez sélectionner l\'équipe bénéficiaire de la dotation.');
       return;
     }
@@ -278,23 +284,31 @@ export default function Stock() {
 
     setEnvoi(true);
     try {
-      const res = await api.post('/stock/dotation-lot', {
-        equipe_id: Number(dotationEquipeId),
+      const payload = {
+        vers_type: dotationVersType,
         lignes: lignesDotation.map((l) => ({
           article_id: l.article_id,
           quantite: Number(l.quantite),
         })),
         de_type: 'central',
         de_id: 0,
-        motif: 'dotation_equipe_pack',
-      });
+        motif: dotationVersType === 'ville' ? 'dotation_ville_pack' : 'dotation_equipe_pack',
+      };
+      if (dotationVersType === 'ville') {
+        payload.ville_id = Number(dotationVilleId);
+      } else {
+        payload.equipe_id = Number(dotationEquipeId);
+      }
 
-      setSucces(res.message || 'Dotation attribuée avec succès à l\'équipe !');
+      const res = await api.post('/stock/dotation-lot', payload);
+
+      setSucces(res.message || 'Dotation attribuée avec succès !');
       stocks.recharger();
       alertes.recharger();
       mouvementsHist.recharger();
       setLignesDotation([]);
       setDotationEquipeId('');
+      setDotationVilleId('');
     } catch (err) {
       setErreur(err.corps?.error ?? err.corps?.message ?? 'Échec de l\'attribution du lot.');
     } finally {
@@ -1695,18 +1709,59 @@ export default function Stock() {
               Dotation d'équipements par lot
             </h2>
 
-            <div className="w-72">
-              <Select
-                label="Équipe bénéficiaire *"
-                required
-                value={dotationEquipeId}
-                onChange={(e) => setDotationEquipeId(e.target.value)}
-              >
-                <option value="">Choisir l'équipe</option>
-                {listeEquipes.map((eq) => (
-                  <option key={eq.id} value={eq.id}>{eq.nom} (Chef: {eq.chef?.nom ?? 'Non assigné'})</option>
-                ))}
-              </Select>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setDotationVersType('equipe')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors ${
+                    dotationVersType === 'equipe'
+                      ? 'bg-[#142D4E] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Équipe terrain
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDotationVersType('ville')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-bold transition-colors ${
+                    dotationVersType === 'ville'
+                      ? 'bg-[#142D4E] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Dépôt de Ville
+                </button>
+              </div>
+
+              <div className="w-72">
+                {dotationVersType === 'ville' ? (
+                  <Select
+                    label="Ville bénéficiaire *"
+                    required
+                    value={dotationVilleId}
+                    onChange={(e) => setDotationVilleId(e.target.value)}
+                  >
+                    <option value="">Choisir la ville</option>
+                    {listeVilles.map((v) => (
+                      <option key={v.id} value={v.id}>{v.nom}</option>
+                    ))}
+                  </Select>
+                ) : (
+                  <Select
+                    label="Équipe bénéficiaire *"
+                    required
+                    value={dotationEquipeId}
+                    onChange={(e) => setDotationEquipeId(e.target.value)}
+                  >
+                    <option value="">Choisir l'équipe</option>
+                    {listeEquipes.map((eq) => (
+                      <option key={eq.id} value={eq.id}>{eq.nom} (Chef: {eq.chef?.nom ?? 'Non assigné'})</option>
+                    ))}
+                  </Select>
+                )}
+              </div>
             </div>
           </div>
 
@@ -1840,7 +1895,10 @@ export default function Stock() {
           </Select>
 
           <Select label="Depuis" value={mvt.de_type}
-            onChange={(e) => setMvt({ ...mvt, de_type: e.target.value })}>
+            onChange={(e) => {
+              const t = e.target.value;
+              setMvt({ ...mvt, de_type: t, de_id: t === 'central' || t === 'exterieur' ? '0' : '' });
+            }}>
             <option value="central">Central (Base)</option>
             <option value="ville">Dépôt de Ville</option>
             <option value="equipe">Équipe</option>
@@ -1864,7 +1922,11 @@ export default function Stock() {
           )}
 
           <Select label="Vers" value={mvt.vers_type}
-            onChange={(e) => setMvt({ ...mvt, vers_type: e.target.value })}>
+            onChange={(e) => {
+              const t = e.target.value;
+              const motif = t === 'ville' ? 'dotation_ville' : t === 'central' ? 'retour_central' : 'attribution_equipe';
+              setMvt({ ...mvt, vers_type: t, vers_id: '', motif });
+            }}>
             <option value="equipe">Équipe</option>
             <option value="ville">Dépôt de Ville</option>
             <option value="central">Central (Retour)</option>

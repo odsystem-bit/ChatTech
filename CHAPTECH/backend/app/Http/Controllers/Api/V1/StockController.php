@@ -328,7 +328,9 @@ class StockController extends Controller
     public function dotationLot(Request $request)
     {
         $data = $request->validate([
-            'equipe_id' => 'required|integer',
+            'vers_type' => 'nullable|in:equipe,ville',
+            'equipe_id' => 'nullable|integer',
+            'ville_id' => 'nullable|integer',
             'lignes' => 'required|array|min:1',
             'lignes.*.article_id' => 'required|integer',
             'lignes.*.quantite' => 'required|integer|min:1',
@@ -337,19 +339,34 @@ class StockController extends Controller
             'motif' => 'nullable|string|max:50',
         ]);
 
+        $versType = $data['vers_type'] ?? 'equipe';
         $compte = Tenant::compte();
 
-        // Sécurité anti-gruge : un gestionnaire doit passer par une Demande de dotation du Chef + Bordereau signé
-        if ($compte->role === 'gestionnaire') {
+        // Sécurité anti-gruge : un gestionnaire doit passer par une Demande de dotation du Chef + Bordereau signé pour les équipes
+        if ($versType === 'equipe' && $compte->role === 'gestionnaire') {
             return response()->json([
                 'error' => 'Dotation directe bloquée : le Chef d\'équipe doit d\'abord lancer une demande de dotation sur l\'APK, puis vous émettez le Bordereau qu\'il devra signer.',
             ], 403);
         }
-        $equipe = Equipe::findOrFail($data['equipe_id']);
+
+        if ($versType === 'ville') {
+            if (empty($data['ville_id'])) {
+                return response()->json(['error' => 'Veuillez sélectionner la ville bénéficiaire.'], 422);
+            }
+            if ($compte->isDeVille()) {
+                return response()->json(['error' => 'Seul l\'administrateur ou le gestionnaire central peut doter un dépôt de ville.'], 403);
+            }
+            $cible = Ville::findOrFail($data['ville_id']);
+        } else {
+            if (empty($data['equipe_id'])) {
+                return response()->json(['error' => 'Veuillez sélectionner l\'équipe bénéficiaire.'], 422);
+            }
+            $cible = Equipe::findOrFail($data['equipe_id']);
+        }
 
         $deType = $data['de_type'] ?? ($compte->isDeVille() ? 'ville' : 'central');
         $deId = $deType === 'central' ? Stock::CENTRAL : ($data['de_id'] ?? $compte->ville_id ?? 0);
-        $motif = $data['motif'] ?? 'dotation_equipe';
+        $motif = $data['motif'] ?? ($versType === 'ville' ? 'dotation_ville' : 'dotation_equipe');
 
         if ($compte->isDeVille() && $deType === 'central') {
             return response()->json(['error' => 'Seul le gestionnaire de base peut sortir du matériel du central.'], 403);
@@ -358,7 +375,7 @@ class StockController extends Controller
         $service = app(StockService::class);
         $mouvements = [];
 
-        DB::transaction(function () use ($data, $service, $deType, $deId, $equipe, $motif, $compte, &$mouvements) {
+        DB::transaction(function () use ($data, $service, $deType, $deId, $versType, $cible, $motif, $compte, &$mouvements) {
             foreach ($data['lignes'] as $ligne) {
                 $article = Article::findOrFail($ligne['article_id']);
                 $opUuid = (string) Str::uuid();
@@ -366,11 +383,11 @@ class StockController extends Controller
                     'entreprise_id' => Tenant::entrepriseId(),
                     'compte_id' => $compte->id,
                     'uuid' => $opUuid,
-                    'type' => 'dotation_equipe',
+                    'type' => $versType === 'ville' ? 'dotation_ville' : 'dotation_equipe',
                     'payload' => [
                         'article_id' => $article->id,
                         'quantite' => $ligne['quantite'],
-                        'equipe_id' => $equipe->id,
+                        $versType === 'ville' ? 'ville_id' : 'equipe_id' => $cible->id,
                     ],
                     'applique_le' => now(),
                 ]);
@@ -379,8 +396,8 @@ class StockController extends Controller
                     $article->id,
                     $deType,
                     (int) $deId,
-                    'equipe',
-                    $equipe->id,
+                    $versType,
+                    $cible->id,
                     (int) $ligne['quantite'],
                     $compte->id,
                     $motif,
@@ -390,15 +407,16 @@ class StockController extends Controller
             }
         });
 
-        \App\Models\AuditLog::ecrire('dotation_lot', 'equipe', $equipe->id, [
-            'equipe_nom' => $equipe->nom,
+        \App\Models\AuditLog::ecrire('dotation_lot', $versType, $cible->id, [
+            'cible_nom' => $cible->nom,
+            'vers_type' => $versType,
             'nb_articles' => count($mouvements),
             'motif' => $motif,
         ]);
 
         return response()->json([
             'success' => true,
-            'message' => count($mouvements) . ' article(s) attribué(s) à l\'équipe ' . $equipe->nom,
+            'message' => count($mouvements) . ' article(s) attribué(s) ' . ($versType === 'ville' ? 'au dépôt de ' : 'à l\'équipe ') . $cible->nom,
             'mouvements' => $mouvements,
         ], 201);
     }
