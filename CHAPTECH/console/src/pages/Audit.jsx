@@ -104,7 +104,7 @@ export default function Audit() {
             colonnes={[
               { cle: 'date', label: 'Horodatage', rendu: (l) => (
                 <span className="font-mono text-xs font-semibold text-slate-700">
-                  {l.created_at ? l.created_at.slice(0, 19).replace('T', ' ') : '—'}
+                  {l.created_at ? l.created_at.slice(0, 19).replace('T', ' ') : '-'}
                 </span>
               )},
               { cle: 'auteur', label: 'Utilisateur', rendu: (l) => (
@@ -125,11 +125,11 @@ export default function Audit() {
               }},
               { cle: 'cible', label: 'Cible', rendu: (l) => (
                 <span className="text-xs text-slate-600 font-mono">
-                  {l.cible_type ? `${l.cible_type} #${l.cible_id ?? '—'}` : '—'}
+                  {l.cible_type ? `${l.cible_type} #${l.cible_id ?? '-'}` : '-'}
                 </span>
               )},
               { cle: 'ip', label: 'Adresse IP', rendu: (l) => (
-                <span className="font-mono text-xs text-slate-400">{l.ip || '—'}</span>
+                <span className="font-mono text-xs text-slate-400">{l.ip || '-'}</span>
               )},
               { cle: 'details', label: 'Détails', rendu: (l) => (
                 <button
@@ -191,8 +191,8 @@ export default function Audit() {
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div><span className="text-slate-500">Auteur :</span> <span className="font-semibold text-slate-900">{detailLog.auteur_nom}</span></div>
                 <div><span className="text-slate-500">Rôle :</span> <span className="font-semibold text-sky-700">{detailLog.auteur_role}</span></div>
-                <div><span className="text-slate-500">IP Machine :</span> <span className="font-mono text-slate-800">{detailLog.ip || '—'}</span></div>
-                <div><span className="text-slate-500">Cible :</span> <span className="font-mono text-slate-800">{detailLog.cible_type || '—'} ({detailLog.cible_id || '—'})</span></div>
+                <div><span className="text-slate-500">IP Machine :</span> <span className="font-mono text-slate-800">{detailLog.ip || '-'}</span></div>
+                <div><span className="text-slate-500">Cible :</span> <span className="font-mono text-slate-800">{detailLog.cible_type || '-'} ({detailLog.cible_id || '-'})</span></div>
               </div>
 
               <div>

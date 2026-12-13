@@ -330,8 +330,8 @@ export default function Dispatching() {
         <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4 space-y-3 shadow-xs">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="text-sm font-extrabold text-slate-900">Import Intelligent Chap IA (WhatsApp, CSV, Liste brute)</h3>
-              <p className="text-xs text-slate-600">Collez un message ou une liste de clients : Chap IA extrait nom, téléphone, quartier, ville et FAT associé.</p>
+              <h3 className="text-sm font-extrabold text-slate-900">Import Chap IA (WhatsApp, CSV)</h3>
+              <p className="text-xs text-slate-500">Collez une liste pour extraire clients et FAT.</p>
             </div>
             <button type="button" onClick={() => setIaImportOuvert(false)} className="text-xs font-bold text-slate-500 hover:text-slate-800">
               Fermer
@@ -646,7 +646,7 @@ export default function Dispatching() {
                         onChange={(e) => setEquipeGroupee(e.target.value)}
                         className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-900 shadow-sm outline-none focus:border-sky-500"
                       >
-                        <option value="">— Affecter sélection à l'équipe —</option>
+                        <option value="">- Affecter sélection à l'équipe -</option>
                         {equipes.map((eq) => (
                           <option key={eq.id} value={eq.id}>
                             {eq.nom} ({eq.charge_jour} dossiers)
@@ -717,7 +717,7 @@ export default function Dispatching() {
                       <span>{d.client_nom}</span>
                       <span className="text-[9.5px] font-bold text-sky-600 bg-sky-50 px-1 py-0.2 rounded border border-sky-200 opacity-80 group-hover:opacity-100">Détails</span>
                     </p>
-                    <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '—'}</p>
+                    <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '-'}</p>
                   </div>
                 )},
                 { cle: 'fat_msan', label: 'FAT & MSAN', rendu: (d) => (
@@ -744,12 +744,12 @@ export default function Dispatching() {
                       </div>
                     )}
                     {d.msan && <span className="font-mono font-semibold text-sky-700">MSAN: {d.msan}</span>}
-                    {!d.fat_ref && !d.msan && <span className="text-slate-400">—</span>}
+                    {!d.fat_ref && !d.msan && <span className="text-slate-400">-</span>}
                   </div>
                 )},
-                { cle: 'ville', label: 'Ville', rendu: (d) => d.ville?.nom ?? '—' },
+                { cle: 'ville', label: 'Ville', rendu: (d) => d.ville?.nom ?? '-' },
                 { cle: 'adresse', label: 'Adresse / Zone', rendu: (d) => (
-                  <span className="text-xs text-slate-600">{d.adresse || '—'}</span>
+                  <span className="text-xs text-slate-600">{d.adresse || '-'}</span>
                 )},
                 { cle: 'action', label: 'Affecter à une équipe', rendu: (d) => (
                   <div className="flex items-center gap-2">
@@ -758,7 +758,7 @@ export default function Dispatching() {
                       onChange={(e) => setSelectionEquipe({ ...selectionEquipe, [d.id]: e.target.value })}
                       className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 shadow-sm outline-none focus:border-sky-500"
                     >
-                      <option value="">— Choisir l'équipe —</option>
+                      <option value="">Choisir l'équipe</option>
                       {equipes.map((eq) => (
                         <option key={eq.id} value={eq.id}>
                           {eq.nom} ({eq.charge_jour} dossiers)
@@ -799,7 +799,7 @@ export default function Dispatching() {
                       <span>{d.client_nom}</span>
                       <span className="text-[9.5px] font-bold text-sky-600 bg-sky-50 px-1 py-0.2 rounded border border-sky-200 opacity-80 group-hover:opacity-100">Détails</span>
                     </p>
-                    <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '—'}</p>
+                    <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '-'}</p>
                   </div>
                 )},
                 { cle: 'fat_msan', label: 'FAT / MSAN', rendu: (d) => (
@@ -826,13 +826,13 @@ export default function Dispatching() {
                       </div>
                     )}
                     {d.msan && <span className="font-mono font-semibold text-sky-700">MSAN: {d.msan}</span>}
-                    {!d.fat_ref && !d.msan && <span className="text-slate-400">—</span>}
+                    {!d.fat_ref && !d.msan && <span className="text-slate-400">-</span>}
                   </div>
                 )},
                 { cle: 'equipe', label: 'Équipe attribuée', rendu: (d) => (
                   <div>
-                    <span className="font-semibold text-sky-700">{d.equipe?.nom ?? '—'}</span>
-                    <p className="text-xs text-slate-500">Chef : {d.chef_nom ?? '—'}</p>
+                    <span className="font-semibold text-sky-700">{d.equipe?.nom ?? '-'}</span>
+                    <p className="text-xs text-slate-500">Chef : {d.chef_nom ?? '-'}</p>
                   </div>
                 )},
                 { cle: 'statut_distribution', label: 'Statut & Étape', rendu: (d) => (
@@ -852,7 +852,7 @@ export default function Dispatching() {
                         onChange={(e) => setReassignEquipe({ ...reassignEquipe, [d.id]: e.target.value })}
                         className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 shadow-sm outline-none focus:border-sky-500"
                       >
-                        <option value="">— Nouvelle équipe —</option>
+                        <option value="">- Nouvelle équipe -</option>
                         {equipes.map((eq) => (
                           <option key={eq.id} value={eq.id}>
                             {eq.nom} ({eq.charge_jour} dossiers)
@@ -913,7 +913,7 @@ export default function Dispatching() {
             vide="Aucune intervention active en cours sur le terrain pour le moment."
             colonnes={[
               { cle: 'date_dossier', label: 'Date', rendu: (d) => (
-                <span className="font-mono text-xs">{d.date_dossier || String(d.date || '').slice(0, 10) || '—'}</span>
+                <span className="font-mono text-xs">{d.date_dossier || String(d.date || '').slice(0, 10) || '-'}</span>
               )},
               { cle: 'client_nom', label: 'Client', rendu: (d) => (
                 <div
@@ -925,20 +925,20 @@ export default function Dispatching() {
                     <span>{d.client_nom}</span>
                     <span className="text-[9.5px] font-bold text-sky-600 bg-sky-50 px-1 py-0.2 rounded border border-sky-200 opacity-80 group-hover:opacity-100">Détails</span>
                   </p>
-                  <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '—'}</p>
+                  <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '-'}</p>
                 </div>
               )},
               { cle: 'fat_msan', label: 'FAT / MSAN', rendu: (d) => (
                 <div className="text-xs">
                   {d.fat_ref && <span className="font-mono font-bold text-purple-800">{d.fat_ref}</span>}
                   {d.msan && <span className="font-mono text-slate-600 ml-1">({d.msan})</span>}
-                  {!d.fat_ref && !d.msan && <span className="text-slate-400">—</span>}
+                  {!d.fat_ref && !d.msan && <span className="text-slate-400">-</span>}
                 </div>
               )},
               { cle: 'equipe', label: 'Équipe sur le terrain', rendu: (d) => (
                 <div>
-                  <span className="font-semibold text-sky-700">{d.equipe?.nom ?? '—'}</span>
-                  <p className="text-xs text-slate-500">Chef : {d.chef_nom ?? '—'}</p>
+                  <span className="font-semibold text-sky-700">{d.equipe?.nom ?? '-'}</span>
+                  <p className="text-xs text-slate-500">Chef : {d.chef_nom ?? '-'}</p>
                 </div>
               )},
               { cle: 'etape_terrain', label: 'Étape Terrain', rendu: (d) => (
@@ -975,10 +975,10 @@ export default function Dispatching() {
               { cle: 'client_nom', label: 'Client', rendu: (d) => (
                 <div>
                   <p className="font-semibold text-slate-900">{d.client_nom}</p>
-                  <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '—'}</p>
+                  <p className="text-xs text-slate-500">{d.client_tel || d.mobile || '-'}</p>
                 </div>
               )},
-              { cle: 'ville', label: 'Ville', rendu: (d) => d.ville?.nom ?? '—' },
+              { cle: 'ville', label: 'Ville', rendu: (d) => d.ville?.nom ?? '-' },
               { cle: 'equipe_precedente', label: 'Dernière équipe', rendu: (d) => (
                 <span className="text-xs text-slate-600">{d.equipe?.nom ?? 'Non assignée'}</span>
               )},
@@ -998,7 +998,7 @@ export default function Dispatching() {
                     onChange={(e) => setReassignEquipe({ ...reassignEquipe, [d.id]: e.target.value })}
                     className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 shadow-sm outline-none focus:border-sky-500"
                   >
-                    <option value="">— Choisir équipe —</option>
+                    <option value="">Choisir équipe</option>
                     {equipes.map((eq) => (
                       <option key={eq.id} value={eq.id}>
                         {eq.nom} ({eq.charge_jour} dossiers aujourd'hui)

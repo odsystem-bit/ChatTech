@@ -176,7 +176,7 @@ export default function Supervision() {
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <title>Rapport d'Activité — ${nomEquipe}</title>
+  <title>Rapport d'Activité · ${nomEquipe}</title>
   <style>
     @page { size: A4 landscape; margin: 8mm; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; padding: 12px; font-size: 10px; }
@@ -206,14 +206,14 @@ export default function Supervision() {
 </head>
 <body>
   <div class="no-print" style="background:#e0f2fe; border:1px solid #7dd3fc; border-radius:8px; padding:10px 15px; display:flex; justify-content:space-between; align-items:center;">
-    <span style="font-weight:700; color:#0369a1;">Aperçu officiel certifié — Prêt pour impression ou export PDF</span>
+    <span style="font-weight:700; color:#0369a1;">Aperçu officiel certifié · Prêt pour impression ou export PDF</span>
     <button onclick="window.print()" style="background:#0284c7; color:#fff; border:none; padding:8px 18px; border-radius:6px; font-weight:700; cursor:pointer; font-size:12px;">Imprimer / Enregistrer en PDF</button>
   </div>
 
   <div class="header">
     <div>
       <div class="title">RAPPORT OFFICIEL D'ACTIVITÉ & RÉCOLLEMENT TERRAIN</div>
-      <div class="subtitle">CHAPTECH Operations — Suivi certifié des raccordements & travaux optiques</div>
+      <div class="subtitle">CHAPTECH Operations · Suivi certifié des raccordements & travaux optiques</div>
     </div>
     <div style="text-align: right;">
       <span class="badge">${nomEquipe}</span>
@@ -272,14 +272,14 @@ export default function Supervision() {
         <tr>
           <td>${idx + 1}</td>
           <td style="font-family:monospace; font-weight:700;">#${String(it.dossier_id || '').slice(0, 8)}</td>
-          <td>${it.date ? it.date.slice(0, 10) : '—'}</td>
-          <td style="font-weight:600;">${it.client_nom || '—'}</td>
-          <td style="font-family:monospace; font-weight:600; color:#0369a1;">${it.numero_ligne || it.client_tel || '—'}</td>
-          <td style="font-family:monospace;">${it.mobile || it.client_tel || '—'}</td>
-          <td>${it.ville || '—'}</td>
-          <td>${it.fat_ref || '—'}${it.port ? ' / P' + it.port : ''}</td>
-          <td style="font-size:8.5px; line-height:1.2;">FAT: ${it.puissance_fat_dbm || '—'}<br>PTO: ${it.puissance_pto_dbm || '—'}</td>
-          <td style="font-family:monospace; font-size:8.5px;">${it.sn_ont || it.mac || '—'}</td>
+          <td>${it.date ? it.date.slice(0, 10) : '-'}</td>
+          <td style="font-weight:600;">${it.client_nom || '-'}</td>
+          <td style="font-family:monospace; font-weight:600; color:#0369a1;">${it.numero_ligne || it.client_tel || '-'}</td>
+          <td style="font-family:monospace;">${it.mobile || it.client_tel || '-'}</td>
+          <td>${it.ville || '-'}</td>
+          <td>${it.fat_ref || '-'}${it.port ? ' / P' + it.port : ''}</td>
+          <td style="font-size:8.5px; line-height:1.2;">FAT: ${it.puissance_fat_dbm || '-'}<br>PTO: ${it.puissance_pto_dbm || '-'}</td>
+          <td style="font-family:monospace; font-size:8.5px;">${it.sn_ont || it.mac || '-'}</td>
           <td style="text-align: right; font-weight:700;">${it.lineaire_m || 0} m</td>
           <td style="text-align: center;">
             ${(Number(it.nb_poteaux_implantes) > 0)
@@ -645,7 +645,7 @@ export default function Supervision() {
             {listeDossiers.filter((d) => d.statut_distribution === 'non_traite' || d.statut === 'non_traite').slice(0, 5).map((d) => (
               <li key={d.id} className="py-1.5 flex items-center justify-between">
                 <span>
-                  <strong className="font-semibold text-slate-900">{d.equipe?.nom || d.chef_nom || 'Équipe'}</strong> — {getNomClient(d)}
+                  <strong className="font-semibold text-slate-900">{d.equipe?.nom || d.chef_nom || 'Équipe'}</strong> · {getNomClient(d)}
                 </span>
                 <span className="font-medium text-rose-800 bg-white/80 px-2 py-0.5 rounded border border-rose-200 text-[11px]">
                   {d.motif_non_traite || 'Cause non précisée'}
@@ -884,10 +884,10 @@ export default function Supervision() {
                       {getNomClient(equipeApercu.dossierActif)}
                     </div>
                     <div className="text-slate-600">
-                      <strong>Adresse :</strong> {equipeApercu.dossierActif.adresse || '—'}
+                      <strong>Adresse :</strong> {equipeApercu.dossierActif.adresse || '-'}
                     </div>
                     <div className="text-slate-600">
-                      <strong>Contact client :</strong> {equipeApercu.dossierActif.client_tel || equipeApercu.dossierActif.mobile || '—'}
+                      <strong>Contact client :</strong> {equipeApercu.dossierActif.client_tel || equipeApercu.dossierActif.mobile || '-'}
                     </div>
                     <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
                       <span className="rounded bg-white px-2 py-0.5 border border-slate-200 font-mono">
@@ -947,7 +947,7 @@ export default function Supervision() {
                     <div key={d.id} className="p-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 hover:bg-slate-50">
                       <div className="min-w-0 flex-1">
                         <div className="font-semibold text-slate-900 truncate">{getNomClient(d)}</div>
-                        <div className="text-[11px] text-slate-500 truncate">{d.adresse || 'Adresse non spécifiée'} · {d.fat_ref || 'FAT —'}</div>
+                        <div className="text-[11px] text-slate-500 truncate">{d.adresse || 'Adresse non spécifiée'} · {d.fat_ref || 'FAT -'}</div>
                       </div>
                       <div className="flex items-center gap-1.5 flex-wrap justify-end">
                         {d.type_intervention === 'sav' && (
@@ -1064,7 +1064,7 @@ export default function Supervision() {
               onChange={(e) => setNouvelleEquipeId(e.target.value)}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-sky-500 focus:bg-white"
             >
-              <option value="">— Sélectionner une équipe —</option>
+              <option value="">Sélectionner une équipe</option>
               {listeEquipes.map((eq) => (
                 <option key={eq.id} value={eq.id}>
                   {eq.nom} ({eq.chef?.nom ?? 'Chef non assigné'})
@@ -1107,7 +1107,7 @@ export default function Supervision() {
             <div className="flex items-center justify-between border-b border-slate-200 bg-sky-900 px-6 py-4 text-white">
               <div>
                 <h3 className="text-lg font-bold">Aperçu du Rapport d'Activité</h3>
-                <p className="text-xs text-sky-200">{modalPdfData.nomEquipe} — {modalPdfData.periodeLabel}</p>
+                <p className="text-xs text-sky-200">{modalPdfData.nomEquipe} · {modalPdfData.periodeLabel}</p>
               </div>
               <div className="flex items-center gap-3">
                 <button

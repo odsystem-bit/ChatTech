@@ -80,7 +80,7 @@ export default function Articles() {
               <span className="font-medium text-slate-800">{a.libelle}</span>
             )},
             { cle: 'unite', label: 'Unité', rendu: (a) => (
-              <span className="text-xs text-slate-500">{a.unite ?? '—'}</span>
+              <span className="text-xs text-slate-500">{a.unite ?? '-'}</span>
             )},
             {
               cle: 'actions', label: '',

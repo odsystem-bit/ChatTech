@@ -57,14 +57,14 @@ export default function Equipes() {
           onChange={(e) => setForm({ ...form, nom: e.target.value })} />
         <Select label="Ville d'intervention" value={form.ville_id}
           onChange={(e) => setForm({ ...form, ville_id: e.target.value })}>
-          <option value="">— Non rattachée —</option>
+          <option value="">- Non rattachée -</option>
           {listeVilles.map((v) => (
             <option key={v.id} value={v.id}>{v.nom}</option>
           ))}
         </Select>
         <Select label="Chef d'équipe (optionnel)" value={form.chef_compte_id}
           onChange={(e) => setForm({ ...form, chef_compte_id: e.target.value })}>
-          <option value="">— Aucun —</option>
+          <option value="">Aucun</option>
           {eligibles.map((c) => (
             <option key={c.id} value={c.id}>{c.nom} ({c.role})</option>
           ))}
@@ -79,15 +79,15 @@ export default function Equipes() {
       {equipes.data && (
         <Tableau
           lignes={equipes.data}
-          vide="Aucune équipe — créez la première ci-dessus."
+          vide="Aucune équipe · créez la première ci-dessus."
           colonnes={[
             { cle: 'nom', label: 'Nom', rendu: (e) => (
               <span className="font-semibold text-slate-900">{e.nom}</span>
             )},
             { cle: 'ville', label: 'Ville', rendu: (e) => e.ville ? (
               <span className="font-medium text-sky-700">{e.ville.nom}</span>
-            ) : <span className="text-slate-400">—</span> },
-            { cle: 'chef', label: 'Chef', rendu: (e) => e.chef?.nom ?? <span className="text-slate-400">—</span> },
+            ) : <span className="text-slate-400">-</span> },
+            { cle: 'chef', label: 'Chef', rendu: (e) => e.chef?.nom ?? <span className="text-slate-400">-</span> },
             { cle: 'comptes_count', label: 'Membres', rendu: (e) => (
               <span className="font-mono text-slate-700">{e.comptes_count ?? 0}</span>
             )},

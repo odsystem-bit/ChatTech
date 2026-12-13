@@ -467,7 +467,7 @@ export default function Layout() {
         {enInspectionSuperAdmin && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D2E3FC] bg-[#E8F0FE] px-4 py-2.5 text-xs text-[#1967D2]">
             <span>
-              <strong>Mode Inspection Super Admin</strong> — Vous consultez actuellement la console de <strong>{compte?.entreprise?.nom || compte?.nom}</strong>.
+              <strong>Mode Inspection Super Admin</strong> · Vous consultez actuellement la console de <strong>{compte?.entreprise?.nom || compte?.nom}</strong>.
             </span>
             <button
               type="button"

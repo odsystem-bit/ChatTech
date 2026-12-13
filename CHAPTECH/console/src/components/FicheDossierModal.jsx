@@ -127,7 +127,7 @@ export default function FicheDossierModal({
   const mobileAlt = d.mobile && d.mobile !== tel ? d.mobile : '';
   const adresse = d.adresse || d.adresse_zone || 'Non renseignée';
   const villeNom = d.ville?.nom || 'Zone Bénin';
-  const chefNom = d.chef_nom || d.nom_technicien || d.equipe?.chef?.nom || '—';
+  const chefNom = d.chef_nom || d.nom_technicien || d.equipe?.chef?.nom || '-';
   const equipeNom = d.equipe?.nom || d.nom_equipe || 'Non assignée';
 
   // Calcul du temps passé sur le terrain / sur place
@@ -667,7 +667,7 @@ export default function FicheDossierModal({
       ``,
       `${dateFr}`,
       ``,
-      `RACCORDEMENT — CONFORMITÉ`,
+      `RACCORDEMENT · CONFORMITÉ`,
       ``,
       `Client : ${cleanNomClient}`,
       ``,
@@ -736,27 +736,27 @@ export default function FicheDossierModal({
   // 3. FICHE TECHNIQUE SAISIE CELPROS
   function genererTexteCelPros() {
     return [
-      `RAPPORT INTERVENTION RACCORDEMENT FIBRE — CELTIIS CELPROS`,
+      `RAPPORT INTERVENTION RACCORDEMENT FIBRE · CELTIIS CELPROS`,
       `-------------------------------------------------------`,
       `Réf Dossier / ID : ${dossierId}`,
-      `Date & Heure      : ${d.date ? String(d.date).slice(0, 16).replace('T', ' ') : '—'}`,
+      `Date & Heure      : ${d.date ? String(d.date).slice(0, 16).replace('T', ' ') : '-'}`,
       `Nom Client        : ${nomClient}`,
       `Téléphone Client  : ${tel} ${mobileAlt ? `(Alt: ${mobileAlt})` : ''}`,
-      `Repère Visuel     : ${d.client_repere || '—'}`,
+      `Repère Visuel     : ${d.client_repere || '-'}`,
       `Adresse           : ${adresse}`,
       `Zone / Ville      : ${villeNom}`,
       `Équipe            : ${equipeNom} (Chef: ${chefNom})`,
-      `Temps sur place   : ${dureeAffichee || '—'}`,
+      `Temps sur place   : ${dureeAffichee || '-'}`,
       ``,
       `PARAMÈTRES TECHNIQUES :`,
-      `Réf FAT / PBO     : ${d.fat_ref || '—'}`,
-      `Port FAT          : ${d.port ?? '—'}`,
-      `Ports disponibles : ${d.ports_disponibles || (d.port_disponible ? `Port ${d.port_disponible}` : '—')}`,
-      `Puissance FAT     : ${d.puissance_fat_dbm != null ? `${d.puissance_fat_dbm} dBm` : '—'}`,
-      `Puissance PTO     : ${d.puissance_pto_dbm != null ? `${d.puissance_pto_dbm} dBm` : '—'}`,
-      `SN ONT            : ${d.ont_sn || d.sn || '—'}`,
-      `Adresse MAC       : ${d.mac || '—'}`,
-      `Câble Drop déroulé: ${d.lineaire_m != null ? `${d.lineaire_m} m` : '—'} (Départ: ${d.depart_m ?? '0'}m / Arrivée: ${d.arrivee_m ?? '—'}m)`,
+      `Réf FAT / PBO     : ${d.fat_ref || '-'}`,
+      `Port FAT          : ${d.port ?? '-'}`,
+      `Ports disponibles : ${d.ports_disponibles || (d.port_disponible ? `Port ${d.port_disponible}` : '-')}`,
+      `Puissance FAT     : ${d.puissance_fat_dbm != null ? `${d.puissance_fat_dbm} dBm` : '-'}`,
+      `Puissance PTO     : ${d.puissance_pto_dbm != null ? `${d.puissance_pto_dbm} dBm` : '-'}`,
+      `SN ONT            : ${d.ont_sn || d.sn || '-'}`,
+      `Adresse MAC       : ${d.mac || '-'}`,
+      `Câble Drop déroulé: ${d.lineaire_m != null ? `${d.lineaire_m} m` : '-'} (Départ: ${d.depart_m ?? '0'}m / Arrivée: ${d.arrivee_m ?? '-'}m)`,
       `Poteaux traversés : ${d.nb_poteaux_traverses ?? poteauxReleves.length ?? 0}`,
       `Poteaux implantés : ${d.nb_poteaux_implantes ?? 0}`,
       `Poteaux armés     : ${d.nb_poteaux_armes ?? 0}`,
@@ -998,7 +998,7 @@ export default function FicheDossierModal({
                     <span>Accepté</span>
                     {d.accepte_a && <span>✓</span>}
                   </div>
-                  <div className="font-mono text-[11px] font-semibold">{d.accepte_a ? String(d.accepte_a).slice(11, 16) : '—'}</div>
+                  <div className="font-mono text-[11px] font-semibold">{d.accepte_a ? String(d.accepte_a).slice(11, 16) : '-'}</div>
                   <div className="text-[10px] text-slate-500">{d.accepte_a ? String(d.accepte_a).slice(0, 10) : 'Attente prise'}</div>
                 </div>
 
@@ -1008,7 +1008,7 @@ export default function FicheDossierModal({
                     <span>En Route</span>
                     {d.en_route_a && <span>🚗</span>}
                   </div>
-                  <div className="font-mono text-[11px] font-semibold">{d.en_route_a ? String(d.en_route_a).slice(11, 16) : '—'}</div>
+                  <div className="font-mono text-[11px] font-semibold">{d.en_route_a ? String(d.en_route_a).slice(11, 16) : '-'}</div>
                   <div className="text-[10px] text-slate-500">{d.en_route_a ? String(d.en_route_a).slice(0, 10) : 'Non démarré'}</div>
                 </div>
 
@@ -1018,7 +1018,7 @@ export default function FicheDossierModal({
                     <span>Sur Place</span>
                     {d.sur_place_a && <span>📍</span>}
                   </div>
-                  <div className="font-mono text-[11px] font-semibold">{d.sur_place_a ? String(d.sur_place_a).slice(11, 16) : '—'}</div>
+                  <div className="font-mono text-[11px] font-semibold">{d.sur_place_a ? String(d.sur_place_a).slice(11, 16) : '-'}</div>
                   <div className="text-[10px] text-slate-500">{d.sur_place_a ? String(d.sur_place_a).slice(0, 10) : 'Arrivée client'}</div>
                 </div>
 
@@ -1028,7 +1028,7 @@ export default function FicheDossierModal({
                     <span>Clôturé</span>
                     {(d.cloture_a || d.statut === 'termine') && <span>🏆</span>}
                   </div>
-                  <div className="font-mono text-[11px] font-semibold">{d.cloture_a ? String(d.cloture_a).slice(11, 16) : (d.date ? String(d.date).slice(11, 16) : '—')}</div>
+                  <div className="font-mono text-[11px] font-semibold">{d.cloture_a ? String(d.cloture_a).slice(11, 16) : (d.date ? String(d.date).slice(11, 16) : '-')}</div>
                   <div className="text-[10px] text-slate-500">{d.cloture_a ? String(d.cloture_a).slice(0, 10) : (d.date ? String(d.date).slice(0, 10) : 'En cours')}</div>
                 </div>
               </div>
@@ -1122,7 +1122,7 @@ export default function FicheDossierModal({
                 <div className="rounded-xl bg-slate-50 p-3 border border-slate-200">
                   <span className="text-slate-400 block text-[10px] uppercase font-bold">Puissance FAT</span>
                   <span className="font-mono font-bold text-base text-slate-900 block mt-0.5">
-                    {d.puissance_fat_dbm != null ? `${d.puissance_fat_dbm} dBm` : '—'}
+                    {d.puissance_fat_dbm != null ? `${d.puissance_fat_dbm} dBm` : '-'}
                   </span>
                   <span className="text-[10px] text-slate-500">Norme: -15 à -24 dBm</span>
                 </div>
@@ -1130,7 +1130,7 @@ export default function FicheDossierModal({
                 <div className="rounded-xl bg-emerald-50/80 p-3 border border-emerald-200">
                   <span className="text-emerald-800 block text-[10px] uppercase font-bold">Puissance PTO (Prise)</span>
                   <span className="font-mono font-bold text-base text-emerald-900 block mt-0.5">
-                    {d.puissance_pto_dbm != null ? `${d.puissance_pto_dbm} dBm` : '—'}
+                    {d.puissance_pto_dbm != null ? `${d.puissance_pto_dbm} dBm` : '-'}
                   </span>
                   <span className="text-[10px] text-emerald-700">Norme: -16 à -25 dBm</span>
                 </div>
@@ -1138,10 +1138,10 @@ export default function FicheDossierModal({
                 <div className="rounded-xl bg-slate-50 p-3 border border-slate-200">
                   <span className="text-slate-400 block text-[10px] uppercase font-bold">Linéaire Déroulé</span>
                   <span className="font-mono font-bold text-base text-sky-800 block mt-0.5">
-                    {d.lineaire_m != null ? `${d.lineaire_m} m` : '—'}
+                    {d.lineaire_m != null ? `${d.lineaire_m} m` : '-'}
                   </span>
                   <span className="text-[10px] text-slate-500">
-                    Départ: {d.depart_m ?? '0'}m &bull; Arrivée: {d.arrivee_m ?? '—'}m
+                    Départ: {d.depart_m ?? '0'}m &bull; Arrivée: {d.arrivee_m ?? '-'}m
                   </span>
                 </div>
 
@@ -1203,21 +1203,21 @@ export default function FicheDossierModal({
               <div className="border-t border-slate-100 pt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div>
                   <span className="text-slate-400 block text-[11px]">S/N ONT :</span>
-                  <span className="font-mono font-bold text-slate-900">{d.ont_sn || d.sn || '—'}</span>
+                  <span className="font-mono font-bold text-slate-900">{d.ont_sn || d.sn || '-'}</span>
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[11px]">Adresse MAC :</span>
-                  <span className="font-mono font-semibold text-slate-800">{d.mac || '—'}</span>
+                  <span className="font-mono font-semibold text-slate-800">{d.mac || '-'}</span>
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[11px]">Débits Speedtest :</span>
                   <span className="font-semibold text-emerald-800">
-                    {d.debit_descendant ? `↓ ${d.debit_descendant} Mb/s` : '—'} {d.debit_montant ? `↑ ${d.debit_montant} Mb/s` : ''}
+                    {d.debit_descendant ? `↓ ${d.debit_descendant} Mb/s` : '-'} {d.debit_montant ? `↑ ${d.debit_montant} Mb/s` : ''}
                   </span>
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[11px]">Ping mesuré :</span>
-                  <span className="font-mono font-medium text-slate-800">{d.debit_ping ? `${d.debit_ping} ms` : '—'}</span>
+                  <span className="font-mono font-medium text-slate-800">{d.debit_ping ? `${d.debit_ping} ms` : '-'}</span>
                 </div>
               </div>
             </div>
@@ -1822,12 +1822,12 @@ export default function FicheDossierModal({
                   <div>
                     <h1 className="text-xl font-black uppercase tracking-tight text-slate-900">TELECOM BTP SERVICES</h1>
                     <p className="text-xs font-semibold text-sky-700 uppercase tracking-wider">
-                      Raccordement Fibre Optique FTTH — Opérateur Celtiis Bénin (CelPros)
+                      Raccordement Fibre Optique FTTH · Opérateur Celtiis Bénin (CelPros)
                     </p>
                   </div>
                   <div className="text-right text-xs">
                     <div className="font-mono font-bold text-slate-900">RÉF DOSSIER : #{dossierId.slice(0, 8).toUpperCase()}</div>
-                    <div className="text-slate-600 mt-0.5">Date : <strong>{d.date ? String(d.date).slice(0, 16).replace('T', ' ') : '—'}</strong></div>
+                    <div className="text-slate-600 mt-0.5">Date : <strong>{d.date ? String(d.date).slice(0, 16).replace('T', ' ') : '-'}</strong></div>
                     <div className="inline-block mt-1 px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[11px]">
                       {d.statut === 'termine' ? 'RACCORDEMENT CONFORME' : String(d.statut || 'EN COURS').toUpperCase()}
                     </div>
@@ -1847,8 +1847,8 @@ export default function FicheDossierModal({
                     <strong className="block text-slate-900 border-b border-slate-200 pb-1 uppercase">Équipe & Technique</strong>
                     <div>Équipe : <strong>{equipeNom}</strong></div>
                     <div>Chef / Tech : <strong>{chefNom}</strong></div>
-                    <div>FAT : <span className="font-mono">{d.fat_ref || '—'}</span> &bull; Port {d.port ?? '—'}</div>
-                    <div>Durée réelle : <strong>{dureeAffichee || '—'}</strong></div>
+                    <div>FAT : <span className="font-mono">{d.fat_ref || '-'}</span> &bull; Port {d.port ?? '-'}</div>
+                    <div>Durée réelle : <strong>{dureeAffichee || '-'}</strong></div>
                   </div>
                 </div>
 
@@ -1856,15 +1856,15 @@ export default function FicheDossierModal({
                 <div className="grid grid-cols-4 gap-2 text-center text-xs">
                   <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200">
                     <span className="text-slate-500 block text-[10px] uppercase">Puissance FAT</span>
-                    <strong className="font-mono text-slate-900">{d.puissance_fat_dbm != null ? `${d.puissance_fat_dbm} dBm` : '—'}</strong>
+                    <strong className="font-mono text-slate-900">{d.puissance_fat_dbm != null ? `${d.puissance_fat_dbm} dBm` : '-'}</strong>
                   </div>
                   <div className="p-2.5 bg-emerald-50 rounded-lg border border-emerald-200">
                     <span className="text-emerald-800 block text-[10px] uppercase">Puissance PTO</span>
-                    <strong className="font-mono text-emerald-900">{d.puissance_pto_dbm != null ? `${d.puissance_pto_dbm} dBm` : '—'}</strong>
+                    <strong className="font-mono text-emerald-900">{d.puissance_pto_dbm != null ? `${d.puissance_pto_dbm} dBm` : '-'}</strong>
                   </div>
                   <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200">
                     <span className="text-slate-500 block text-[10px] uppercase">Linéaire Drop</span>
-                    <strong className="font-mono text-slate-900">{d.lineaire_m != null ? `${d.lineaire_m} m` : '—'}</strong>
+                    <strong className="font-mono text-slate-900">{d.lineaire_m != null ? `${d.lineaire_m} m` : '-'}</strong>
                   </div>
                   <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200">
                     <span className="text-slate-500 block text-[10px] uppercase">Poteaux</span>

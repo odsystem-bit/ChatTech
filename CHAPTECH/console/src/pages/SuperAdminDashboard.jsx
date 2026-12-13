@@ -632,7 +632,7 @@ export default function SuperAdminDashboard() {
                       </span>
                     </td>
                     <td className="px-4 py-3 text-[#3C4043]">{u.entreprise_nom}</td>
-                    <td className="px-4 py-3 text-[#5F6368]">{u.equipe_nom || '—'}</td>
+                    <td className="px-4 py-3 text-[#5F6368]">{u.equipe_nom || '-'}</td>
                     <td className="px-5 py-3 text-right">
                       <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold ${u.actif ? 'bg-[#E6F4EA] text-[#137333]' : 'bg-[#F1F3F4] text-[#5F6368]'}`}>
                         {u.actif ? 'Actif' : 'Désactivé'}
@@ -806,7 +806,7 @@ export default function SuperAdminDashboard() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div>
                 <h2 className="text-sm font-extrabold text-[#142D4E]">Application Mobile Android (APK)</h2>
-                <p className="text-xs text-slate-500">Contrôlez la version active publiée et déclenchez la notification de mise à jour dans l&apos;APK terrain.</p>
+                <p className="text-xs text-slate-500">Version active et notification de mise à jour APK.</p>
               </div>
               <span className="rounded-full bg-sky-50 border border-sky-200 px-3 py-1 text-[11px] font-bold text-[#0284C7]">
                 Actuelle : v{data.apk_release?.version || '1.0.1'} (build {data.apk_release?.build_number || 2})
@@ -892,7 +892,7 @@ export default function SuperAdminDashboard() {
             <div className="divide-y divide-[#F1F3F4] max-h-[340px] overflow-y-auto">
               {(!data.erreurs?.liste || data.erreurs.liste.length === 0) ? (
                 <p className="p-8 text-center text-xs font-medium text-[#137333]">
-                  Aucun incident actif — toutes les applications fonctionnent nominalement.
+                  Aucun incident actif · toutes les applications fonctionnent nominalement.
                 </p>
               ) : (
                 data.erreurs.liste.map((err) => (
@@ -948,15 +948,15 @@ export default function SuperAdminDashboard() {
                 <input type="number" min={1} required value={creationForm.limite_equipes} onChange={(e) => setCreationForm({ ...creationForm, limite_equipes: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
               </div>
               <div>
-                <label className="block font-semibold text-[#3C4043] mb-1">Admin — Identifiant *</label>
+                <label className="block font-semibold text-[#3C4043] mb-1">Admin · Identifiant *</label>
                 <input required value={creationForm.admin_identifiant} onChange={(e) => setCreationForm({ ...creationForm, admin_identifiant: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
               </div>
               <div>
-                <label className="block font-semibold text-[#3C4043] mb-1">Admin — Nom complet *</label>
+                <label className="block font-semibold text-[#3C4043] mb-1">Admin · Nom complet *</label>
                 <input required value={creationForm.admin_nom} onChange={(e) => setCreationForm({ ...creationForm, admin_nom: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
               </div>
               <div className="sm:col-span-2">
-                <label className="block font-semibold text-[#3C4043] mb-1">Admin — Mot de passe initial *</label>
+                <label className="block font-semibold text-[#3C4043] mb-1">Admin · Mot de passe initial *</label>
                 <input type="text" required minLength={4} value={creationForm.admin_password} onChange={(e) => setCreationForm({ ...creationForm, admin_password: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" placeholder="Minimum 4 caractères" />
               </div>
             </div>
@@ -975,7 +975,7 @@ export default function SuperAdminDashboard() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <form onSubmit={soumettreEditEnt} className="w-full max-w-lg rounded-2xl border border-[#DADCE0] bg-white p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-[#E8EAED] pb-3">
-              <h3 className="text-base font-bold text-[#202124]">Paramètres — {modalEditEnt.nom}</h3>
+              <h3 className="text-base font-bold text-[#202124]">Paramètres · {modalEditEnt.nom}</h3>
               <button type="button" onClick={() => setModalEditEnt(null)} className="text-[#5F6368] hover:text-[#202124] font-bold text-lg">&times;</button>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 text-xs">

@@ -165,7 +165,7 @@ export default function Abonnements() {
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Renouvellement Moneroo — {modalPaiement.nom}
+                  Renouvellement Moneroo · {modalPaiement.nom}
                 </h3>
                 <p className="text-xs text-slate-500">Paiement Mobile Money / Carte bancaire</p>
               </div>

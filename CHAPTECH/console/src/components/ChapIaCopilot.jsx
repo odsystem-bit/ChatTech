@@ -291,7 +291,7 @@ export default function ChapIaCopilot() {
 
   return (
     <>
-      {/* Bouton flottant global Copilote Chap IA — se place en onglet latéral droit sur ChatTech / Cartographie pour ne jamais masquer le bouton Envoyer */}
+      {/* Bouton flottant global Copilote Chap IA · se place en onglet latéral droit sur ChatTech / Cartographie pour ne jamais masquer le bouton Envoyer */}
       {!ouvert && (
         <button
           type="button"

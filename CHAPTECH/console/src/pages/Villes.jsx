@@ -71,7 +71,7 @@ export default function Villes() {
           vide="Aucune ville configurée. Ajoutez Cotonou, Parakou, etc. ci-dessus."
           colonnes={[
             { cle: 'nom', label: 'Nom', rendu: (v) => <span className="font-semibold text-slate-900">{v.nom}</span> },
-            { cle: 'code', label: 'Code', rendu: (v) => <span className="font-mono text-xs text-slate-500">{v.code || '—'}</span> },
+            { cle: 'code', label: 'Code', rendu: (v) => <span className="font-mono text-xs text-slate-500">{v.code || '-'}</span> },
             { cle: 'equipes_count', label: 'Équipes rattachées', rendu: (v) => (
               <span className="text-sky-700 font-semibold">{v.equipes_count ?? 0}</span>
             )},

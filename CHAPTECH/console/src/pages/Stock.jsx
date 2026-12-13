@@ -394,7 +394,7 @@ export default function Stock() {
           article_id: null,
           code: codeRaw,
           libelle: 'Article introuvable dans le catalogue',
-          unite: '—',
+          unite: '-',
           quantite: qte,
           valide: false,
         });
@@ -531,7 +531,7 @@ export default function Stock() {
     ];
     mouvementsFiltres.forEach(m => {
       lignes.push([
-        m.created_at ? new Date(m.created_at).toLocaleString('fr-FR') : '—',
+        m.created_at ? new Date(m.created_at).toLocaleString('fr-FR') : '-',
         `"${String(m.auteur?.nom ?? 'Système').replace(/"/g, '""')}"`,
         `"${String(m.auteur?.role ?? 'admin').replace(/"/g, '""')}"`,
         `"${String(m.article?.code ?? '').replace(/"/g, '""')}"`,
@@ -933,7 +933,7 @@ export default function Stock() {
                   <div key={c.id} className="bg-white rounded-lg border border-rose-200 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div>
                       <span className="font-mono font-extrabold text-rose-800">{c.reference}</span>
-                      {' — '}
+                      {'-'}
                       <span className="font-bold text-slate-900">{c.equipe?.nom}</span>
                       {' (Chef : '}
                       <span className="font-semibold">{c.demandeur?.nom}</span>
@@ -979,7 +979,7 @@ export default function Stock() {
                           </span>
                         </div>
                         <p className="text-xs text-slate-600">
-                          Demandé par <strong>{d.demandeur?.nom || 'Chef'}</strong> le {d.created_at ? new Date(d.created_at).toLocaleString('fr-FR') : '—'}
+                          Demandé par <strong>{d.demandeur?.nom || 'Chef'}</strong> le {d.created_at ? new Date(d.created_at).toLocaleString('fr-FR') : '-'}
                           {d.gestionnaire && (
                             <> • Préparé par <strong>{d.gestionnaire.nom}</strong></>
                           )}
@@ -1063,7 +1063,7 @@ export default function Stock() {
                                   {l.quantite_demandee} {unite}
                                 </td>
                                 <td className="py-1.5 px-2 text-right font-mono font-extrabold text-sky-700">
-                                  {l.quantite_accordee != null ? `${l.quantite_accordee} ${unite}` : '—'}
+                                  {l.quantite_accordee != null ? `${l.quantite_accordee} ${unite}` : '-'}
                                 </td>
                                 <td className="py-1.5 pl-2 text-right font-mono font-extrabold">
                                   {ecartDot != null ? (
@@ -1534,7 +1534,7 @@ export default function Stock() {
                 rendu: (m) => (
                   <div className="font-mono text-xs text-slate-700">
                     <span className="font-bold text-slate-900">
-                      {m.created_at ? new Date(m.created_at).toLocaleDateString('fr-FR') : '—'}
+                      {m.created_at ? new Date(m.created_at).toLocaleDateString('fr-FR') : '-'}
                     </span>
                     <span className="text-slate-500 block text-[11px]">
                       {m.created_at ? new Date(m.created_at).toLocaleTimeString('fr-FR') : ''}
@@ -1702,7 +1702,7 @@ export default function Stock() {
                 value={dotationEquipeId}
                 onChange={(e) => setDotationEquipeId(e.target.value)}
               >
-                <option value="">— Choisir l'équipe —</option>
+                <option value="">Choisir l'équipe</option>
                 {listeEquipes.map((eq) => (
                   <option key={eq.id} value={eq.id}>{eq.nom} (Chef: {eq.chef?.nom ?? 'Non assigné'})</option>
                 ))}
@@ -1742,9 +1742,9 @@ export default function Stock() {
                 onChange={(e) => setArticleAAjouter(e.target.value)}
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-sky-500 focus:outline-none"
               >
-                <option value="">— Ajouter un article au lot —</option>
+                <option value="">- Ajouter un article au lot -</option>
                 {articles.map((a) => (
-                  <option key={a.id} value={a.id}>{a.code} — {a.libelle}</option>
+                  <option key={a.id} value={a.id}>{a.code} · {a.libelle}</option>
                 ))}
               </select>
               <button
@@ -1833,9 +1833,9 @@ export default function Stock() {
           className="grid gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
           <Select label="Article *" required value={mvt.article_id}
             onChange={(e) => setMvt({ ...mvt, article_id: e.target.value })}>
-            <option value="">— Choisir article —</option>
+            <option value="">Choisir article</option>
             {articles.map((a) => (
-              <option key={a.id} value={a.id}>{a.code} — {a.libelle}</option>
+              <option key={a.id} value={a.id}>{a.code} · {a.libelle}</option>
             ))}
           </Select>
 
@@ -1850,7 +1850,7 @@ export default function Stock() {
           {mvt.de_type === 'ville' && (
             <Select label="Ville d'origine *" required value={mvt.de_id}
               onChange={(e) => setMvt({ ...mvt, de_id: e.target.value })}>
-              <option value="">— Choisir ville —</option>
+              <option value="">Choisir ville</option>
               {listeVilles.map((v) => <option key={v.id} value={v.id}>{v.nom}</option>)}
             </Select>
           )}
@@ -1858,7 +1858,7 @@ export default function Stock() {
           {mvt.de_type === 'equipe' && (
             <Select label="Équipe d'origine *" required value={mvt.de_id}
               onChange={(e) => setMvt({ ...mvt, de_id: e.target.value })}>
-              <option value="">— Choisir équipe —</option>
+              <option value="">Choisir équipe</option>
               {listeEquipes.map((eq) => <option key={eq.id} value={eq.id}>{eq.nom}</option>)}
             </Select>
           )}
@@ -1873,7 +1873,7 @@ export default function Stock() {
           {mvt.vers_type === 'ville' && (
             <Select label="Ville cible *" required value={mvt.vers_id}
               onChange={(e) => setMvt({ ...mvt, vers_id: e.target.value })}>
-              <option value="">— Choisir ville —</option>
+              <option value="">Choisir ville</option>
               {listeVilles.map((v) => <option key={v.id} value={v.id}>{v.nom}</option>)}
             </Select>
           )}
@@ -1881,7 +1881,7 @@ export default function Stock() {
           {mvt.vers_type === 'equipe' && (
             <Select label="Équipe cible *" required value={mvt.vers_id}
               onChange={(e) => setMvt({ ...mvt, vers_id: e.target.value })}>
-              <option value="">— Choisir équipe —</option>
+              <option value="">Choisir équipe</option>
               {listeEquipes.map((eq) => <option key={eq.id} value={eq.id}>{eq.nom}</option>)}
             </Select>
           )}
@@ -2244,7 +2244,7 @@ export default function Stock() {
               colonnes={[
                 { cle: 'date', label: 'Date', rendu: (m) => (
                   <span className="font-mono text-xs text-slate-600">
-                    {m.created_at ? new Date(m.created_at).toLocaleString() : '—'}
+                    {m.created_at ? new Date(m.created_at).toLocaleString() : '-'}
                   </span>
                 )},
                 { cle: 'article', label: 'Article', rendu: (m) => (
@@ -2279,7 +2279,7 @@ export default function Stock() {
               Ajuster la quantité en stock
             </h3>
             <p className="text-xs text-slate-500 mb-4">
-              Article : <span className="font-bold text-slate-800">{ajustementModal.code}</span> — {ajustementModal.libelle}
+              Article : <span className="font-bold text-slate-800">{ajustementModal.code}</span> · {ajustementModal.libelle}
             </p>
             <form onSubmit={soumettreAjustement} className="space-y-4">
               <div className="rounded-lg bg-slate-50 p-3 border border-slate-100 flex items-center justify-between text-xs">
@@ -2341,7 +2341,7 @@ export default function Stock() {
             <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-3 mb-4">
               <div>
                 <h3 className="text-lg font-extrabold text-[#142D4E]">
-                  Émettre le Bordereau Officiel — {emissionModal.reference}
+                  Émettre le Bordereau Officiel · {emissionModal.reference}
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5">
                   Équipe : <strong>{emissionModal.equipeNom}</strong> • Demandeur : <strong>{emissionModal.demandeurNom}</strong>
@@ -2494,13 +2494,13 @@ export default function Stock() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1">
-                <div><strong>Équipe :</strong> {apercuBordereau.equipe?.nom || '—'}</div>
-                <div><strong>Chef demandeur :</strong> {apercuBordereau.demandeur?.nom || '—'}</div>
-                <div><strong>Demandé le :</strong> {apercuBordereau.created_at ? new Date(apercuBordereau.created_at).toLocaleString('fr-FR') : '—'}</div>
+                <div><strong>Équipe :</strong> {apercuBordereau.equipe?.nom || '-'}</div>
+                <div><strong>Chef demandeur :</strong> {apercuBordereau.demandeur?.nom || '-'}</div>
+                <div><strong>Demandé le :</strong> {apercuBordereau.created_at ? new Date(apercuBordereau.created_at).toLocaleString('fr-FR') : '-'}</div>
               </div>
               <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-1">
                 <div><strong>Gestionnaire :</strong> {apercuBordereau.gestionnaire?.nom || 'En attente'}</div>
-                <div><strong>Émis le :</strong> {apercuBordereau.bordereau_emis_le ? new Date(apercuBordereau.bordereau_emis_le).toLocaleString('fr-FR') : '—'}</div>
+                <div><strong>Émis le :</strong> {apercuBordereau.bordereau_emis_le ? new Date(apercuBordereau.bordereau_emis_le).toLocaleString('fr-FR') : '-'}</div>
                 <div><strong>Statut :</strong> <span className="font-bold uppercase">{apercuBordereau.statut}</span></div>
               </div>
             </div>
@@ -2536,13 +2536,13 @@ export default function Stock() {
                     return (
                       <tr key={l.id}>
                         <td className="px-3 py-2">
-                          <span className="font-bold text-slate-900 block">{code} — {l.article?.libelle}</span>
+                          <span className="font-bold text-slate-900 block">{code} · {l.article?.libelle}</span>
                           {cpcInfo && <span className="text-[10px] font-bold text-indigo-700">Câble : {cpcInfo}</span>}
                         </td>
                         <td className="px-3 py-2 text-right font-mono font-semibold text-amber-800">{restant} {unite}</td>
                         <td className="px-3 py-2 text-right font-mono font-bold">{l.quantite_demandee} {unite}</td>
                         <td className="px-3 py-2 text-right font-mono font-bold text-sky-700">
-                          {l.quantite_accordee != null ? `${l.quantite_accordee} ${unite}` : '—'}
+                          {l.quantite_accordee != null ? `${l.quantite_accordee} ${unite}` : '-'}
                         </td>
                         <td className="px-3 py-2 text-right font-mono font-extrabold">
                           {ecartDot != null ? (
@@ -2552,7 +2552,7 @@ export default function Stock() {
                           ) : '0'}
                         </td>
                         <td className="px-3 py-2 text-right font-mono font-extrabold text-emerald-700">
-                          {apercuBordereau.statut === 'signee_validee' ? `${l.quantite_recue_declaree ?? l.quantite_accordee} ${unite}` : '—'}
+                          {apercuBordereau.statut === 'signee_validee' ? `${l.quantite_recue_declaree ?? l.quantite_accordee} ${unite}` : '-'}
                         </td>
                       </tr>
                     );

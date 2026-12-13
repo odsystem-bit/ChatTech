@@ -1,4 +1,4 @@
-// Petits composants partagés — style clair épuré (Linear / FibreTrack).
+// Petits composants partagés · style clair épuré (Linear / FibreTrack).
 import { useCallback, useEffect, useState } from 'react';
 
 export function Champ({ label, ...props }) {

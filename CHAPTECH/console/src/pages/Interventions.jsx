@@ -15,9 +15,9 @@ function formatNom(val) {
 
 function formatTel(val, alt) {
   const v = val || alt;
-  if (!v) return '—';
+  if (!v) return '-';
   if (typeof v === 'object') {
-    return v.tel || v.telephone || v.mobile || '—';
+    return v.tel || v.telephone || v.mobile || '-';
   }
   return String(v);
 }
@@ -299,24 +299,24 @@ export default function Interventions() {
   function genererTexteCelPros(i) {
     if (!i) return '';
     return [
-      `RAPPORT INTERVENTION RACCORDEMENT FIBRE — CELTIIS CELPROS`,
+      `RAPPORT INTERVENTION RACCORDEMENT FIBRE · CELTIIS CELPROS`,
       `-------------------------------------------------------`,
       `Réf Dossier / ID : ${i.id}`,
-      `Date & Heure      : ${i.date ? i.date.slice(0, 16).replace('T', ' ') : '—'}`,
+      `Date & Heure      : ${i.date ? i.date.slice(0, 16).replace('T', ' ') : '-'}`,
       `Nom Client        : ${formatNom(i.client_nom)}`,
       `Téléphone Client  : ${formatTel(i.client_tel, i.mobile)}`,
-      `Adresse           : ${i.adresse || '—'}`,
-      `Zone / Ville      : ${i.ville?.nom || '—'}`,
-      `Équipe            : ${i.equipe?.nom || '—'} (Chef: ${i.chef_nom || '—'})`,
+      `Adresse           : ${i.adresse || '-'}`,
+      `Zone / Ville      : ${i.ville?.nom || '-'}`,
+      `Équipe            : ${i.equipe?.nom || '-'} (Chef: ${i.chef_nom || '-'})`,
       ``,
       `PARAMÈTRES TECHNIQUES :`,
-      `Réf FAT / PBO     : ${i.fat_ref || '—'}`,
-      `Port FAT          : ${i.port ?? '—'}`,
-      `Puissance FAT     : ${i.puissance_fat_dbm ? i.puissance_fat_dbm + ' dBm' : '—'}`,
-      `Puissance PTO     : ${i.puissance_pto_dbm ? i.puissance_pto_dbm + ' dBm' : '—'}`,
-      `SN ONT            : ${i.ont_sn || i.sn || '—'}`,
-      `Adresse MAC       : ${i.mac || '—'}`,
-      `Câble Drop posé   : ${i.lineaire_m ? i.lineaire_m + ' m' : '—'}`,
+      `Réf FAT / PBO     : ${i.fat_ref || '-'}`,
+      `Port FAT          : ${i.port ?? '-'}`,
+      `Puissance FAT     : ${i.puissance_fat_dbm ? i.puissance_fat_dbm + ' dBm' : '-'}`,
+      `Puissance PTO     : ${i.puissance_pto_dbm ? i.puissance_pto_dbm + ' dBm' : '-'}`,
+      `SN ONT            : ${i.ont_sn || i.sn || '-'}`,
+      `Adresse MAC       : ${i.mac || '-'}`,
+      `Câble Drop posé   : ${i.lineaire_m ? i.lineaire_m + ' m' : '-'}`,
       `Poteaux traversés : ${i.nb_poteaux_traverses ?? 0}`,
       `Poteaux implantés : ${i.nb_poteaux_implantes ?? 0}`,
       `Poteaux armés     : ${i.nb_poteaux_armes ?? 0}`,
@@ -411,7 +411,7 @@ export default function Interventions() {
                 label: 'Date',
                 rendu: (i) => (
                   <span className="font-mono text-xs font-semibold text-slate-700">
-                    {i.date ? i.date.slice(0, 10) : (i.date_dossier ? i.date_dossier.slice(0, 10) : '—')}
+                    {i.date ? i.date.slice(0, 10) : (i.date_dossier ? i.date_dossier.slice(0, 10) : '-')}
                   </span>
                 ),
               },
@@ -430,7 +430,7 @@ export default function Interventions() {
                 label: 'Adresse / Ville',
                 rendu: (i) => (
                   <div>
-                    <div className="text-xs text-slate-700">{i.adresse || '—'}</div>
+                    <div className="text-xs text-slate-700">{i.adresse || '-'}</div>
                     {i.ville && <div className="text-[11px] font-medium text-slate-400">{i.ville.nom}</div>}
                   </div>
                 ),
@@ -441,7 +441,7 @@ export default function Interventions() {
                 rendu: (i) => (
                   <div>
                     <div className="font-semibold text-sky-700">{i.equipe?.nom || 'Non assignée'}</div>
-                    <div className="text-xs text-slate-500">{i.chef_nom ? `Chef: ${i.chef_nom}` : '—'}</div>
+                    <div className="text-xs text-slate-500">{i.chef_nom ? `Chef: ${i.chef_nom}` : '-'}</div>
                   </div>
                 ),
               },
@@ -677,7 +677,7 @@ export default function Interventions() {
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Fiche Prête à Saisir — Celtiis CelPros
+                  Fiche Prête à Saisir · Celtiis CelPros
                 </h3>
                 <p className="text-xs text-slate-500">
                   Champs formatés selon le standard du formulaire opérateur Celtiis
@@ -802,7 +802,7 @@ export default function Interventions() {
                   value={savForm.ville_id}
                   onChange={(e) => setSavForm({ ...savForm, ville_id: e.target.value })}
                 >
-                  <option value="">— Choisir la ville —</option>
+                  <option value="">Choisir la ville</option>
                   {listeVilles.map((v) => (
                     <option key={v.id} value={v.id}>
                       {v.nom} ({v.code})
@@ -815,7 +815,7 @@ export default function Interventions() {
                   value={savForm.equipe_id}
                   onChange={(e) => setSavForm({ ...savForm, equipe_id: e.target.value })}
                 >
-                  <option value="">— Assigner plus tard —</option>
+                  <option value="">- Assigner plus tard -</option>
                   {listeEquipes.map((eq) => (
                     <option key={eq.id} value={eq.id}>
                       {eq.nom} {eq.chef ? `(Chef: ${eq.chef.nom})` : ''}
@@ -905,7 +905,7 @@ export default function Interventions() {
                     TELECOM BTP SERVICES
                   </h1>
                   <p className="text-xs font-semibold text-sky-700 uppercase tracking-wider">
-                    Déploiement & Raccordements FTTH — Opérateur Celtiis Bénin (CelPros)
+                    Déploiement & Raccordements FTTH · Opérateur Celtiis Bénin (CelPros)
                   </p>
                   <p className="text-[11px] text-slate-500 mt-1">
                     République du Bénin · Télécom, Génie Civil & Fibre Optique
@@ -916,7 +916,7 @@ export default function Interventions() {
                     RÉF DOSSIER : {ficheSelectionnee.id}
                   </div>
                   <div className="text-slate-600 mt-0.5">
-                    Date clôture : <strong>{ficheSelectionnee.date ? ficheSelectionnee.date.slice(0, 16).replace('T', ' ') : (ficheSelectionnee.date_dossier ? ficheSelectionnee.date_dossier.slice(0, 10) : '—')}</strong>
+                    Date clôture : <strong>{ficheSelectionnee.date ? ficheSelectionnee.date.slice(0, 16).replace('T', ' ') : (ficheSelectionnee.date_dossier ? ficheSelectionnee.date_dossier.slice(0, 10) : '-')}</strong>
                   </div>
                   <div className="inline-block mt-2 rounded bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
                     {ficheSelectionnee.statut === 'termine' ? 'RACCORDEMENT CONFORME & ACTIVÉ' : ficheSelectionnee.statut?.toUpperCase()}
@@ -932,9 +932,9 @@ export default function Interventions() {
                   </h3>
                   <div><span className="text-slate-500 font-medium">Nom complet :</span> <strong className="text-slate-900">{formatNom(ficheSelectionnee.client_nom)}</strong></div>
                   <div><span className="text-slate-500 font-medium">Ligne ND :</span> <span className="font-mono font-bold text-slate-900">{formatTel(ficheSelectionnee.client_tel, ficheSelectionnee.mobile)}</span></div>
-                  <div><span className="text-slate-500 font-medium">Mobile / WhatsApp :</span> <span className="font-mono text-slate-800">{ficheSelectionnee.mobile || '—'}</span></div>
-                  <div><span className="text-slate-500 font-medium">Adresse raccordement :</span> <span className="font-medium text-slate-900">{ficheSelectionnee.adresse || '—'}</span></div>
-                  <div><span className="text-slate-500 font-medium">Ville / Zone :</span> <span className="font-semibold text-sky-700">{ficheSelectionnee.ville?.nom || '—'}</span></div>
+                  <div><span className="text-slate-500 font-medium">Mobile / WhatsApp :</span> <span className="font-mono text-slate-800">{ficheSelectionnee.mobile || '-'}</span></div>
+                  <div><span className="text-slate-500 font-medium">Adresse raccordement :</span> <span className="font-medium text-slate-900">{ficheSelectionnee.adresse || '-'}</span></div>
+                  <div><span className="text-slate-500 font-medium">Ville / Zone :</span> <span className="font-semibold text-sky-700">{ficheSelectionnee.ville?.nom || '-'}</span></div>
                   <div><span className="text-slate-500 font-medium">Offre souscrite :</span> <span className="font-medium text-slate-900">{ficheSelectionnee.offre_souscrite || 'Fibre Pro / FTTH'}</span></div>
                 </div>
 
@@ -962,26 +962,26 @@ export default function Interventions() {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
                     <div className="text-slate-500 text-[11px]">Boîtier FAT / PBO</div>
-                    <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">{ficheSelectionnee.fat_ref || '—'}</div>
+                    <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">{ficheSelectionnee.fat_ref || '-'}</div>
                   </div>
                   <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
                     <div className="text-slate-500 text-[11px]">Port Assigné</div>
-                    <div className="font-mono font-bold text-sky-700 text-sm mt-0.5">{ficheSelectionnee.port ? `Port ${ficheSelectionnee.port}` : '—'}</div>
+                    <div className="font-mono font-bold text-sky-700 text-sm mt-0.5">{ficheSelectionnee.port ? `Port ${ficheSelectionnee.port}` : '-'}</div>
                   </div>
                   <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
                     <div className="text-slate-500 text-[11px]">Puissance FAT mesurée</div>
-                    <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">{ficheSelectionnee.puissance_fat_dbm ? `${ficheSelectionnee.puissance_fat_dbm} dBm` : '—'}</div>
+                    <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">{ficheSelectionnee.puissance_fat_dbm ? `${ficheSelectionnee.puissance_fat_dbm} dBm` : '-'}</div>
                   </div>
                   <div className="rounded-lg bg-emerald-50 p-2.5 border border-emerald-200">
                     <div className="text-emerald-800 text-[11px] font-semibold">Puissance Prise PTO</div>
-                    <div className="font-mono font-bold text-emerald-900 text-sm mt-0.5">{ficheSelectionnee.puissance_pto_dbm ? `${ficheSelectionnee.puissance_pto_dbm} dBm` : '—'}</div>
+                    <div className="font-mono font-bold text-emerald-900 text-sm mt-0.5">{ficheSelectionnee.puissance_pto_dbm ? `${ficheSelectionnee.puissance_pto_dbm} dBm` : '-'}</div>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
                   <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
                     <div className="text-slate-500 text-[11px]">Câble Drop Posé</div>
-                    <div className="font-bold text-slate-900 mt-0.5">{ficheSelectionnee.lineaire_m ? `${ficheSelectionnee.lineaire_m} mètres` : '—'}</div>
+                    <div className="font-bold text-slate-900 mt-0.5">{ficheSelectionnee.lineaire_m ? `${ficheSelectionnee.lineaire_m} mètres` : '-'}</div>
                   </div>
                   <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
                     <div className="text-slate-500 text-[11px]">Poteaux Traversés</div>
@@ -1000,11 +1000,11 @@ export default function Interventions() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
                     <div className="text-slate-500 text-[11px]">Numéro de Série ONT (SN)</div>
-                    <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">{ficheSelectionnee.ont_sn || ficheSelectionnee.sn || '—'}</div>
+                    <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">{ficheSelectionnee.ont_sn || ficheSelectionnee.sn || '-'}</div>
                   </div>
                   <div className="rounded-lg bg-slate-50 p-2.5 border border-slate-100">
                     <div className="text-slate-500 text-[11px]">Adresse MAC Box ONT</div>
-                    <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">{ficheSelectionnee.mac || '—'}</div>
+                    <div className="font-mono font-bold text-slate-900 text-sm mt-0.5">{ficheSelectionnee.mac || '-'}</div>
                   </div>
                 </div>
               </div>
@@ -1051,7 +1051,7 @@ export default function Interventions() {
                   <div>
                     <div className="text-xs font-semibold text-slate-500 uppercase">Visa du Chef d'Équipe / Superviseur</div>
                     <div className="mt-2 h-16 border border-dashed border-slate-300 rounded-lg flex items-center justify-center text-slate-400 italic">
-                      TELECOM BTP Services — Conforme
+                      TELECOM BTP Services · Conforme
                     </div>
                     <div className="mt-1 text-[11px] text-slate-600 font-medium">{ficheSelectionnee.chef_nom || 'Chef de chantier'}</div>
                   </div>

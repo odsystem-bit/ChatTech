@@ -9,7 +9,7 @@ const LIBELLES = {
   auto: ['Débloquée (30 min écoulées)', 'bg-sky-50 text-sky-700 border-sky-200'],
   valide: ['Validée', 'bg-emerald-50 text-emerald-700 border-emerald-200'],
   rejete: ['Rejetée', 'bg-rose-50 text-rose-700 border-rose-200'],
-  hors_horaires: ['Hors horaires (6h–23h)', 'bg-slate-100 text-slate-600 border-slate-200'],
+  hors_horaires: ['Hors horaires (6h-23h)', 'bg-slate-100 text-slate-600 border-slate-200'],
 };
 
 function Etat({ statut }) {
@@ -291,7 +291,7 @@ export default function Epi() {
             {asignaler.length} équipe{asignaler.length > 1 ? 's' : ''} sans photo EPI après 8h30
           </p>
           <p className="mt-1 text-xs text-rose-700">
-            {asignaler.map((e) => e.equipe).join(', ')} — autorisez un technicien à envoyer la photo.
+            {asignaler.map((e) => e.equipe).join(', ')} · autorisez un technicien à envoyer la photo.
           </p>
         </div>
       )}
@@ -357,7 +357,7 @@ export default function Epi() {
                     Rejeter
                   </Bouton>
                 </div>
-              ) : '—'),
+              ) : '-'),
             },
             {
               cle: 'delegation', label: 'Envoi par un technicien',
@@ -376,7 +376,7 @@ export default function Epi() {
           >
             <div>
               <h3 className="text-base font-bold text-slate-900">
-                Rejet photo EPI — {rejetModalLigne.equipe}
+                Rejet photo EPI · {rejetModalLigne.equipe}
               </h3>
               <p className="text-xs text-slate-500">
                 Sélectionnez le motif pour notifier immédiatement l'équipe sur le terrain.
@@ -437,7 +437,7 @@ export default function Epi() {
             <div className="flex items-center justify-between w-full mb-3 pb-2 border-b border-slate-100">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Photo EPI — {photoLigneActive?.equipe || "Équipe terrain"}
+                  Photo EPI · {photoLigneActive?.equipe || "Équipe terrain"}
                 </h3>
                 {photoLigneActive?.statut?.epi?.lat != null && (
                   <p className="text-xs text-slate-500">

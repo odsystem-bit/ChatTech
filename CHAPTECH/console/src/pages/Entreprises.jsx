@@ -62,11 +62,11 @@ export default function Entreprises() {
         <Champ label="Limite équipes *" type="number" min={1} required
           value={form.limite_equipes}
           onChange={(e) => setForm({ ...form, limite_equipes: e.target.value })} />
-        <Champ label="Admin — identifiant *" required value={form.admin_identifiant}
+        <Champ label="Admin · identifiant *" required value={form.admin_identifiant}
           onChange={(e) => setForm({ ...form, admin_identifiant: e.target.value })} />
-        <Champ label="Admin — nom complet *" required value={form.admin_nom}
+        <Champ label="Admin · nom complet *" required value={form.admin_nom}
           onChange={(e) => setForm({ ...form, admin_nom: e.target.value })} />
-        <Champ label="Admin — mot de passe *" type="password" required minLength={4}
+        <Champ label="Admin · mot de passe *" type="password" required minLength={4}
           value={form.admin_password}
           onChange={(e) => setForm({ ...form, admin_password: e.target.value })} />
         <div className="col-span-3 flex items-end pt-2">
@@ -86,7 +86,7 @@ export default function Entreprises() {
             )},
             { cle: 'etat_abonnement', label: 'Statut', rendu: (e) => <Badge valeur={e.etat_abonnement} /> },
             { cle: 'fin_abonnement', label: 'Échéance', rendu: (e) => (
-              <span className="font-mono text-xs text-slate-600">{e.fin_abonnement?.slice(0, 10) ?? '—'}</span>
+              <span className="font-mono text-xs text-slate-600">{e.fin_abonnement?.slice(0, 10) ?? '-'}</span>
             )},
             { cle: 'limite_equipes', label: 'Quota', rendu: (e) => (
               <span className="font-mono text-slate-700">{e.limite_equipes} max</span>

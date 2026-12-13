@@ -16,7 +16,7 @@ export function imprimerBilanPoteaux(lignes, { equipeNom = 'Toutes les équipes'
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <title>Bilan Conformité Poteaux — ${equipeNom}</title>
+  <title>Bilan Conformité Poteaux · ${equipeNom}</title>
   <style>
     @page { size: A4 portrait; margin: 15mm; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1e293b; margin: 0; padding: 20px; font-size: 11pt; line-height: 1.4; }
@@ -51,7 +51,7 @@ export function imprimerBilanPoteaux(lignes, { equipeNom = 'Toutes les équipes'
 
   <div class="header">
     <div>
-      <h1 class="title">CHAPTECH — BILAN CONFORMITÉ POTEAUX</h1>
+      <h1 class="title">CHAPTECH · BILAN CONFORMITÉ POTEAUX</h1>
       <div class="subtitle">Poteaux implantés, armés et traversés • Responsable Conformité Réseau</div>
     </div>
     <div class="meta">
@@ -91,20 +91,20 @@ export function imprimerBilanPoteaux(lignes, { equipeNom = 'Toutes les équipes'
     <tbody>
       ${lignes.map(l => `
         <tr>
-          <td><strong>${l.date || '—'}</strong></td>
+          <td><strong>${l.date || '-'}</strong></td>
           <td>
             <strong>${l.client_nom || 'Client'}</strong><br>
             <span style="font-size: 8.5pt; color: #64748b;">${l.client_tel || ''}</span>
           </td>
           <td>
             <span class="badge">${l.equipe || 'Équipe'}</span><br>
-            <span style="font-size: 8.5pt; color: #64748b;">${l.chef_nom || '—'}</span>
+            <span style="font-size: 8.5pt; color: #64748b;">${l.chef_nom || '-'}</span>
           </td>
           <td style="text-align: center; font-weight: 700;">${l.implantes || 0}</td>
           <td style="text-align: center; font-weight: 700;">${l.armes || 0}</td>
           <td style="text-align: center; font-weight: 700;">${l.traverses || 0}</td>
           <td style="font-family: monospace; font-size: 8pt; color: #0369a1;">
-            ${(l.gps_implantes?.length || l.gps_armes?.length) ? `${(l.gps_implantes?.length || 0) + (l.gps_armes?.length || 0)} pt(s) GPS` : '—'}
+            ${(l.gps_implantes?.length || l.gps_armes?.length) ? `${(l.gps_implantes?.length || 0) + (l.gps_armes?.length || 0)} pt(s) GPS` : '-'}
           </td>
         </tr>
       `).join('')}
@@ -121,7 +121,7 @@ export function imprimerBilanPoteaux(lignes, { equipeNom = 'Toutes les équipes'
   </div>
 
   <div class="footer">
-    <span>ChapTech Telecom Management Platform — Rapport Certifié Conformité</span>
+    <span>ChapTech Telecom Management Platform · Rapport Certifié Conformité</span>
     <span>Page 1 / 1</span>
   </div>
 
@@ -148,7 +148,7 @@ export function imprimerBilanStockEquipe(articlesStock, mouvements, { equipeNom 
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <title>Bilan Matériel & Stock — ${equipeNom}</title>
+  <title>Bilan Matériel & Stock · ${equipeNom}</title>
   <style>
     @page { size: A4 portrait; margin: 15mm; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1e293b; margin: 0; padding: 20px; font-size: 10pt; line-height: 1.4; }
@@ -182,7 +182,7 @@ export function imprimerBilanStockEquipe(articlesStock, mouvements, { equipeNom 
 
   <div class="header">
     <div>
-      <h1 class="title">CHAPTECH — BILAN MATÉRIEL & INVENTAIRE VÉHICULE</h1>
+      <h1 class="title">CHAPTECH · BILAN MATÉRIEL & INVENTAIRE VÉHICULE</h1>
       <div class="subtitle">Consommation & Solde Restant en Véhicule • Gestionnaire de Stock</div>
     </div>
     <div class="meta">
@@ -210,8 +210,8 @@ export function imprimerBilanStockEquipe(articlesStock, mouvements, { equipeNom 
 
         return `
           <tr>
-            <td><strong>${s.article?.code || '—'}</strong></td>
-            <td>${s.article?.libelle || '—'}</td>
+            <td><strong>${s.article?.code || '-'}</strong></td>
+            <td>${s.article?.libelle || '-'}</td>
             <td style="text-align: center; color: #64748b;">${s.article?.unite || 'unité'}</td>
             <td style="text-align: right;">
               <span class="badge ${badge}" style="font-size: 10pt; font-family: monospace;">
@@ -234,7 +234,7 @@ export function imprimerBilanStockEquipe(articlesStock, mouvements, { equipeNom 
   </div>
 
   <div class="footer">
-    <span>ChapTech Telecom Management Platform — Bilan Matières Équipe Terrain</span>
+    <span>ChapTech Telecom Management Platform · Bilan Matières Équipe Terrain</span>
     <span>Page 1 / 1</span>
   </div>
 
@@ -256,9 +256,9 @@ export function imprimerBilanStockEquipe(articlesStock, mouvements, { equipeNom 
 
 export function imprimerBordereauDotation(demande) {
   if (!demande) return;
-  const dateCreation = demande.created_at ? new Date(demande.created_at).toLocaleString('fr-FR') : '—';
-  const dateEmission = demande.bordereau_emis_le ? new Date(demande.bordereau_emis_le).toLocaleString('fr-FR') : '—';
-  const dateSignature = demande.signe_le ? new Date(demande.signe_le).toLocaleString('fr-FR') : '—';
+  const dateCreation = demande.created_at ? new Date(demande.created_at).toLocaleString('fr-FR') : '-';
+  const dateEmission = demande.bordereau_emis_le ? new Date(demande.bordereau_emis_le).toLocaleString('fr-FR') : '-';
+  const dateSignature = demande.signe_le ? new Date(demande.signe_le).toLocaleString('fr-FR') : '-';
 
   let sigSrc = null;
   if (demande.signature_chef) {
@@ -268,8 +268,8 @@ export function imprimerBordereauDotation(demande) {
   }
 
   const statutMap = {
-    soumise: { label: 'DEMANDE SOUMISE — EN ATTENTE DU MAGASIN', bg: '#eff6ff', color: '#1d4ed8' },
-    bordereau_emis: { label: 'BORDEREAU ÉMIS — EN ATTENTE DE SIGNATURE DU CHEF', bg: '#fffbeb', color: '#b45309' },
+    soumise: { label: 'DEMANDE SOUMISE · EN ATTENTE DU MAGASIN', bg: '#eff6ff', color: '#1d4ed8' },
+    bordereau_emis: { label: 'BORDEREAU ÉMIS · EN ATTENTE DE SIGNATURE DU CHEF', bg: '#fffbeb', color: '#b45309' },
     signee_validee: { label: 'SIGNÉ & VALIDÉ CONTRADICTOIREMENT', bg: '#ecfdf5', color: '#047857' },
     contestee: { label: 'ÉCART CONTESTÉ PAR LE CHEF D\'ÉQUIPE', bg: '#fef2f2', color: '#b91c1c' },
   };
@@ -281,7 +281,7 @@ export function imprimerBordereauDotation(demande) {
 <html lang="fr">
 <head>
   <meta charset="UTF-8">
-  <title>Bordereau Officiel de Dotation — ${demande.reference}</title>
+  <title>Bordereau Officiel de Dotation · ${demande.reference}</title>
   <style>
     @page { size: A4 portrait; margin: 14mm; }
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #0f172a; margin: 0; padding: 20px; font-size: 10pt; line-height: 1.45; }
@@ -336,8 +336,8 @@ export function imprimerBordereauDotation(demande) {
 
   <div class="grid-info">
     <div class="info-box">
-      <div><strong>Équipe bénéficiaire :</strong> ${demande.equipe?.nom || '—'}</div>
-      <div><strong>Chef d'équipe demandeur :</strong> ${demande.demandeur?.nom || '—'}</div>
+      <div><strong>Équipe bénéficiaire :</strong> ${demande.equipe?.nom || '-'}</div>
+      <div><strong>Chef d'équipe demandeur :</strong> ${demande.demandeur?.nom || '-'}</div>
       ${demande.note_demande ? `<div style="margin-top:4px; color:#475569;"><em>Note Chef :</em> ${demande.note_demande}</div>` : ''}
     </div>
     <div class="info-box">
@@ -373,12 +373,12 @@ export function imprimerBordereauDotation(demande) {
         return `
         <tr>
           <td><strong>${code}</strong></td>
-          <td>${l.article?.libelle || '—'}${cpcSub}</td>
+          <td>${l.article?.libelle || '-'}${cpcSub}</td>
           <td style="text-align: right; font-family: monospace; font-weight: 700; color: #92400e;">${restant} ${unite}</td>
           <td style="text-align: right; font-family: monospace; font-weight: 700;">${l.quantite_demandee ?? 0} ${unite}</td>
-          <td style="text-align: right; font-family: monospace; font-weight: 800; color: #0369a1;">${l.quantite_accordee != null ? `${l.quantite_accordee} ${unite}` : '—'}</td>
+          <td style="text-align: right; font-family: monospace; font-weight: 800; color: #0369a1;">${l.quantite_accordee != null ? `${l.quantite_accordee} ${unite}` : '-'}</td>
           <td style="text-align: right; font-family: monospace; font-weight: 900; color: ${ecart === 0 ? '#047857' : '#b45309'};">${ecartStr}</td>
-          <td style="text-align: right; font-family: monospace; font-weight: 900; color: #047857;">${demande.statut === 'signee_validee' ? `${l.quantite_recue_declaree ?? l.quantite_accordee ?? 0} ${unite}` : '—'}</td>
+          <td style="text-align: right; font-family: monospace; font-weight: 900; color: #047857;">${demande.statut === 'signee_validee' ? `${l.quantite_recue_declaree ?? l.quantite_accordee ?? 0} ${unite}` : '-'}</td>
         </tr>
         `;
       }).join('')}
@@ -388,13 +388,13 @@ export function imprimerBordereauDotation(demande) {
   <div class="signatures">
     <div class="sig-box">
       <div class="sig-title">1. Visa Magasinier / Gestionnaire</div>
-      <div style="font-size: 9pt;"><strong>Nom :</strong> ${demande.gestionnaire?.nom || '—'}</div>
+      <div style="font-size: 9pt;"><strong>Nom :</strong> ${demande.gestionnaire?.nom || '-'}</div>
       <div style="font-size: 8.5pt; color: #475569; margin-top: 4px;"><strong>Date d'émission :</strong> ${dateEmission}</div>
       ${demande.bordereau_emis_le ? `<div style="margin-top: 18px; display: inline-block; padding: 4px 8px; border: 1.5px solid #0284c7; color: #0284c7; border-radius: 4px; font-weight: 800; font-size: 8pt; transform: rotate(-2deg);">VISA MAGASIN VALIDÉ</div>` : ''}
     </div>
     <div class="sig-box">
       <div class="sig-title">2. Signature Contradictoire Chef d'Équipe</div>
-      <div style="font-size: 9pt;"><strong>Signataire :</strong> ${demande.signataire?.nom || demande.demandeur?.nom || '—'}</div>
+      <div style="font-size: 9pt;"><strong>Signataire :</strong> ${demande.signataire?.nom || demande.demandeur?.nom || '-'}</div>
       <div style="font-size: 8.5pt; color: #475569; margin-top: 2px;"><strong>Signé le :</strong> ${dateSignature}</div>
       ${demande.lat_signature && demande.lng_signature ? `<div style="font-size: 8pt; color: #64748b; font-family: monospace;">GPS : ${Number(demande.lat_signature).toFixed(5)}, ${Number(demande.lng_signature).toFixed(5)}</div>` : ''}
       ${sigSrc ? `<div style="margin-top: 8px; text-align: center;"><img src="${sigSrc}" alt="Signature Chef" style="max-height: 70px; max-width: 100%; object-fit: contain;" /></div>` : `<div style="margin-top: 22px; color: #94a3b8; font-style: italic; font-size: 8.5pt;">En attente de signature tactile sur APK</div>`}

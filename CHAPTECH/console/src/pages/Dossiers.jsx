@@ -555,7 +555,7 @@ export default function Dossiers() {
             {listeBrute.filter((d) => d.statut_distribution === 'non_traite' || d.statut === 'non_traite').slice(0, 5).map((d) => (
               <li key={d.id} className="py-1 flex items-center justify-between">
                 <span>
-                  <strong className="font-semibold text-slate-900">{d.equipe?.nom || d.chef_nom || 'Équipe'}</strong> — {d.client_nom || 'Client'}
+                  <strong className="font-semibold text-slate-900">{d.equipe?.nom || d.chef_nom || 'Équipe'}</strong> · {d.client_nom || 'Client'}
                 </span>
                 <span className="font-medium text-rose-800 bg-white/80 px-2 py-0.5 rounded border border-rose-200 text-[11px]">
                   {d.motif_non_traite || 'Cause non précisée'}
@@ -787,19 +787,19 @@ export default function Dossiers() {
             { cle: 'client_nom', label: 'Client', rendu: (d) => (
               <div>
                 <p className="font-semibold text-slate-900">{getNomClient(d)}</p>
-                <p className="text-xs text-slate-500 font-mono">{d.client_tel || d.mobile || '—'}</p>
+                <p className="text-xs text-slate-500 font-mono">{d.client_tel || d.mobile || '-'}</p>
               </div>
             )},
             { cle: 'fat_msan', label: 'FAT & MSAN', rendu: (d) => (
               <div className="text-xs">
                 {d.fat_ref && <span className="font-mono font-semibold text-amber-700">{d.fat_ref}</span>}
                 {d.msan && <span className="font-mono font-semibold text-sky-700 ml-1.5">({d.msan})</span>}
-                {!d.fat_ref && !d.msan && <span className="text-slate-400">—</span>}
+                {!d.fat_ref && !d.msan && <span className="text-slate-400">-</span>}
               </div>
             )},
-            { cle: 'ville', label: 'Ville', rendu: (d) => d.ville?.nom ?? '—' },
+            { cle: 'ville', label: 'Ville', rendu: (d) => d.ville?.nom ?? '-' },
             { cle: 'adresse', label: 'Adresse / Zone', rendu: (d) => (
-              <span className="text-xs text-slate-600 max-w-xs truncate block">{d.adresse || '—'}</span>
+              <span className="text-xs text-slate-600 max-w-xs truncate block">{d.adresse || '-'}</span>
             )},
             { cle: 'statut_distribution', label: 'Statut', rendu: (d) => (
               <Badge valeur={d.statut_distribution || d.statut} />
@@ -912,7 +912,7 @@ export default function Dossiers() {
                     value={form.ville_id}
                     onChange={(e) => setForm({ ...form, ville_id: e.target.value })}
                   >
-                    <option value="">— Choisir la ville —</option>
+                    <option value="">Choisir la ville</option>
                     {listeVilles.map((v) => (
                       <option key={v.id} value={v.id}>{v.nom}</option>
                     ))}
@@ -1021,7 +1021,7 @@ export default function Dossiers() {
                     <datalist id="liste-fats-disponibles">
                       {listeFats.map((f) => (
                         <option key={f.reference} value={f.reference}>
-                          {f.quartier ? `${f.quartier} — ` : ''}{f.ports_occupes || 0}/{f.capacite_ports || 8} ports
+                          {f.quartier ? `${f.quartier} · ` : ''}{f.ports_occupes || 0}/{f.capacite_ports || 8} ports
                         </option>
                       ))}
                     </datalist>
@@ -1036,7 +1036,7 @@ export default function Dossiers() {
                             <div className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-2 flex items-center gap-1.5 animate-fade-in">
                               <span>✓</span>
                               <span>
-                                Boîtier trouvé dans le référentiel ({match.latitude.toFixed(5)}, {match.longitude.toFixed(5)}) — Les coordonnées GPS seront envoyées au technicien.
+                                Boîtier trouvé dans le référentiel ({match.latitude.toFixed(5)}, {match.longitude.toFixed(5)}) · Les coordonnées GPS seront envoyées au technicien.
                               </span>
                             </div>
                           );
@@ -1073,7 +1073,7 @@ export default function Dossiers() {
                     value={form.ville_id}
                     onChange={(e) => setForm({ ...form, ville_id: e.target.value })}
                   >
-                    <option value="">— Choisir la ville —</option>
+                    <option value="">Choisir la ville</option>
                     {listeVilles.map((v) => (
                       <option key={v.id} value={v.id}>{v.nom}</option>
                     ))}
@@ -1118,7 +1118,7 @@ export default function Dossiers() {
               onChange={(e) => setNouvelleEquipeId(e.target.value)}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs font-semibold text-slate-800 outline-none focus:border-sky-500 focus:bg-white"
             >
-              <option value="">— Sélectionner une équipe —</option>
+              <option value="">Sélectionner une équipe</option>
               {listeEquipes.map((eq) => (
                 <option key={eq.id} value={eq.id}>
                   {eq.nom} ({eq.chef?.nom ?? 'Chef non assigné'})

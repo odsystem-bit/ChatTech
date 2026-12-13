@@ -94,7 +94,7 @@ export default function Poteaux() {
               Contrôle EPI du jour
             </Link>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Conformité — Suivi des Poteaux</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Conformité · Suivi des Poteaux</h1>
           <p className="text-xs text-slate-500">
             Audit et conformité des poteaux implantés, armés et traversés sur le réseau télécom
           </p>
@@ -177,25 +177,25 @@ export default function Poteaux() {
             vide="Aucun poteau enregistré sur cette sélection."
             colonnes={[
               { cle: 'date', label: 'Date', rendu: (l) => (
-                <span className="font-mono text-xs font-semibold text-slate-700">{l.date ?? '—'}</span>
+                <span className="font-mono text-xs font-semibold text-slate-700">{l.date ?? '-'}</span>
               )},
               { cle: 'client_nom', label: 'Client', rendu: (l) => (
                 <div>
                   <p className="font-semibold text-slate-900">
-                    {typeof l.client_nom === 'object' ? (l.client_nom?.nom || l.client_nom?.client || '—') : (l.client_nom || '—')}
+                    {typeof l.client_nom === 'object' ? (l.client_nom?.nom || l.client_nom?.client || '-') : (l.client_nom || '-')}
                   </p>
                   <p className="text-xs text-slate-500">
-                    {typeof l.client_tel === 'object' ? (l.client_tel?.tel || '—') : (l.client_tel || '—')}
+                    {typeof l.client_tel === 'object' ? (l.client_tel?.tel || '-') : (l.client_tel || '-')}
                   </p>
                 </div>
               )},
               { cle: 'adresse', label: 'Adresse / Zone', rendu: (l) => (
-                <span className="text-xs text-slate-600">{l.adresse || '—'}</span>
+                <span className="text-xs text-slate-600">{l.adresse || '-'}</span>
               )},
               { cle: 'equipe', label: 'Équipe', rendu: (l) => (
                 <div>
-                  <span className="font-semibold text-sky-700">{l.equipe ?? '—'}</span>
-                  <p className="text-xs text-slate-400">Chef: {l.chef_nom ?? '—'}</p>
+                  <span className="font-semibold text-sky-700">{l.equipe ?? '-'}</span>
+                  <p className="text-xs text-slate-400">Chef: {l.chef_nom ?? '-'}</p>
                 </div>
               )},
               { cle: 'implantes', label: 'Implantés', rendu: (l) => (
@@ -266,7 +266,7 @@ export default function Poteaux() {
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
-                  Points GPS Poteaux — {modalGps.client_nom}
+                  Points GPS Poteaux · {modalGps.client_nom}
                 </h3>
                 <p className="text-xs text-slate-500">
                   Date : {modalGps.date} | Équipe : {modalGps.equipe}
@@ -347,10 +347,10 @@ export default function Poteaux() {
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">
-                  Photos Conformité Poteaux — {modalPhotos.client_nom}
+                  Photos Conformité Poteaux · {modalPhotos.client_nom}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Date : {modalPhotos.date} | Équipe : <span className="font-semibold text-sky-700">{modalPhotos.equipe}</span> | Chef : {modalPhotos.chef_nom || '—'}
+                  Date : {modalPhotos.date} | Équipe : <span className="font-semibold text-sky-700">{modalPhotos.equipe}</span> | Chef : {modalPhotos.chef_nom || '-'}
                 </p>
               </div>
               <button
@@ -387,7 +387,7 @@ export default function Poteaux() {
                           {ph.nom}
                         </p>
                         <div className="flex items-center justify-between text-[11px] text-slate-500">
-                          <span>{ph.horodatage || '—'}</span>
+                          <span>{ph.horodatage || '-'}</span>
                           {ph.lat && ph.lng && (
                             <span className="font-mono text-[10px] text-sky-700 font-semibold">
                               {ph.lat.toFixed(4)}, {ph.lng.toFixed(4)}

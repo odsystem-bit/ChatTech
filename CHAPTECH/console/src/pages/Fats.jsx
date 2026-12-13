@@ -762,7 +762,7 @@ export default function Fats() {
 
                         {!modePrecis && nbAutres > 0 && (
                           <p className="text-[10.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">
-                            Port ChapTech : {fichesArr.map((p) => `P${p}`).join(', ') || '-'} • +{nbAutres} autre(s) déjà occupé(s) • {rest} restant(s). Les ports gris sont à cocher pour connaître les {rest} numéros libres exacts.
+                            ChapTech : {fichesArr.map((p) => `P${p}`).join(', ') || '-'} · +{nbAutres} occupé(s) · {rest} libre(s).
                           </p>
                         )}
                       </div>
@@ -770,7 +770,7 @@ export default function Fats() {
                   })()}
 
                   <p className="text-xs text-slate-700 mt-1 font-medium">
-                    📍 {fatSelectionne.quartier || 'Zone de raccordement'} — {fatSelectionne.ville || 'Cotonou'}
+                    📍 {fatSelectionne.quartier || 'Zone de raccordement'} · {fatSelectionne.ville || 'Cotonou'}
                   </p>
 
                   <p className="text-[11px] text-slate-500 mt-0.5">

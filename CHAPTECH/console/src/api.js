@@ -1,4 +1,4 @@
-// Client API CHAPTECH — Bearer token stocké en localStorage.
+// Client API CHAPTECH · Bearer token stocké en localStorage.
 // Le proxy Vite renvoie /api → backend Laravel en dev.
 
 const BASE = '/api/v1';
