@@ -139,6 +139,10 @@ export default function Stock() {
   const [rechercheAudit, setRechercheAudit] = useState('');
   const [filtreAuditAuteur, setFiltreAuditAuteur] = useState('');
   const [filtreAuditEquipe, setFiltreAuditEquipe] = useState('');
+  const [rechercheEquipeStock, setRechercheEquipeStock] = useState('');
+  const [filtreSanteEquipe, setFiltreSanteEquipe] = useState('tous'); // 'tous' | 'alerte' | 'ok'
+  const [equipeStockSelectionneeId, setEquipeStockSelectionneeId] = useState(null);
+  const [detailEquipeOnglet, setDetailEquipeOnglet] = useState('inventaire'); // 'inventaire' | 'mouvements'
   const [articleAAjouter, setArticleAAjouter] = useState('');
 
   // Sentinelle Stock Chap IA (Rupture J+5 & Anomalies de consommation)
@@ -1092,201 +1096,310 @@ export default function Stock() {
       {/* ========================================================================= */}
       {/* ONGLET SUIVI EN DIRECT DES ÉQUIPES                                        */}
       {/* ========================================================================= */}
-      {onglet === 'suivi_equipes' && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between pb-1">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-600">Stock par équipe</h2>
-            <Bouton
-              variante="neutre"
-              onClick={() => {
-                resumeEquipes.recharger();
-                alertes.recharger();
-                mouvementsHist.recharger();
-              }}
-            >
-              Actualiser équipes
-            </Bouton>
-          </div>
+      {onglet === 'suivi_equipes' && (() => {
+        const toutesEquipes = resumeEquipes.data?.equipes || [];
 
-          {resumeEquipes.chargement && (
-            <div className="p-8 text-center text-sm font-semibold text-slate-500 bg-white rounded-2xl border border-slate-200">
-              Chargement des stocks d'équipes en temps réel...
-            </div>
-          )}
+        const calculerSyntheseEquipe = (eq) => {
+          const arts = eq.articles || [];
+          let ont = 0;
+          let pto = 0;
+          let cableM = 0;
+          let accessoires = 0;
+          const parCategorie = { equipements: [], cables: [], fixation: [] };
 
-          {resumeEquipes.data?.equipes && resumeEquipes.data.equipes.length === 0 && (
-            <div className="p-8 text-center text-sm text-slate-500 bg-white rounded-2xl border border-slate-200">
-              Aucune équipe active trouvée.
-            </div>
-          )}
+          arts.forEach((art) => {
+            const c = `${art.code || ''} ${art.libelle || ''}`.toLowerCase();
+            const q = Number(art.quantite || 0);
+            if (c.includes('ont') || c.includes('modem')) {
+              ont += q;
+              parCategorie.equipements.push(art);
+            } else if (c.includes('pto') || c.includes('prise')) {
+              pto += q;
+              parCategorie.equipements.push(art);
+            } else if (c.includes('cpc_') || c.includes('fibre') || c.includes('cable') || c.includes('drop') || c.includes('jarret')) {
+              const info = metrageCpcInfo(art.code, q);
+              cableM += info ? info.metres : q;
+              parCategorie.cables.push({ ...art, metrageInfo: info });
+            } else {
+              accessoires += q;
+              parCategorie.fixation.push(art);
+            }
+          });
 
-          {resumeEquipes.data?.equipes && resumeEquipes.data.equipes.map((eq) => (
-            <div key={eq.equipe_id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
-              {/* Entête Équipe */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#142D4E] text-white font-bold text-sm">
-                    {eq.nom.slice(0, 2).toUpperCase()}
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-sm font-bold text-slate-900">
-                        {eq.nom}
-                      </h3>
-                      <span className="text-[10px] font-mono text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
-                        #{eq.equipe_id}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
-                      <span>{eq.total_pieces} pièces</span>
-                      {eq.nb_ruptures > 0 && (
-                        <span className="text-rose-700 font-bold bg-rose-50 px-2 py-0.2 rounded border border-rose-200">
-                          {eq.nb_ruptures} rupture
-                        </span>
-                      )}
-                      {eq.nb_faibles > 0 && (
-                        <span className="text-amber-700 font-bold bg-amber-50 px-2 py-0.2 rounded border border-amber-200">
-                          {eq.nb_faibles} stock faible
-                        </span>
-                      )}
-                      {eq.nb_ruptures === 0 && eq.nb_faibles === 0 && (
-                        <span className="text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.2 rounded border border-emerald-200">
-                          Stock optimal
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
+          const besoinReappro = ont < 1 || pto < 1 || cableM < 50 || (eq.nb_ruptures || 0) > 0;
+          return { ont, pto, cableM: Math.round(cableM), accessoires, parCategorie, besoinReappro };
+        };
 
-                <div className="flex items-center gap-2">
-                  <Bouton
-                    variante="primaire"
-                    onClick={() => {
-                      setDotationEquipeId(String(eq.equipe_id));
-                      setOnglet('dotation_rapide');
-                      if (lignesDotation.length === 0) appliquerPack('pack_standard');
-                    }}
-                  >
-                    Doter l'équipe
-                  </Bouton>
+        const qEq = rechercheEquipeStock.trim().toLowerCase();
+        const equipesFiltrees = toutesEquipes.filter((eq) => {
+          const syn = calculerSyntheseEquipe(eq);
+          if (filtreSanteEquipe === 'alerte' && !syn.besoinReappro && (eq.nb_faibles || 0) === 0) return false;
+          if (filtreSanteEquipe === 'ok' && (syn.besoinReappro || (eq.nb_faibles || 0) > 0)) return false;
+          if (!qEq) return true;
+          return (eq.nom || '').toLowerCase().includes(qEq) ||
+            (eq.articles || []).some((a) => `${a.code} ${a.libelle}`.toLowerCase().includes(qEq));
+        });
 
-                  <Bouton
-                    variante="neutre"
-                    onClick={() => {
-                      setFiltreAuditEquipe(String(eq.equipe_id));
-                      setOnglet('journal_audit');
-                      mouvementsHist.recharger();
-                    }}
-                  >
-                    Historique
-                  </Bouton>
+        const equipeActive = equipesFiltrees.find((e) => String(e.equipe_id) === String(equipeStockSelectionneeId))
+          || equipesFiltrees[0]
+          || null;
+        const synActive = equipeActive ? calculerSyntheseEquipe(equipeActive) : null;
+
+        return (
+          <div className="space-y-4">
+            {/* Barre de filtrage claire */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={rechercheEquipeStock}
+                  onChange={(e) => setRechercheEquipeStock(e.target.value)}
+                  placeholder="Rechercher une équipe ou un article..."
+                  className="w-60 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs outline-none focus:border-[#0284C7] focus:bg-white"
+                />
+                <div className="flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
+                  {[
+                    { id: 'tous', label: `Toutes (${toutesEquipes.length})` },
+                    { id: 'alerte', label: 'À réapprovisionner' },
+                    { id: 'ok', label: 'Kit complet' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setFiltreSanteEquipe(f.id)}
+                      className={`rounded-lg px-3 py-1.5 transition cursor-pointer ${
+                        filtreSanteEquipe === f.id
+                          ? 'bg-white text-[#142D4E] shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Grille Matériel par Équipe */}
-              <div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-2">
-                  {eq.articles.map((art) => {
-                    let cardBorder = 'border-slate-200 bg-slate-50/50 text-slate-900';
-                    let badgeBg = 'bg-slate-100 text-slate-600';
-                    let statusLabel = 'OK';
+              <Bouton
+                variante="neutre"
+                onClick={() => {
+                  resumeEquipes.recharger();
+                  alertes.recharger();
+                }}
+              >
+                Actualiser
+              </Bouton>
+            </div>
 
-                    if (art.quantite <= 0) {
-                      cardBorder = 'border-rose-200 bg-rose-50/40 text-rose-900';
-                      badgeBg = 'bg-rose-100 text-rose-800 font-bold';
-                      statusLabel = 'Rupture';
-                    } else if (art.quantite <= 5) {
-                      cardBorder = 'border-amber-200 bg-amber-50/40 text-amber-900';
-                      badgeBg = 'bg-amber-100 text-amber-800 font-bold';
-                      statusLabel = 'Faible';
-                    } else {
-                      badgeBg = 'bg-emerald-50 text-emerald-800 font-semibold';
-                      statusLabel = 'Dispo';
-                    }
+            {resumeEquipes.chargement && (
+              <div className="p-8 text-center text-sm font-semibold text-slate-500 bg-white rounded-2xl border border-slate-200">
+                Chargement des stocks d&apos;équipes...
+              </div>
+            )}
 
+            {!resumeEquipes.chargement && equipesFiltrees.length === 0 && (
+              <div className="p-8 text-center text-sm text-slate-500 bg-white rounded-2xl border border-slate-200">
+                Aucune équipe ne correspond à ce filtre.
+              </div>
+            )}
+
+            {!resumeEquipes.chargement && equipesFiltrees.length > 0 && (
+              <div className="grid gap-4 lg:grid-cols-12 items-start">
+                {/* Colonne gauche : Cartes synthétiques par équipe (4 jauges lisibles) */}
+                <div className="lg:col-span-5 space-y-2.5">
+                  {equipesFiltrees.map((eq) => {
+                    const syn = calculerSyntheseEquipe(eq);
+                    const estSel = equipeActive && String(equipeActive.equipe_id) === String(eq.equipe_id);
                     return (
-                      <div key={art.article_id} className={`rounded-lg border p-2.5 flex flex-col justify-between ${cardBorder}`}>
-                        <div className="flex items-start justify-between gap-1 mb-1">
-                          <span className="font-mono text-xs font-bold tracking-tight">
-                            {art.code}
-                          </span>
-                          <span className={`text-[10px] px-1.5 py-0.2 rounded ${badgeBg}`}>
-                            {statusLabel}
+                      <div
+                        key={eq.equipe_id}
+                        onClick={() => setEquipeStockSelectionneeId(eq.equipe_id)}
+                        className={`rounded-2xl border p-4 transition cursor-pointer ${
+                          estSel
+                            ? 'border-[#0284C7] bg-sky-50/40 ring-2 ring-[#0284C7]/15 shadow-xs'
+                            : 'border-slate-200 bg-white hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#142D4E] text-white font-extrabold text-xs">
+                              {eq.nom.slice(0, 2).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-sm font-extrabold text-[#142D4E] truncate">{eq.nom}</p>
+                              <p className="text-[11px] text-slate-500">{eq.total_pieces} unités au total</p>
+                            </div>
+                          </div>
+                          <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${
+                            syn.besoinReappro
+                              ? 'bg-rose-100 text-rose-800'
+                              : (eq.nb_faibles > 0 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800')
+                          }`}>
+                            {syn.besoinReappro ? 'Réappro requis' : (eq.nb_faibles > 0 ? `${eq.nb_faibles} bas` : 'Kit prêt')}
                           </span>
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate" title={art.libelle}>
-                          {art.libelle}
-                        </div>
-                        <div className="mt-2 text-right">
-                          <span className="font-mono text-base font-black">
-                            {art.quantite}
-                          </span>
-                          <span className="text-[10px] text-slate-400 ml-1">
-                            {art.unite || 'U'}
-                          </span>
+
+                        {/* 4 jauges métier lisibles au lieu de 20 micro-tuiles */}
+                        <div className="mt-3 grid grid-cols-4 gap-2 text-center">
+                          <div className={`rounded-xl px-2 py-1.5 ${syn.ont <= 0 ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-800'}`}>
+                            <p className="text-[10px] font-semibold opacity-70">ONT</p>
+                            <p className="text-sm font-black">{syn.ont}</p>
+                          </div>
+                          <div className={`rounded-xl px-2 py-1.5 ${syn.pto <= 0 ? 'bg-rose-50 text-rose-800' : 'bg-slate-50 text-slate-800'}`}>
+                            <p className="text-[10px] font-semibold opacity-70">PTO</p>
+                            <p className="text-sm font-black">{syn.pto}</p>
+                          </div>
+                          <div className={`rounded-xl px-2 py-1.5 ${syn.cableM < 50 ? 'bg-amber-50 text-amber-800' : 'bg-slate-50 text-slate-800'}`}>
+                            <p className="text-[10px] font-semibold opacity-70">Câble</p>
+                            <p className="text-sm font-black">{syn.cableM}m</p>
+                          </div>
+                          <div className="rounded-xl bg-slate-50 px-2 py-1.5 text-slate-800">
+                            <p className="text-[10px] font-semibold opacity-70">Quinc.</p>
+                            <p className="text-sm font-black">{syn.accessoires}</p>
+                          </div>
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              </div>
 
-              {/* Dernières Déductions / Consommations Terrain */}
-              <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                    Dernières consommations chantiers
-                  </h4>
-                </div>
-
-                {(!eq.derniers_mouvements || eq.derniers_mouvements.length === 0) ? (
-                  <p className="text-xs text-slate-400 italic py-1">
-                    Aucun mouvement récent enregistré.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-slate-200/50 text-xs">
-                    {eq.derniers_mouvements.map((m) => (
-                      <div key={m.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className={`px-1.5 py-0.2 rounded font-mono font-bold text-xs ${
-                            m.type === 'sortie'
-                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          }`}>
-                            {m.type === 'sortie' ? `-${m.quantite}` : `+${m.quantite}`} {m.article_code}
-                          </span>
-                          <span className="text-slate-700 font-medium truncate max-w-xs" title={m.article_libelle}>
-                            {m.article_libelle}
-                          </span>
-                          {m.client_nom && (
-                            <span className="text-slate-600 font-medium text-[11px]">
-                              Client: {m.client_nom}
-                            </span>
-                          )}
-                          {m.motif && (
-                            <span className="text-slate-400 text-[11px]">
-                              ({m.motif.replace(/_/g, ' ')})
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-2 text-slate-400 font-mono text-[11px]">
-                          {m.intervention_id && (
-                            <span className="text-slate-500">
-                              Dossier: {m.intervention_id.slice(0, 8)}...
-                            </span>
-                          )}
-                          <span>{m.created_at || 'Récemment'}</span>
-                        </div>
+                {/* Colonne droite : Détail propre et classé par catégorie pour l'équipe sélectionnée */}
+                {equipeActive && synActive && (
+                  <div className="lg:col-span-7 rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-5 py-4">
+                      <div>
+                        <h3 className="text-base font-extrabold text-[#142D4E]">{equipeActive.nom}</h3>
+                        <p className="text-xs text-slate-500">
+                          {synActive.ont} ONT · {synActive.pto} PTO · {synActive.cableM} m de câble · {synActive.accessoires} accessoires
+                        </p>
                       </div>
-                    ))}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Bouton
+                          variante="neutre"
+                          onClick={() => imprimerBilanStockEquipe({
+                            equipe: equipeActive.nom,
+                            articles: equipeActive.articles || [],
+                          })}
+                        >
+                          Imprimer PDF
+                        </Bouton>
+                        <Bouton
+                          variante="primaire"
+                          onClick={() => {
+                            setDotationEquipeId(String(equipeActive.equipe_id));
+                            setOnglet('dotation_rapide');
+                            if (lignesDotation.length === 0) appliquerPack('pack_standard');
+                          }}
+                        >
+                          Doter l&apos;équipe
+                        </Bouton>
+                      </div>
+                    </div>
+
+                    {/* Sous-onglets Inventaire vs Consommations */}
+                    <div className="flex items-center justify-between border-b border-slate-100 px-5">
+                      <div className="flex space-x-4">
+                        <button
+                          type="button"
+                          onClick={() => setDetailEquipeOnglet('inventaire')}
+                          className={`border-b-2 py-2.5 text-xs font-bold cursor-pointer ${
+                            detailEquipeOnglet === 'inventaire'
+                              ? 'border-[#0284C7] text-[#0284C7]'
+                              : 'border-transparent text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          Inventaire classé ({(equipeActive.articles || []).length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDetailEquipeOnglet('mouvements')}
+                          className={`border-b-2 py-2.5 text-xs font-bold cursor-pointer ${
+                            detailEquipeOnglet === 'mouvements'
+                              ? 'border-[#0284C7] text-[#0284C7]'
+                              : 'border-transparent text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          Dernières sorties ({(equipeActive.derniers_mouvements || []).length})
+                        </button>
+                      </div>
+                    </div>
+
+                    {detailEquipeOnglet === 'inventaire' ? (
+                      <div className="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
+                        {[
+                          { titre: 'Équipements Abonné (ONT & PTO)', liste: synActive.parCategorie.equipements },
+                          { titre: 'Câbles & Bobines Fibre', liste: synActive.parCategorie.cables },
+                          { titre: 'Armement & Quincaillerie', liste: synActive.parCategorie.fixation },
+                        ].map((cat) => cat.liste.length > 0 && (
+                          <div key={cat.titre} className="p-4 space-y-2">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                              {cat.titre}
+                            </p>
+                            <div className="divide-y divide-slate-100 rounded-xl border border-slate-100">
+                              {cat.liste.map((art) => {
+                                const q = Number(art.quantite || 0);
+                                const badgeClass = q <= 0
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : (q <= 5 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800');
+                                const badgeTxt = q <= 0 ? 'Rupture' : (q <= 5 ? 'Bas' : 'Dispo');
+                                return (
+                                  <div key={art.article_id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs hover:bg-slate-50/70">
+                                    <div className="min-w-0">
+                                      <p className="font-bold text-slate-900 truncate">{art.libelle}</p>
+                                      <p className="font-mono text-[10.5px] text-slate-400">
+                                        {art.code}
+                                        {art.metrageInfo ? ` · ${art.metrageInfo.metres} m` : ''}
+                                      </p>
+                                    </div>
+                                    <div className="flex items-center gap-2.5 shrink-0">
+                                      <span className="font-mono text-sm font-black text-[#142D4E]">
+                                        {q} <span className="text-[10px] font-semibold text-slate-400">{art.unite || 'U'}</span>
+                                      </span>
+                                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${badgeClass}`}>
+                                        {badgeTxt}
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="p-4 max-h-[540px] overflow-y-auto">
+                        {(!equipeActive.derniers_mouvements || equipeActive.derniers_mouvements.length === 0) ? (
+                          <p className="py-8 text-center text-xs text-slate-400">Aucun mouvement récent pour cette équipe.</p>
+                        ) : (
+                          <div className="divide-y divide-slate-100 text-xs">
+                            {equipeActive.derniers_mouvements.map((m) => (
+                              <div key={m.id} className="py-2.5 flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-slate-800 truncate">{m.article_libelle}</p>
+                                  <p className="text-[11px] text-slate-500">
+                                    {m.client_nom ? `Client : ${m.client_nom}` : (m.motif || '').replace(/_/g, ' ')}
+                                  </p>
+                                </div>
+                                <div className="text-right shrink-0">
+                                  <span className={`inline-block rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${
+                                    m.type === 'sortie' ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'
+                                  }`}>
+                                    {m.type === 'sortie' ? `-${m.quantite}` : `+${m.quantite}`} {m.article_code}
+                                  </span>
+                                  <p className="text-[10px] text-slate-400 mt-0.5">{m.created_at || ''}</p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
-            </div>
-          ))}
-        </div>
-      )}
+            )}
+          </div>
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* ONGLET AUDIT : JOURNAL D'AUDIT                                             */}
