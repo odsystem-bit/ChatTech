@@ -317,6 +317,12 @@ class ComptesController extends Controller
             'fin' => $compte->repos_fin?->toDateString(),
         ]);
 
+        $eqNom = $compte->equipe?->nom ? " ({$compte->equipe->nom})" : '';
+        $msgGeneral = $compte->en_repos
+            ? "Info RH : {$compte->nom}{$eqNom} est en {$compte->repos_motif} du " . ($compte->repos_debut?->format('d/m/Y') ?? '') . ' au ' . ($compte->repos_fin?->format('d/m/Y') ?? '') . '.'
+            : "Info RH : {$compte->nom}{$eqNom} a repris le service et est de nouveau disponible.";
+        MessagerieController::publierMessageGeneral($compte->entreprise_id ?? Tenant::entrepriseId(), $msgGeneral);
+
         return response()->json([
             'ok' => true,
             'compte' => $compte->fresh()->load('ville:id,nom', 'equipe:id,nom'),

@@ -26,6 +26,10 @@ class SyncService
      */
     public function appliquerOps(Intervention $intervention, array $ops, int $compteId): array
     {
+        $compte = \App\Support\Tenant\Tenant::compte();
+        if ($compte && $compte->estEnReposAujourdHui()) {
+            throw new OperationInvalide("Accès dossiers bloqué : vous êtes actuellement en {$compte->repos_motif}.");
+        }
         $appliques = [];
         $ignores = [];
         $conflits = [];

@@ -468,6 +468,38 @@ class MessagerieController extends Controller
     /**
      * Garantit l'existence des canaux collectifs (Général, Villes, Équipes) §6 ter.
      */
+    public static function publierMessageGeneral(?int $entrepriseId, string $contenu, ?int $auteurId = null): void
+    {
+        if (!$entrepriseId || trim($contenu) === '') {
+            return;
+        }
+        try {
+            $general = Conversation::firstOrCreate([
+                'entreprise_id' => $entrepriseId,
+                'type' => 'entreprise',
+            ], [
+                'titre' => 'Annonces & Général Entreprise',
+            ]);
+
+            $auteur = $auteurId ?: (Tenant::compte()?->id ?? Compte::withoutGlobalScopes()->where('entreprise_id', $entrepriseId)->value('id'));
+            if (!$auteur) {
+                return;
+            }
+
+            $msg = Message::create([
+                'entreprise_id' => $entrepriseId,
+                'conversation_id' => $general->id,
+                'auteur_id' => $auteur,
+                'contenu' => trim($contenu),
+            ]);
+
+            $general->update([
+                'dernier_message_id' => $msg->id,
+                'dernier_message_at' => now(),
+            ]);
+        } catch (\Throwable $e) {}
+    }
+
     public static function synchroniserCanaux(?int $entrepriseId): void
     {
         if (!$entrepriseId) {

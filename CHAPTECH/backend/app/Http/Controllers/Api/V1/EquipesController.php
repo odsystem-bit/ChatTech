@@ -246,6 +246,11 @@ class EquipesController extends Controller
             'fin' => $equipe->repos_fin?->toDateString(),
         ]);
 
+        $msgGeneral = $equipe->en_repos
+            ? "Info RH : L'équipe {$equipe->nom} est en {$equipe->repos_motif} du " . ($equipe->repos_debut?->format('d/m/Y') ?? '') . ' au ' . ($equipe->repos_fin?->format('d/m/Y') ?? '') . '.'
+            : "Info RH : L'équipe {$equipe->nom} a repris le service et est de nouveau disponible.";
+        MessagerieController::publierMessageGeneral($equipe->entreprise_id ?? Tenant::entrepriseId(), $msgGeneral);
+
         return response()->json([
             'ok' => true,
             'equipe' => $equipe->fresh()->load('ville:id,nom', 'chef:id,nom', 'comptes:id,equipe_id,nom,role,identifiant,en_repos,repos_motif,repos_debut,repos_fin'),
