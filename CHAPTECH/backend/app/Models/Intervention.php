@@ -38,9 +38,10 @@ class Intervention extends TenantModel
         'nom_client_declaration',
         // Signatures (uuid de la photo type 'signature')
         'signature_client', 'signature_technicien',
-        // Progression terrain, motif d'échec & métadonnées JSON
+        // Progression terrain, GPS & métadonnées JSON
         'etape_terrain', 'motif_non_traite',
         'accepte_a', 'en_route_a', 'sur_place_a', 'cloture_a',
+        'start_lat', 'start_lng', 'end_lat', 'end_lng',
         'fiches_custom_json',
     ];
 
@@ -63,6 +64,9 @@ class Intervention extends TenantModel
         'nom_client_declaration', 'signature_client', 'signature_technicien',
         'revision', 'materiel_deduit', 'modifie_par',
         'etape_terrain', 'accepte_a', 'en_route_a', 'sur_place_a', 'cloture_a',
+        'gps_client_token', 'client_lat', 'client_lng', 'gps_client_precision_m', 'gps_client_recu_le',
+        'start_lat', 'start_lng', 'end_lat', 'end_lng',
+        'geofence_derogation', 'geofence_derogation_par', 'geofence_derogation_le', 'geofence_derogation_motif',
         'fiches_custom_json',
     ];
 
@@ -88,6 +92,12 @@ class Intervention extends TenantModel
         'recommanderait' => 'boolean',
         'accepte_recontact' => 'boolean',
         'latitude_fat' => 'float', 'longitude_fat' => 'float',
+        'client_lat' => 'float', 'client_lng' => 'float',
+        'start_lat' => 'float', 'start_lng' => 'float',
+        'end_lat' => 'float', 'end_lng' => 'float',
+        'gps_client_recu_le' => 'datetime',
+        'geofence_derogation' => 'boolean',
+        'geofence_derogation_le' => 'datetime',
         'depart_m' => 'float', 'arrivee_m' => 'float', 'lineaire_m' => 'float',
         'puissance_fat_dbm' => 'float', 'puissance_pto_dbm' => 'float',
         'ports_disponibles' => 'integer', 'port_disponible' => 'integer',

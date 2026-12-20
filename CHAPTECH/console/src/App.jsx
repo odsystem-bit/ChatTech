@@ -12,6 +12,7 @@ import Entreprises from './pages/Entreprises.jsx';
 import Epi from './pages/Epi.jsx';
 import Equipes from './pages/Equipes.jsx';
 import Interventions from './pages/Interventions.jsx';
+import LocalisationClient from './pages/LocalisationClient.jsx';
 import Fats from './pages/Fats.jsx';
 import Fiches from './pages/Fiches.jsx';
 import Login from './pages/Login.jsx';
@@ -59,6 +60,7 @@ export default function App() {
     <AuthProvider>
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/localisation/:token" element={<LocalisationClient />} />
         <Route path="/plateforme" element={<PlateformeLogin />} />
         <Route path="/plateforme/login" element={<PlateformeLogin />} />
         <Route path="/superadmin/login" element={<PlateformeLogin />} />

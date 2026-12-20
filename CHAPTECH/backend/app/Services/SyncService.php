@@ -159,12 +159,31 @@ class SyncService
                 if (!in_array($op['valeur'], ['en_cours', 'termine', 'non_traite'], true)) {
                     throw new OperationInvalide("Statut inconnu : {$op['valeur']}");
                 }
+                if (in_array($op['valeur'], ['en_cours', 'termine'], true) && isset($op['lat'], $op['lng'])) {
+                    $lat = (float) $op['lat'];
+                    $lng = (float) $op['lng'];
+                    $phase = $op['valeur'] === 'termine' ? 'cloture' : 'demarrage';
+                    $errGeo = \App\Support\GeofenceHelper::verifierPosition($intervention, $lat, $lng, $phase);
+                    if ($errGeo !== null) {
+                        throw new OperationInvalide($errGeo);
+                    }
+                }
                 $updates = [
                     'statut' => $op['valeur'],
                     'statut_distribution' => $op['valeur'],
                 ];
-                if ($op['valeur'] === 'termine' && !$intervention->cloture_a) {
-                    $updates['cloture_a'] = now();
+                if ($op['valeur'] === 'en_cours' && isset($op['lat'], $op['lng']) && $intervention->start_lat === null) {
+                    $updates['start_lat'] = (float) $op['lat'];
+                    $updates['start_lng'] = (float) $op['lng'];
+                }
+                if ($op['valeur'] === 'termine') {
+                    if (!$intervention->cloture_a) {
+                        $updates['cloture_a'] = now();
+                    }
+                    if (isset($op['lat'], $op['lng'])) {
+                        $updates['end_lat'] = (float) $op['lat'];
+                        $updates['end_lng'] = (float) $op['lng'];
+                    }
                 }
                 $intervention->forceFill($updates)->save();
                 if ($op['valeur'] === 'termine') {

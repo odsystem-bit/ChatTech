@@ -47,6 +47,31 @@ export default function Comptes() {
   const [editEnvoi, setEditEnvoi] = useState(false);
   const [editErreur, setEditErreur] = useState(null);
 
+  // Modale Congé / Repos technicien
+  const [reposModal, setReposModal] = useState(null);
+  const [reposEnvoi, setReposEnvoi] = useState(false);
+
+  async function enregistrerRepos(e) {
+    e.preventDefault();
+    if (!reposModal) return;
+    setReposEnvoi(true);
+    try {
+      await api.post(`/comptes/${reposModal.id}/repos`, {
+        en_repos: reposModal.en_repos,
+        repos_motif: reposModal.repos_motif || 'Repos',
+        repos_debut: reposModal.repos_debut || null,
+        repos_fin: reposModal.repos_fin || null,
+      });
+      setReposModal(null);
+      setSucces(reposModal.en_repos ? `${reposModal.nom} mis en ${reposModal.repos_motif || 'repos'}.` : `${reposModal.nom} remis disponible.`);
+      comptes.recharger();
+    } catch (err) {
+      setErreur(err?.message || 'Impossible de mettre à jour le statut de repos.');
+    } finally {
+      setReposEnvoi(false);
+    }
+  }
+
   const lignesBrutes = Array.isArray(comptes.data?.data)
     ? comptes.data.data
     : (Array.isArray(comptes.data) ? comptes.data : []);
@@ -339,7 +364,16 @@ export default function Comptes() {
             {
               cle: 'nom',
               label: 'Nom complet',
-              rendu: (c) => <span className="font-semibold text-slate-800">{c.nom}</span>,
+              rendu: (c) => (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-slate-800">{c.nom}</span>
+                  {c.en_repos && (
+                    <span className="rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                      {c.repos_motif || 'Repos'}{c.repos_fin ? ` · jusqu'au ${c.repos_fin}` : ''}
+                    </span>
+                  )}
+                </div>
+              ),
             },
             {
               cle: 'role',
@@ -381,6 +415,27 @@ export default function Comptes() {
                   <Bouton variante="secondaire" onClick={() => ouvrirModalEdition(c)}>
                     Modifier / Code
                   </Bouton>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const auj = new Date().toISOString().slice(0, 10);
+                      setReposModal({
+                        id: c.id,
+                        nom: c.nom,
+                        en_repos: !c.en_repos,
+                        repos_motif: c.repos_motif || 'Repos',
+                        repos_debut: c.repos_debut ? String(c.repos_debut).slice(0, 10) : auj,
+                        repos_fin: c.repos_fin ? String(c.repos_fin).slice(0, 10) : auj,
+                      });
+                    }}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors ${
+                      c.en_repos
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    }`}
+                  >
+                    {c.en_repos ? 'Remettre actif' : 'Repos / Congé'}
+                  </button>
                   {c.id !== moi?.id && c.role !== 'super_admin' && (
                     <Bouton variante="danger" onClick={() => supprimer(c)}>
                       Supprimer
@@ -391,6 +446,66 @@ export default function Comptes() {
             },
           ]}
         />
+      )}
+
+      {/* Modale Congé / Repos */}
+      {reposModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          onClick={() => setReposModal(null)}
+        >
+          <form
+            onSubmit={enregistrerRepos}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4"
+          >
+            <h3 className="text-base font-extrabold text-[#142D4E]">
+              {reposModal.en_repos ? `Mettre en repos : ${reposModal.nom}` : `Fin de repos : ${reposModal.nom}`}
+            </h3>
+            {reposModal.en_repos ? (
+              <div className="space-y-3">
+                <Select
+                  label="Motif"
+                  value={reposModal.repos_motif}
+                  onChange={(e) => setReposModal({ ...reposModal, repos_motif: e.target.value })}
+                >
+                  <option value="Repos">Temps de repos</option>
+                  <option value="Congé">Congé annuel</option>
+                  <option value="Maladie">Arrêt maladie</option>
+                  <option value="Permission">Permission</option>
+                </Select>
+                <div className="grid grid-cols-2 gap-3">
+                  <Champ
+                    label="Du"
+                    type="date"
+                    required
+                    value={reposModal.repos_debut}
+                    onChange={(e) => setReposModal({ ...reposModal, repos_debut: e.target.value })}
+                  />
+                  <Champ
+                    label="Au"
+                    type="date"
+                    required
+                    value={reposModal.repos_fin}
+                    onChange={(e) => setReposModal({ ...reposModal, repos_fin: e.target.value })}
+                  />
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-600">
+                Confirmez la reprise d&apos;activité de <strong>{reposModal.nom}</strong> pour le dispatching et le terrain.
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Bouton type="button" variante="neutre" onClick={() => setReposModal(null)}>
+                Annuler
+              </Bouton>
+              <Bouton type="submit" disabled={reposEnvoi}>
+                {reposEnvoi ? 'Enregistrement...' : 'Confirmer'}
+              </Bouton>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Modale Modification Compte (Nom, Identifiant, Rôle, Équipe, Ville, Nouveau Code) */}

@@ -12,6 +12,28 @@ export default function Equipes() {
   const [form, setForm] = useState({ nom: '', ville_id: '', chef_compte_id: '' });
   const [erreur, setErreur] = useState(null);
   const [envoi, setEnvoi] = useState(false);
+  const [reposModal, setReposModal] = useState(null);
+  const [reposEnvoi, setReposEnvoi] = useState(false);
+
+  async function enregistrerRepos(e) {
+    e.preventDefault();
+    if (!reposModal) return;
+    setReposEnvoi(true);
+    try {
+      await api.post(`/equipes/${reposModal.id}/repos`, {
+        en_repos: reposModal.en_repos,
+        repos_motif: reposModal.repos_motif || 'Repos',
+        repos_debut: reposModal.repos_debut || null,
+        repos_fin: reposModal.repos_fin || null,
+      });
+      setReposModal(null);
+      equipes.recharger();
+    } catch (err) {
+      setErreur(err?.message || 'Erreur lors de la mise en repos.');
+    } finally {
+      setReposEnvoi(false);
+    }
+  }
 
   const membres = comptes.data?.data ?? [];
   const eligibles = membres.filter((c) => ROLES_CHEF.includes(c.role));
@@ -91,15 +113,105 @@ export default function Equipes() {
             { cle: 'comptes_count', label: 'Membres', rendu: (e) => (
               <span className="font-mono text-slate-700">{e.comptes_count ?? 0}</span>
             )},
-            { cle: 'actif', label: 'Statut', rendu: (e) => <Badge valeur={e.actif ? 'actif' : 'suspendu'} /> },
+            { cle: 'actif', label: 'Statut', rendu: (e) => (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge valeur={e.actif ? 'actif' : 'suspendu'} />
+                {e.en_repos && (
+                  <span className="rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                    {e.repos_motif || 'Repos'}{e.repos_fin ? ` · jusqu'au ${String(e.repos_fin).slice(0, 10)}` : ''}
+                  </span>
+                )}
+              </div>
+            )},
             {
               cle: 'actions', label: '',
               rendu: (e) => (
-                <Bouton variante="danger" onClick={() => supprimer(e.id)}>Supprimer</Bouton>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const auj = new Date().toISOString().slice(0, 10);
+                      setReposModal({
+                        id: e.id,
+                        nom: e.nom,
+                        en_repos: !e.en_repos,
+                        repos_motif: e.repos_motif || 'Repos',
+                        repos_debut: e.repos_debut ? String(e.repos_debut).slice(0, 10) : auj,
+                        repos_fin: e.repos_fin ? String(e.repos_fin).slice(0, 10) : auj,
+                      });
+                    }}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                      e.en_repos
+                        ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                    }`}
+                  >
+                    {e.en_repos ? 'Remettre actif' : 'Repos / Congé'}
+                  </button>
+                  <Bouton variante="danger" onClick={() => supprimer(e.id)}>Supprimer</Bouton>
+                </div>
               ),
             },
           ]}
         />
+      )}
+
+      {reposModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          onClick={() => setReposModal(null)}
+        >
+          <form
+            onSubmit={enregistrerRepos}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4"
+          >
+            <h3 className="text-base font-extrabold text-[#142D4E]">
+              {reposModal.en_repos ? `Mettre l'équipe en repos : ${reposModal.nom}` : `Fin de repos : ${reposModal.nom}`}
+            </h3>
+            {reposModal.en_repos ? (
+              <div className="space-y-3">
+                <Select
+                  label="Motif"
+                  value={reposModal.repos_motif}
+                  onChange={(e) => setReposModal({ ...reposModal, repos_motif: e.target.value })}
+                >
+                  <option value="Repos">Temps de repos</option>
+                  <option value="Congé">Congé</option>
+                  <option value="Indisponible">Indisponible</option>
+                </Select>
+                <div className="grid grid-cols-2 gap-3">
+                  <Champ
+                    label="Du"
+                    type="date"
+                    required
+                    value={reposModal.repos_debut}
+                    onChange={(e) => setReposModal({ ...reposModal, repos_debut: e.target.value })}
+                  />
+                  <Champ
+                    label="Au"
+                    type="date"
+                    required
+                    value={reposModal.repos_fin}
+                    onChange={(e) => setReposModal({ ...reposModal, repos_fin: e.target.value })}
+                  />
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-600">
+                Remettre l&apos;équipe <strong>{reposModal.nom}</strong> et ses membres disponibles pour le dispatching ?
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Bouton type="button" variante="neutre" onClick={() => setReposModal(null)}>
+                Annuler
+              </Bouton>
+              <Bouton type="submit" disabled={reposEnvoi}>
+                {reposEnvoi ? 'Enregistrement...' : 'Confirmer'}
+              </Bouton>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

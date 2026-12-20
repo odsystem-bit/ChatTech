@@ -25,6 +25,18 @@ export default function Dossiers() {
   const [equipeFiltre, setEquipeFiltre] = useState('tous');
   const [villeId, setVilleId] = useState(compte.ville_id ? String(compte.ville_id) : '');
   const [modalReassigner, setModalReassigner] = useState(null);
+  const [lienGpsModal, setLienGpsModal] = useState(null);
+  const [lienCopie, setLienCopie] = useState(false);
+
+  async function ouvrirLienGps(d) {
+    try {
+      const res = await api.post(`/dossiers/${d.id}/lien-gps`);
+      setLienCopie(false);
+      setLienGpsModal(res);
+    } catch (err) {
+      alert(err?.message || 'Impossible de générer le lien GPS.');
+    }
+  }
   const [nouvelleEquipeId, setNouvelleEquipeId] = useState('');
 
   // Villes, FATs, équipes et dossiers du jour
@@ -752,6 +764,18 @@ export default function Dossiers() {
                       <>
                         <button
                           type="button"
+                          onClick={() => ouvrirLienGps(d)}
+                          className={`px-2 py-1 rounded-md border font-semibold text-[11px] transition cursor-pointer ${
+                            d.client_lat && d.client_lng
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                              : 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                          }`}
+                          title="Envoyer le lien de localisation GPS au client"
+                        >
+                          {d.client_lat && d.client_lng ? 'GPS reçu' : 'Lien GPS'}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => { setModalReassigner(d); setNouvelleEquipeId(''); }}
                           className="px-2 py-1 rounded-md bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-medium text-[11px] transition cursor-pointer"
                           title="Réaffecter ce dossier à une autre équipe"
@@ -822,6 +846,17 @@ export default function Dossiers() {
                 </button>
                 {peutSupprimerDossier && (
                   <>
+                    <button
+                      type="button"
+                      onClick={() => ouvrirLienGps(d)}
+                      className={`rounded border px-2 py-1 text-xs font-semibold shadow-xs cursor-pointer ${
+                        d.client_lat && d.client_lng
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                          : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      }`}
+                    >
+                      {d.client_lat && d.client_lng ? 'GPS reçu' : 'Lien GPS'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => { setModalReassigner(d); setNouvelleEquipeId(''); }}
@@ -1095,6 +1130,56 @@ export default function Dossiers() {
       )}
 
       {/* Modale de réaffectation rapide d'un dossier */}
+      {lienGpsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4"
+          onClick={() => setLienGpsModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4"
+          >
+            <h3 className="text-base font-extrabold text-[#142D4E]">
+              Lien de localisation · {lienGpsModal.client_nom}
+            </h3>
+            <p className="text-xs text-slate-500">
+              Envoyez ce lien au client pour qu&apos;il partage sa position GPS exacte avant l&apos;arrivée du technicien.
+            </p>
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-mono text-slate-800 break-all">
+              {lienGpsModal.url}
+            </div>
+            {lienGpsModal.deja_recu && (
+              <p className="text-xs font-bold text-emerald-700">
+                Position déjà reçue : {Number(lienGpsModal.client_lat).toFixed(5)}, {Number(lienGpsModal.client_lng).toFixed(5)}
+              </p>
+            )}
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <Bouton type="button" variante="neutre" onClick={() => setLienGpsModal(null)}>
+                Fermer
+              </Bouton>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(lienGpsModal.url);
+                  setLienCopie(true);
+                }}
+                className="rounded-xl bg-[#142D4E] text-white px-4 py-2 text-xs font-bold hover:bg-[#1e3a5f]"
+              >
+                {lienCopie ? 'Lien copié' : 'Copier le lien'}
+              </button>
+              <a
+                href={`https://wa.me/${String(lienGpsModal.client_tel || '').replace(/\D/g, '')}?text=${encodeURIComponent(`Bonjour ${lienGpsModal.client_nom || ''}, merci de partager votre position GPS via ce lien pour faciliter l'arrivée de notre technicien : ${lienGpsModal.url}`)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-xl bg-emerald-600 text-white px-4 py-2 text-xs font-bold hover:bg-emerald-700"
+              >
+                WhatsApp
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
       {modalReassigner && (
         <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl space-y-4">

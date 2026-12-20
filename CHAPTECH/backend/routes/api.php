@@ -43,6 +43,12 @@ Route::prefix('v1')->group(function () {
         ->middleware('throttle:60,1');
     Route::get('app/version', [SystemHealthController::class, 'appVersion']);
 
+    // Localisation client publique par token unique (sans authentification)
+    Route::middleware('throttle:60,1')->group(function () {
+        Route::get('localisation/{token}', [\App\Http\Controllers\Api\V1\ClientGpsController::class, 'afficherPublic']);
+        Route::post('localisation/{token}', [\App\Http\Controllers\Api\V1\ClientGpsController::class, 'soumettrePublic']);
+    });
+
     // Services IA OpenAI terrain (protégés par limite anti-abus quota)
     Route::middleware('throttle:45,1')->group(function () {
         Route::post('ai/voice-form', [\App\Http\Controllers\Api\V1\AiController::class, 'voiceForm']);
@@ -140,6 +146,10 @@ Route::prefix('v1')->group(function () {
             Route::post('dossiers', [DossiersController::class, 'store']);
             Route::put('dossiers/{id}', [DossiersController::class, 'update']);
             Route::delete('dossiers/{id}', [DossiersController::class, 'destroy']);
+            Route::post('dossiers/{id}/lien-gps', [\App\Http\Controllers\Api\V1\ClientGpsController::class, 'genererLien']);
+            Route::post('interventions/{id}/geofence-derogation', [InterventionsController::class, 'geofenceDerogation']);
+            Route::post('comptes/{id}/repos', [ComptesController::class, 'setRepos']);
+            Route::post('equipes/{id}/repos', [EquipesController::class, 'setRepos']);
         });
 
         // Dispatching (Superviseur & Admin) §6 bis

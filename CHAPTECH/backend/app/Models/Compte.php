@@ -16,12 +16,33 @@ class Compte extends TenantModel
 
     protected $fillable = [
         'entreprise_id', 'ville_id', 'equipe_id', 'identifiant', 'nom',
-        'password_hash', 'role', 'actif', 'fcm_token', 'fcm_platform',
+        'password_hash', 'role', 'actif', 'en_repos', 'repos_motif',
+        'repos_debut', 'repos_fin', 'fcm_token', 'fcm_platform',
     ];
 
     protected $hidden = ['password_hash'];
 
-    protected $casts = ['actif' => 'boolean'];
+    protected $casts = [
+        'actif' => 'boolean',
+        'en_repos' => 'boolean',
+        'repos_debut' => 'date:Y-m-d',
+        'repos_fin' => 'date:Y-m-d',
+    ];
+
+    public function estEnReposAujourdHui(): bool
+    {
+        if (!$this->en_repos) {
+            return false;
+        }
+        $today = now()->toDateString();
+        if ($this->repos_debut && $today < $this->repos_debut->toDateString()) {
+            return false;
+        }
+        if ($this->repos_fin && $today > $this->repos_fin->toDateString()) {
+            return false;
+        }
+        return true;
+    }
 
     public function ville()
     {

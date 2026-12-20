@@ -77,6 +77,9 @@ class DispatchingController extends Controller
                 'id' => $eq->id,
                 'nom' => $eq->nom,
                 'ville_id' => $eq->ville_id,
+                'en_repos' => $eq->estEnReposAujourdHui(),
+                'repos_motif' => $eq->repos_motif,
+                'repos_fin' => $eq->repos_fin?->toDateString(),
                 'chef' => $eq->chef ? ['id' => $eq->chef->id, 'nom' => $eq->chef->nom] : null,
                 'charge_jour' => $charge,
             ];
@@ -339,12 +342,12 @@ class DispatchingController extends Controller
             ]);
         }
 
-        // 2. Récupérer les équipes disponibles
+        // 2. Récupérer les équipes disponibles (hors congé / repos)
         $equipesQuery = Equipe::with('chef:id,nom')->where('actif', true);
         if ($villeId) {
             $equipesQuery->where('ville_id', $villeId);
         }
-        $equipes = $equipesQuery->get();
+        $equipes = $equipesQuery->get()->reject(fn ($eq) => $eq->estEnReposAujourdHui())->values();
 
         if ($equipes->isEmpty()) {
             return response()->json([

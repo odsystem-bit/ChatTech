@@ -469,7 +469,14 @@ export default function Dispatching() {
                 className={`rounded-xl border p-3 flex flex-col justify-between shadow-sm ${badgeColor}`}
               >
                 <div>
-                  <p className="font-semibold text-sm truncate">{eq.nom}</p>
+                  <div className="flex items-center justify-between gap-1">
+                    <p className="font-semibold text-sm truncate">{eq.nom}</p>
+                    {eq.en_repos && (
+                      <span className="shrink-0 rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                        {eq.repos_motif || 'Repos'}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs opacity-80 truncate">
                     Chef : {eq.chef?.nom ?? 'Non assigné'}
                   </p>

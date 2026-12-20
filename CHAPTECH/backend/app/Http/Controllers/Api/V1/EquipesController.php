@@ -206,4 +206,49 @@ class EquipesController extends Controller
 
         return response()->json(['statut' => 'supprime']);
     }
+
+    /**
+     * POST /api/v1/equipes/{id}/repos
+     * Mettre une équipe en congé ou repos (et synchroniser ses membres).
+     */
+    public function setRepos(Request $request, string $id)
+    {
+        $equipe = Equipe::findOrFail($id);
+        $data = $request->validate([
+            'en_repos' => 'required|boolean',
+            'repos_motif' => 'nullable|string|max:80',
+            'repos_debut' => 'nullable|date',
+            'repos_fin' => 'nullable|date|after_or_equal:repos_debut',
+        ]);
+
+        $payload = $data['en_repos']
+            ? [
+                'en_repos' => true,
+                'repos_motif' => $data['repos_motif'] ?? 'Repos',
+                'repos_debut' => $data['repos_debut'] ?? now()->toDateString(),
+                'repos_fin' => $data['repos_fin'] ?? now()->toDateString(),
+            ]
+            : [
+                'en_repos' => false,
+                'repos_motif' => null,
+                'repos_debut' => null,
+                'repos_fin' => null,
+            ];
+
+        $equipe->update($payload);
+        Compte::where('equipe_id', $equipe->id)->update($payload);
+
+        AuditLog::ecrire('equipe_repos', 'equipe', $equipe->id, [
+            'nom' => $equipe->nom,
+            'en_repos' => $equipe->en_repos,
+            'motif' => $equipe->repos_motif,
+            'debut' => $equipe->repos_debut?->toDateString(),
+            'fin' => $equipe->repos_fin?->toDateString(),
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'equipe' => $equipe->fresh()->load('ville:id,nom', 'chef:id,nom', 'comptes:id,equipe_id,nom,role,identifiant,en_repos,repos_motif,repos_debut,repos_fin'),
+        ]);
+    }
 }

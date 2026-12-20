@@ -668,4 +668,36 @@ class InterventionsController extends Controller
             'intervention' => $intervention->fresh(),
         ]);
     }
+
+    /**
+     * POST /api/v1/interventions/{id}/geofence-derogation
+     * Autorise exceptionnellement un technicien à démarrer/clôturer hors rayon GPS (ex. GPS client erroné).
+     */
+    public function geofenceDerogation(Request $request, string $id)
+    {
+        $compte = Tenant::compte();
+        $intervention = Intervention::findOrFail($id);
+        $data = $request->validate([
+            'motif' => 'nullable|string|max:255',
+        ]);
+
+        $intervention->forceFill([
+            'geofence_derogation' => true,
+            'geofence_derogation_par' => $compte->id,
+            'geofence_derogation_le' => now(),
+            'geofence_derogation_motif' => trim((string) ($data['motif'] ?? 'Dérogation superviseur')),
+        ])->save();
+
+        AuditLog::ecrire('geofence_derogation', 'intervention', $intervention->id, [
+            'superviseur' => $compte->nom,
+            'client' => $intervention->client_nom,
+            'motif' => $intervention->geofence_derogation_motif,
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'message' => 'Dérogation GPS accordée pour ce dossier.',
+            'intervention' => $intervention->fresh(),
+        ]);
+    }
 }

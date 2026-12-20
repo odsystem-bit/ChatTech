@@ -278,4 +278,48 @@ class ComptesController extends Controller
             }
         } catch (\Throwable $e) {}
     }
+
+    /**
+     * POST /api/v1/comptes/{id}/repos
+     * Mettre un technicien / compte en congé ou temps de repos (ou le remettre disponible).
+     */
+    public function setRepos(Request $request, string $id)
+    {
+        $compte = Compte::findOrFail($id);
+        $data = $request->validate([
+            'en_repos' => 'required|boolean',
+            'repos_motif' => 'nullable|string|max:80',
+            'repos_debut' => 'nullable|date',
+            'repos_fin' => 'nullable|date|after_or_equal:repos_debut',
+        ]);
+
+        if ($data['en_repos']) {
+            $compte->update([
+                'en_repos' => true,
+                'repos_motif' => $data['repos_motif'] ?? 'Repos',
+                'repos_debut' => $data['repos_debut'] ?? now()->toDateString(),
+                'repos_fin' => $data['repos_fin'] ?? now()->toDateString(),
+            ]);
+        } else {
+            $compte->update([
+                'en_repos' => false,
+                'repos_motif' => null,
+                'repos_debut' => null,
+                'repos_fin' => null,
+            ]);
+        }
+
+        AuditLog::ecrire('compte_repos', 'compte', $compte->id, [
+            'nom' => $compte->nom,
+            'en_repos' => $compte->en_repos,
+            'motif' => $compte->repos_motif,
+            'debut' => $compte->repos_debut?->toDateString(),
+            'fin' => $compte->repos_fin?->toDateString(),
+        ]);
+
+        return response()->json([
+            'ok' => true,
+            'compte' => $compte->fresh()->load('ville:id,nom', 'equipe:id,nom'),
+        ]);
+    }
 }

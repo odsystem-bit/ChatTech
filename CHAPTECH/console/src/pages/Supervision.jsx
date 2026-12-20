@@ -25,6 +25,18 @@ export default function Supervision() {
   const [dossierConsultation, setDossierConsultation] = useState(null);
   const [modalPdfData, setModalPdfData] = useState(null);
   const [modalReassigner, setModalReassigner] = useState(null);
+
+  async function accorderDerogationGps(d) {
+    const motif = prompt(`Motif de la dérogation GPS pour ${d.client_nom || 'ce dossier'} ?`, 'GPS client erroné / Technicien confirmé sur place');
+    if (motif === null) return;
+    try {
+      await api.post(`/interventions/${d.id}/geofence-derogation`, { motif });
+      alert('Dérogation GPS accordée pour ce dossier.');
+      chargerDonnees();
+    } catch (err) {
+      alert(err?.message || 'Erreur lors de la dérogation GPS.');
+    }
+  }
   const [nouvelleEquipeId, setNouvelleEquipeId] = useState('');
 
   // Données temps réel
@@ -920,6 +932,14 @@ export default function Supervision() {
                           >
                             Retirer
                           </Bouton>
+                          {!equipeApercu.dossierActif.geofence_derogation && (
+                            <Bouton
+                              variante="neutre"
+                              onClick={() => accorderDerogationGps(equipeApercu.dossierActif)}
+                            >
+                              Dérogation GPS
+                            </Bouton>
+                          )}
                           <Bouton
                             variante="danger"
                             onClick={() => supprimerDossierDirect(equipeApercu.dossierActif)}
@@ -974,6 +994,16 @@ export default function Supervision() {
                             >
                               Réaffecter
                             </button>
+                            {!d.geofence_derogation && (
+                              <button
+                                type="button"
+                                onClick={() => accorderDerogationGps(d)}
+                                className="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-xs font-semibold text-amber-800 border border-amber-200 cursor-pointer"
+                                title="Autoriser démarrage/clôture hors rayon GPS"
+                              >
+                                Dérogation GPS
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => supprimerDossierDirect(d)}
