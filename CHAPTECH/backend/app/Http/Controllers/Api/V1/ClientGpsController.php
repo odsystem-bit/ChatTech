@@ -47,15 +47,21 @@ class ClientGpsController extends Controller
     public function afficherPublic(string $token)
     {
         $intervention = Intervention::withoutGlobalScopes()
-            ->with(['ville:id,nom', 'entreprise:id,nom'])
             ->where('gps_client_token', $token)
             ->firstOrFail();
+
+        $ville = $intervention->ville_id
+            ? \App\Models\Ville::withoutGlobalScopes()->find($intervention->ville_id)
+            : null;
+        $entreprise = $intervention->entreprise_id
+            ? \App\Models\Entreprise::find($intervention->entreprise_id)
+            : null;
 
         return response()->json([
             'client_nom' => $intervention->client_nom,
             'adresse' => $intervention->adresse,
-            'ville_nom' => $intervention->ville?->nom,
-            'entreprise_nom' => $intervention->entreprise?->nom ?? 'ChapTech',
+            'ville_nom' => $ville?->nom,
+            'entreprise_nom' => $entreprise?->nom ?? 'ChapTech',
             'deja_recu' => $intervention->client_lat !== null && $intervention->client_lng !== null,
             'client_lat' => $intervention->client_lat,
             'client_lng' => $intervention->client_lng,
