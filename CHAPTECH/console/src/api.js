@@ -84,16 +84,17 @@ export class ApiErreur extends Error {
 
 async function appel(methode, chemin, corps, options = {}) {
   const token = authStore.token;
+  const isFormData = typeof FormData !== 'undefined' && corps instanceof FormData;
   let reponse;
   try {
     reponse = await fetch(`${BASE}${chemin}`, {
       method: methode,
       headers: {
         Accept: 'application/json',
-        ...(corps !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(corps !== undefined && !isFormData ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: corps !== undefined ? JSON.stringify(corps) : undefined,
+      body: corps !== undefined ? (isFormData ? corps : JSON.stringify(corps)) : undefined,
       signal: options.signal,
     });
   } catch (err) {
@@ -248,6 +249,7 @@ export const api = {
   get: (chemin, options) => appel('GET', chemin, undefined, options),
   post: (chemin, corps, options) => appel('POST', chemin, corps, options),
   put: (chemin, corps, options) => appel('PUT', chemin, corps, options),
+  patch: (chemin, corps, options) => appel('PATCH', chemin, corps, options),
   delete: (chemin, options) => appel('DELETE', chemin, undefined, options),
 
   async postForm(chemin, formData) {

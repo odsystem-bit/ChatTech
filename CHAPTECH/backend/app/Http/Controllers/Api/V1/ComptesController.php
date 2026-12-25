@@ -18,7 +18,7 @@ class ComptesController extends Controller
 {
     private const ROLES_ASSIGNABLES = [
         'admin', 'coordonnateur', 'superviseur', 'gestionnaire',
-        'conformite', 'chef', 'chef_equipe', 'technicien',
+        'conformite', 'rh', 'comptable', 'chef', 'chef_equipe', 'technicien',
     ];
 
     public function index()
@@ -31,7 +31,7 @@ class ComptesController extends Controller
         if ($compte && $compte->role === 'technicien' && $compte->equipe_id) {
             $query->where(function ($q) use ($compte) {
                 $q->where('equipe_id', $compte->equipe_id)
-                  ->orWhereIn('role', ['admin', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire', 'chef']);
+                  ->orWhereIn('role', ['admin', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire', 'rh', 'comptable', 'chef']);
             });
         } elseif ($compte && $compte->isDeVille() && !in_array($compte->role, ['admin', 'super_admin', 'chef'])) {
             // Coordinateurs de ville voient leur ville + comptes nationaux

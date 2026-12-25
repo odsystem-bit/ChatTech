@@ -276,6 +276,18 @@ export default function SuperAdminDashboard() {
     notes: '',
   };
 
+  async function toggleModuleEnt(ent, modKey) {
+    try {
+      const cur = Boolean(ent.modules_actifs?.[modKey]);
+      await api.patch(`/entreprises/${ent.id}/modules`, {
+        modules_actifs: { [modKey]: !cur },
+      });
+      entreprises.recharger();
+    } catch (err) {
+      alert(err?.message || 'Impossible de modifier ce module.');
+    }
+  }
+
   const listeEntreprises = useMemo(() => {
     const raw = Array.isArray(entreprises.data)
       ? entreprises.data
@@ -535,6 +547,30 @@ export default function SuperAdminDashboard() {
                       <td className="px-5 py-3.5">
                         <p className="font-bold text-sm text-[#202124]">{ent.nom}</p>
                         <p className="text-[11px] text-[#5F6368]">ID Organisation : #{ent.id}</p>
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {[
+                            { k: 'rh', label: 'RH' },
+                            { k: 'comptabilite', label: 'Compta' },
+                            { k: 'reseau_ftth', label: 'Réseau FTTH' },
+                          ].map((m) => {
+                            const actif = Boolean(ent.modules_actifs?.[m.k]);
+                            return (
+                              <button
+                                key={m.k}
+                                type="button"
+                                onClick={() => toggleModuleEnt(ent, m.k)}
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold border transition-colors cursor-pointer ${
+                                  actif
+                                    ? 'bg-[#142D4E] text-white border-[#142D4E]'
+                                    : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                                }`}
+                                title={`Cliquer pour ${actif ? 'désactiver' : 'activer'} ${m.label}`}
+                              >
+                                {m.label} {actif ? 'ON' : 'OFF'}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5">
                         <span className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-bold uppercase ${ETAT_STYLES[ent.etat_abonnement] || 'bg-slate-100 text-slate-700 border-slate-200'}`}>
