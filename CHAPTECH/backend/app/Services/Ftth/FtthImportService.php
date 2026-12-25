@@ -697,10 +697,18 @@ class FtthImportService
                     $tubeIn = (int) $this->cell($r, $ac - 2);
                     $fibreIn = (int) $this->cell($r, $ac - 1);
 
-                    // Câble sortant juste après OBJECT NAME
-                    $cableOut = $this->cell($r, $ac + 2);
-                    $tubeOut = (int) $this->cell($r, $ac + 3);
-                    $fibreOut = (int) $this->cell($r, $ac + 4);
+                    // Câble sortant juste après OBJECT NAME (en miroir dans le format GFO : Fibre | Tube | FOC Name, ou FOC Name | Tube | Fibre)
+                    $hNext1 = strtolower(trim((string) ($headers[$ac + 2] ?? '')));
+                    $hNext3 = strtolower(trim((string) ($headers[$ac + 4] ?? '')));
+                    if (str_contains($hNext3, 'foc') || str_contains($hNext3, 'cable') || str_contains($hNext1, 'fiber') || str_contains($hNext1, 'fibre')) {
+                        $fibreOut = (int) $this->cell($r, $ac + 2);
+                        $tubeOut = (int) $this->cell($r, $ac + 3);
+                        $cableOut = $this->cell($r, $ac + 4);
+                    } else {
+                        $cableOut = $this->cell($r, $ac + 2);
+                        $tubeOut = (int) $this->cell($r, $ac + 3);
+                        $fibreOut = (int) $this->cell($r, $ac + 4);
+                    }
 
                     $batch[] = [
                         'entreprise_id' => $entrepriseId,
