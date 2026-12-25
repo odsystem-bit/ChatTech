@@ -12,6 +12,10 @@ const ROLES_OPTIONS = [
   { value: 'gestionnaire', label: 'Gestionnaire de Stock' },
   { value: 'rh', label: 'Ressources Humaines (RH)' },
   { value: 'comptable', label: 'Comptable / Finance' },
+  { value: 'gfo', label: 'GFO (Donneur d\'ordre FTTH)' },
+  { value: 'prestataire', label: 'Prestataire Maintenance FTTH' },
+  { value: 'logistique', label: 'Logistique Réseau FTTH' },
+  { value: 'moona', label: 'MOONA (Opérateur PBO / ZI)' },
   { value: 'admin', label: 'Administrateur' },
 ];
 

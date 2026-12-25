@@ -66,13 +66,14 @@ const NAV_SECTIONS = [
       { vers: '/dossiers', label: 'Dossiers du jour', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'] },
       { vers: '/dispatching', label: 'Dispatching', roles: ['admin', 'superviseur', 'coordonnateur', 'super_admin'] },
       { vers: '/interventions', label: 'Interventions', roles: ['admin', 'gestionnaire', 'conformite', 'coordonnateur', 'superviseur', 'super_admin'] },
-      { vers: '/messagerie', label: 'ChatTech', roles: ['admin', 'coordonnateur', 'superviseur', 'gestionnaire', 'conformite', 'rh', 'comptable', 'chef', 'technicien', 'super_admin'] },
+      { vers: '/messagerie', label: 'ChatTech', roles: ['admin', 'coordonnateur', 'superviseur', 'gestionnaire', 'conformite', 'rh', 'comptable', 'gfo', 'prestataire', 'logistique', 'moona', 'chef', 'technicien', 'super_admin'] },
     ],
   },
   {
     titre: 'Réseau & Terrain',
     items: [
       { vers: '/cartographie', label: 'Cartographie SIG', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'] },
+      { vers: '/reseau-ftth', label: 'Maintenance Réseau FTTH', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
       { vers: '/fats', label: 'Référentiel FAT', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'] },
       { vers: '/conformite', label: 'Poteaux & Conformité', roles: ['admin', 'conformite', 'coordonnateur', 'superviseur', 'super_admin'] },
       { vers: '/epi', label: 'Contrôle EPI', roles: ['admin', 'conformite', 'coordonnateur', 'superviseur', 'super_admin'] },

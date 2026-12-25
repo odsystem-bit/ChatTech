@@ -19,6 +19,7 @@ import Login from './pages/Login.jsx';
 import Messagerie from './pages/Messagerie.jsx';
 import PlateformeLogin from './pages/PlateformeLogin.jsx';
 import Poteaux from './pages/Poteaux.jsx';
+import ReseauFtth from './pages/ReseauFtth.jsx';
 import Rh from './pages/Rh.jsx';
 import Comptabilite from './pages/Comptabilite.jsx';
 import Stock from './pages/Stock.jsx';
@@ -48,6 +49,10 @@ const ACCUEIL = {
   gestionnaire: '/stock',
   rh: '/rh',
   comptable: '/comptabilite',
+  gfo: '/reseau-ftth',
+  prestataire: '/reseau-ftth',
+  logistique: '/reseau-ftth',
+  moona: '/reseau-ftth',
   chef: '/messagerie',
   technicien: '/messagerie',
 };
@@ -89,7 +94,10 @@ export default function App() {
             <Protege roles={['admin', 'superviseur', 'coordonnateur', 'super_admin']}><Dispatching /></Protege>
           } />
           <Route path="/messagerie" element={
-            <Protege roles={['admin', 'coordonnateur', 'superviseur', 'gestionnaire', 'conformite', 'rh', 'comptable', 'chef', 'technicien', 'super_admin']}><Messagerie /></Protege>
+            <Protege roles={['admin', 'coordonnateur', 'superviseur', 'gestionnaire', 'conformite', 'rh', 'comptable', 'gfo', 'prestataire', 'logistique', 'moona', 'chef', 'technicien', 'super_admin']}><Messagerie /></Protege>
+          } />
+          <Route path="/reseau-ftth" element={
+            <Protege roles={['admin', 'gfo', 'prestataire', 'logistique', 'moona', 'coordonnateur', 'superviseur', 'super_admin']}><ReseauFtth /></Protege>
           } />
           <Route path="/rh" element={
             <Protege roles={['admin', 'rh', 'super_admin']}><Rh /></Protege>

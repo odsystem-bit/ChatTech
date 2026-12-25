@@ -18,7 +18,8 @@ class ComptesController extends Controller
 {
     private const ROLES_ASSIGNABLES = [
         'admin', 'coordonnateur', 'superviseur', 'gestionnaire',
-        'conformite', 'rh', 'comptable', 'chef', 'chef_equipe', 'technicien',
+        'conformite', 'rh', 'comptable', 'gfo', 'prestataire',
+        'logistique', 'moona', 'chef', 'chef_equipe', 'technicien',
     ];
 
     public function index()

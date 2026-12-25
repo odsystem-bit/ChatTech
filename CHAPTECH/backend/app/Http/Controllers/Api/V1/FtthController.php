@@ -1,0 +1,718 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Models\Compte;
+use App\Models\FtthCable;
+use App\Models\FtthEquipement;
+use App\Models\FtthJoint;
+use App\Models\FtthParametre;
+use App\Models\FtthRoutingFibre;
+use App\Models\FtthStockTampon;
+use App\Models\FtthTicketMaintenance;
+use App\Models\FtthZone;
+use App\Services\Ftth\FtthImportService;
+use App\Support\Tenant\Tenant;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+
+class FtthController extends Controller
+{
+    public const COULEURS_FIBRES = [
+        1 => ['nom' => 'Bleu', 'hex' => '#2563EB', 'texte' => '#FFFFFF'],
+        2 => ['nom' => 'Orange', 'hex' => '#F97316', 'texte' => '#FFFFFF'],
+        3 => ['nom' => 'Vert', 'hex' => '#16A34A', 'texte' => '#FFFFFF'],
+        4 => ['nom' => 'Marron', 'hex' => '#92400E', 'texte' => '#FFFFFF'],
+        5 => ['nom' => 'Gris', 'hex' => '#64748B', 'texte' => '#FFFFFF'],
+        6 => ['nom' => 'Blanc', 'hex' => '#F8FAFC', 'texte' => '#0F172A'],
+        7 => ['nom' => 'Rouge', 'hex' => '#DC2626', 'texte' => '#FFFFFF'],
+        8 => ['nom' => 'Noir', 'hex' => '#0F172A', 'texte' => '#FFFFFF'],
+        9 => ['nom' => 'Jaune', 'hex' => '#EAB308', 'texte' => '#0F172A'],
+        10 => ['nom' => 'Violet', 'hex' => '#9333EA', 'texte' => '#FFFFFF'],
+        11 => ['nom' => 'Rose', 'hex' => '#EC4899', 'texte' => '#FFFFFF'],
+        12 => ['nom' => 'Turquoise', 'hex' => '#06B6D4', 'texte' => '#0F172A'],
+    ];
+
+    private function getParametres(): FtthParametre
+    {
+        return FtthParametre::firstOrCreate(
+            ['entreprise_id' => Tenant::entrepriseId()],
+            [
+                'seuil_alerte_joints' => 3,
+                'seuil_alerte_pannes' => 5,
+                'garantie_jours_defaut' => 60,
+                'mode_materiel_defaut' => 'stock_tampon',
+            ]
+        );
+    }
+
+    public function dashboard()
+    {
+        $compte = Tenant::compte();
+        $params = $this->getParametres();
+
+        $ticketsQuery = FtthTicketMaintenance::query();
+        if ($compte && $compte->role === 'prestataire') {
+            $ticketsQuery->where('prestataire_compte_id', $compte->id);
+        } elseif ($compte && $compte->role === 'technicien') {
+            $ticketsQuery->where('technicien_compte_id', $compte->id);
+        }
+
+        $stats = [
+            'cables' => FtthCable::count(),
+            'spc' => FtthEquipement::where('type', 'spc')->count(),
+            'pbo' => FtthEquipement::whereIn('type', ['pbo', 'pbi'])->count(),
+            'poteaux' => FtthEquipement::where('type', 'poteau')->count(),
+            'zi' => FtthZone::where('type', 'zi')->count(),
+            'routing_lignes' => FtthRoutingFibre::count(),
+            'joints' => FtthJoint::count(),
+            'tickets_ouverts' => (clone $ticketsQuery)->whereIn('statut', ['ouvert', 'assigne', 'en_route', 'sur_place', 'diagnostique'])->count(),
+            'tickets_repares' => (clone $ticketsQuery)->where('statut', 'repare')->count(),
+            'tickets_clotures' => (clone $ticketsQuery)->where('statut', 'cloture')->count(),
+            'tickets_sous_garantie' => (clone $ticketsQuery)->where('est_sous_garantie', true)->whereNotIn('statut', ['cloture', 'rejete'])->count(),
+        ];
+
+        $alertesMultiJoints = FtthCable::where('nb_joints', '>=', $params->seuil_alerte_joints)
+            ->orderByDesc('nb_joints')
+            ->limit(30)
+            ->get(['id', 'code_cable', 'sro_code', 'trunk', 'capacite', 'longueur_m', 'nb_joints', 'nb_pannes', 'statut']);
+
+        $alertesPannesCables = FtthCable::where('nb_pannes', '>=', $params->seuil_alerte_pannes)
+            ->orderByDesc('nb_pannes')
+            ->limit(20)
+            ->get(['id', 'code_cable', 'sro_code', 'trunk', 'nb_pannes', 'nb_joints']);
+
+        $alertesPannesEquipements = FtthEquipement::where('nb_pannes', '>=', $params->seuil_alerte_pannes)
+            ->orderByDesc('nb_pannes')
+            ->limit(20)
+            ->get(['id', 'type', 'code', 'sro_code', 'nb_pannes', 'pole_id']);
+
+        $pboSatures = FtthEquipement::whereIn('type', ['pbo', 'pbi'])
+            ->whereColumn('ports_utilises', '>=', 'ports_total')
+            ->where('ports_total', '>', 0)
+            ->limit(30)
+            ->get(['id', 'code', 'sro_code', 'cable_code', 'ports_utilises', 'ports_total', 'zi_code', 'latitude', 'longitude']);
+
+        $sros = collect()
+            ->merge(FtthCable::whereNotNull('sro_code')->distinct()->pluck('sro_code'))
+            ->merge(FtthEquipement::whereNotNull('sro_code')->distinct()->pluck('sro_code'))
+            ->merge(FtthRoutingFibre::whereNotNull('sro_code')->distinct()->pluck('sro_code'))
+            ->filter()
+            ->unique()
+            ->sort()
+            ->values();
+
+        $prestataires = Compte::where('role', 'prestataire')
+            ->where('actif', true)
+            ->orderBy('nom')
+            ->get(['id', 'identifiant', 'nom', 'role']);
+
+        $techniciens = Compte::whereIn('role', ['technicien', 'chef'])
+            ->where('actif', true)
+            ->when($compte && $compte->role === 'prestataire', fn ($q) => $q->where('prestataire_compte_id', $compte->id))
+            ->orderBy('nom')
+            ->get(['id', 'identifiant', 'nom', 'role', 'prestataire_compte_id', 'equipe_id']);
+
+        return response()->json([
+            'parametres' => $params,
+            'stats' => $stats,
+            'sros' => $sros,
+            'prestataires' => $prestataires,
+            'techniciens' => $techniciens,
+            'alertes' => [
+                'multi_joints' => $alertesMultiJoints,
+                'pannes_cables' => $alertesPannesCables,
+                'pannes_equipements' => $alertesPannesEquipements,
+                'pbo_satures' => $pboSatures,
+            ],
+            'couleurs_fibres' => self::COULEURS_FIBRES,
+        ]);
+    }
+
+    public function updateParametres(Request $request)
+    {
+        $data = $request->validate([
+            'seuil_alerte_joints' => 'sometimes|integer|min:1|max:50',
+            'seuil_alerte_pannes' => 'sometimes|integer|min:1|max:100',
+            'garantie_jours_defaut' => 'sometimes|integer|min:7|max:365',
+            'mode_materiel_defaut' => 'sometimes|in:stock_tampon,requisition',
+        ]);
+        $params = $this->getParametres();
+        $params->update($data);
+        return response()->json($params->fresh());
+    }
+
+    public function carte(Request $request)
+    {
+        $sro = trim((string) $request->query('sro', ''));
+        $q = trim((string) $request->query('q', ''));
+        $avecPoteaux = $request->boolean('avec_poteaux', false);
+        $avecZi = $request->boolean('avec_zi', false);
+
+        $cables = FtthCable::query()
+            ->when($sro !== '', fn ($qr) => $qr->where('sro_code', $sro))
+            ->when($q !== '', fn ($qr) => $qr->where('code_cable', 'like', "%{$q}%"))
+            ->limit(600)
+            ->get();
+
+        $equipements = FtthEquipement::query()
+            ->whereIn('type', ['spc', 'pbo', 'pbi', 'point_difficulte', 'croix'])
+            ->when($sro !== '', fn ($qr) => $qr->where('sro_code', $sro))
+            ->when($q !== '', fn ($qr) => $qr->where(function ($sub) use ($q) {
+                $sub->where('code', 'like', "%{$q}%")
+                    ->orWhere('pole_id', 'like', "%{$q}%")
+                    ->orWhere('cable_code', 'like', "%{$q}%");
+            }))
+            ->limit(1200)
+            ->get();
+
+        $poteaux = $avecPoteaux
+            ? FtthEquipement::where('type', 'poteau')
+                ->when($q !== '', fn ($qr) => $qr->where('code', 'like', "%{$q}%"))
+                ->whereNotNull('latitude')
+                ->whereNotNull('longitude')
+                ->limit(800)
+                ->get(['id', 'code', 'latitude', 'longitude', 'statut', 'attributes_json'])
+            : [];
+
+        $zis = $avecZi
+            ? FtthZone::where('type', 'zi')
+                ->when($sro !== '', fn ($qr) => $qr->where('parent_code', $sro))
+                ->limit(300)
+                ->get()
+            : [];
+
+        $joints = FtthJoint::with('prestataire:id,nom')
+            ->orderByDesc('pose_le')
+            ->limit(400)
+            ->get();
+
+        $ticketsActifs = FtthTicketMaintenance::with(['prestataire:id,nom', 'technicien:id,nom'])
+            ->whereNotIn('statut', ['cloture', 'rejete'])
+            ->when($sro !== '', fn ($qr) => $qr->where('sro_code', $sro))
+            ->orderByDesc('created_at')
+            ->limit(200)
+            ->get();
+
+        return response()->json([
+            'cables' => $cables,
+            'equipements' => $equipements,
+            'poteaux' => $poteaux,
+            'zis' => $zis,
+            'joints' => $joints,
+            'tickets_actifs' => $ticketsActifs,
+        ]);
+    }
+
+    public function planBoite(string $code)
+    {
+        $equipement = FtthEquipement::where('code', $code)->first();
+        $lignesObjet = FtthRoutingFibre::where('objet_nom', $code)
+            ->orderBy('tube_entrant')
+            ->orderBy('fibre_entrant')
+            ->get();
+
+        $lignesPbo = $lignesObjet->isEmpty()
+            ? FtthRoutingFibre::where('pbo_destination', $code)->orderBy('ordre_saut')->get()
+            : collect();
+
+        $lignes = $lignesObjet->isNotEmpty() ? $lignesObjet : $lignesPbo;
+
+        $tickets = FtthTicketMaintenance::with(['prestataire:id,nom', 'technicien:id,nom'])
+            ->where('element_code', $code)
+            ->orderByDesc('created_at')
+            ->limit(25)
+            ->get();
+
+        return response()->json([
+            'code' => $code,
+            'equipement' => $equipement,
+            'routing' => $lignes,
+            'tickets' => $tickets,
+            'couleurs_fibres' => self::COULEURS_FIBRES,
+        ]);
+    }
+
+    public function storeRouting(Request $request)
+    {
+        $data = $request->validate([
+            'sro_code' => 'nullable|string|max:80',
+            'olt_name' => 'nullable|string|max:100',
+            'olt_carte' => 'nullable|string|max:40',
+            'olt_port' => 'nullable|string|max:40',
+            'splitter_name' => 'nullable|string|max:120',
+            'splitter_output' => 'nullable|string|max:30',
+            'cable_entrant' => 'required|string|max:140',
+            'tube_entrant' => 'required|integer|min:1|max:24',
+            'fibre_entrant' => 'required|integer|min:1|max:288',
+            'action' => 'required|in:Splice,No Cut,En attente,Joint',
+            'objet_nom' => 'required|string|max:140',
+            'cable_sortant' => 'nullable|string|max:140',
+            'tube_sortant' => 'nullable|integer|min:1|max:24',
+            'fibre_sortant' => 'nullable|integer|min:1|max:288',
+            'pbo_destination' => 'nullable|string|max:140',
+        ]);
+
+        $row = FtthRoutingFibre::create(array_merge($data, [
+            'entreprise_id' => Tenant::entrepriseId(),
+            'source' => 'console',
+        ]));
+
+        return response()->json($row, 201);
+    }
+
+    public function storeEquipement(Request $request)
+    {
+        $data = $request->validate([
+            'type' => 'required|in:spc,pbo,pbi,poteau,point_difficulte,croix',
+            'code' => 'required|string|max:140',
+            'sro_code' => 'nullable|string|max:80',
+            'trunk' => 'nullable|string|max:60',
+            'capacite' => 'nullable|integer|min:0|max:576',
+            'ports_total' => 'nullable|integer|min:0|max:64',
+            'ports_utilises' => 'nullable|integer|min:0|max:64',
+            'cable_code' => 'nullable|string|max:140',
+            'fibre_range' => 'nullable|string|max:60',
+            'pole_id' => 'nullable|string|max:100',
+            'zi_code' => 'nullable|string|max:100',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'statut' => 'nullable|string|max:40',
+            'attributes_json' => 'nullable|array',
+            'source' => 'nullable|in:console,terrain_apk,import_gpkg',
+        ]);
+
+        $eq = FtthEquipement::updateOrCreate(
+            [
+                'entreprise_id' => Tenant::entrepriseId(),
+                'type' => $data['type'],
+                'code' => trim($data['code']),
+            ],
+            array_merge($data, [
+                'entreprise_id' => Tenant::entrepriseId(),
+                'source' => $data['source'] ?? 'console',
+                'created_by_compte_id' => Tenant::compte()?->id,
+            ])
+        );
+
+        return response()->json($eq, 201);
+    }
+
+    public function updateEquipement(Request $request, int $id)
+    {
+        $eq = FtthEquipement::findOrFail($id);
+        $data = $request->validate([
+            'sro_code' => 'sometimes|nullable|string|max:80',
+            'trunk' => 'sometimes|nullable|string|max:60',
+            'capacite' => 'sometimes|integer|min:0|max:576',
+            'ports_total' => 'sometimes|integer|min:0|max:64',
+            'ports_utilises' => 'sometimes|integer|min:0|max:64',
+            'cable_code' => 'sometimes|nullable|string|max:140',
+            'fibre_range' => 'sometimes|nullable|string|max:60',
+            'pole_id' => 'sometimes|nullable|string|max:100',
+            'zi_code' => 'sometimes|nullable|string|max:100',
+            'latitude' => 'sometimes|nullable|numeric|between:-90,90',
+            'longitude' => 'sometimes|nullable|numeric|between:-180,180',
+            'statut' => 'sometimes|string|max:40',
+            'attributes_json' => 'sometimes|array',
+        ]);
+        $eq->update($data);
+        return response()->json($eq->fresh());
+    }
+
+    public function storeCable(Request $request)
+    {
+        $data = $request->validate([
+            'code_cable' => 'required|string|max:140',
+            'sro_code' => 'nullable|string|max:80',
+            'trunk' => 'nullable|string|max:60',
+            'fonction' => 'nullable|in:TRANSPORT,TRUNK,DISTRIBUTION',
+            'capacite' => 'nullable|integer|min:1|max:576',
+            'longueur_m' => 'nullable|numeric|min:0',
+            'marqueur_debut' => 'nullable|string|max:60',
+            'marqueur_fin' => 'nullable|string|max:60',
+            'statut' => 'nullable|string|max:40',
+            'commentaires' => 'nullable|string|max:1000',
+            'geometrie_json' => 'nullable|string',
+            'source' => 'nullable|in:console,terrain_apk,import_gpkg',
+        ]);
+
+        $cable = FtthCable::updateOrCreate(
+            [
+                'entreprise_id' => Tenant::entrepriseId(),
+                'code_cable' => trim($data['code_cable']),
+            ],
+            array_merge($data, [
+                'entreprise_id' => Tenant::entrepriseId(),
+                'fonction' => $data['fonction'] ?? 'DISTRIBUTION',
+                'capacite' => $data['capacite'] ?? 12,
+                'source' => $data['source'] ?? 'console',
+                'created_by_compte_id' => Tenant::compte()?->id,
+            ])
+        );
+
+        return response()->json($cable, 201);
+    }
+
+    public function importGpkg(Request $request, FtthImportService $importer)
+    {
+        $request->validate([
+            'fichier' => 'required|file|max:102400',
+            'inclure_poteaux' => 'nullable|boolean',
+        ]);
+
+        @set_time_limit(180);
+        $file = $request->file('fichier');
+        $stats = $importer->importGpkg(
+            $file->getRealPath(),
+            Tenant::entrepriseId(),
+            Tenant::compte()?->id,
+            $request->boolean('inclure_poteaux', false)
+        );
+
+        return response()->json([
+            'message' => 'Import GeoPackage terminé avec succès.',
+            'stats' => $stats,
+        ]);
+    }
+
+    public function importRoutingXlsx(Request $request, FtthImportService $importer)
+    {
+        $request->validate([
+            'fichier' => 'required|file|max:51200',
+        ]);
+
+        @set_time_limit(180);
+        $file = $request->file('fichier');
+        $stats = $importer->importRoutingXlsx($file->getRealPath(), Tenant::entrepriseId());
+
+        return response()->json([
+            'message' => 'Import Table de Routage Excel terminé avec succès.',
+            'stats' => $stats,
+        ]);
+    }
+
+    public function importRotImages(Request $request)
+    {
+        $request->validate([
+            'fichiers' => 'required|array|min:1',
+            'fichiers.*' => 'file|mimes:jpg,jpeg,png,webp|max:10240',
+        ]);
+
+        $entrepriseId = Tenant::entrepriseId();
+        $destDir = public_path("uploads/ftth/rot/{$entrepriseId}");
+        if (!is_dir($destDir)) {
+            @mkdir($destDir, 0775, true);
+        }
+
+        $linked = 0;
+        $uploaded = 0;
+        foreach ($request->file('fichiers') as $file) {
+            $origName = $file->getClientOriginalName();
+            $safeName = preg_replace('/[^a-zA-Z0-9._-]/', '_', $origName);
+            $file->move($destDir, $safeName);
+            $publicPath = "/uploads/ftth/rot/{$entrepriseId}/{$safeName}";
+            $uploaded++;
+
+            $code = pathinfo($origName, PATHINFO_FILENAME);
+            $updated = FtthEquipement::where('code', $code)->update(['rot_image_path' => $publicPath]);
+            if ($updated > 0) {
+                $linked += $updated;
+            }
+        }
+
+        return response()->json([
+            'message' => "{$uploaded} image(s) RoT importée(s), {$linked} boîte(s) associée(s).",
+            'uploaded' => $uploaded,
+            'linked' => $linked,
+        ]);
+    }
+
+    public function tickets(Request $request)
+    {
+        $compte = Tenant::compte();
+        $query = FtthTicketMaintenance::with(['prestataire:id,nom,identifiant', 'technicien:id,nom,identifiant', 'createur:id,nom'])
+            ->orderByDesc('created_at');
+
+        if ($compte && $compte->role === 'prestataire') {
+            $query->where('prestataire_compte_id', $compte->id);
+        } elseif ($compte && $compte->role === 'technicien') {
+            $query->where('technicien_compte_id', $compte->id);
+        }
+
+        if ($statut = $request->query('statut')) {
+            $query->where('statut', $statut);
+        }
+        if ($sro = $request->query('sro')) {
+            $query->where('sro_code', $sro);
+        }
+        if ($prestataireId = $request->query('prestataire_id')) {
+            $query->where('prestataire_compte_id', (int) $prestataireId);
+        }
+
+        return response()->json($query->limit(200)->get());
+    }
+
+    public function storeTicket(Request $request)
+    {
+        $data = $request->validate([
+            'sro_code' => 'nullable|string|max:80',
+            'element_type' => 'required|in:cable,spc,pbo,poteau,autre',
+            'element_id' => 'nullable|integer',
+            'element_code' => 'nullable|string|max:140',
+            'priorite' => 'nullable|in:critique,haute,normale',
+            'cause' => 'required|in:cable_brule,cable_coupe,cable_vandalise,pbo_sature,poteau_endommage,defaut_soudure,densification,autre',
+            'titre' => 'required|string|max:200',
+            'description' => 'nullable|string|max:2000',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'prestataire_compte_id' => 'nullable|integer',
+            'mode_materiel' => 'nullable|in:stock_tampon,requisition',
+        ]);
+
+        $params = $this->getParametres();
+        $entrepriseId = Tenant::entrepriseId();
+        $compte = Tenant::compte();
+
+        // Vérification automatique de garantie sur le même élément
+        $parentGarantie = null;
+        if (!empty($data['element_code'])) {
+            $parentGarantie = FtthTicketMaintenance::where('element_code', $data['element_code'])
+                ->where('statut', 'cloture')
+                ->whereDate('garantie_jusqu_au', '>=', now()->toDateString())
+                ->orderByDesc('cloture_at')
+                ->first();
+        }
+
+        $seq = FtthTicketMaintenance::count() + 1;
+        $ref = sprintf('MNT-%s-%04d', now()->format('Y'), $seq);
+
+        $ticket = FtthTicketMaintenance::create([
+            'entreprise_id' => $entrepriseId,
+            'reference' => $ref,
+            'sro_code' => $data['sro_code'] ?? null,
+            'element_type' => $data['element_type'],
+            'element_id' => $data['element_id'] ?? null,
+            'element_code' => $data['element_code'] ?? null,
+            'priorite' => $data['priorite'] ?? 'haute',
+            'statut' => !empty($data['prestataire_compte_id']) ? 'assigne' : 'ouvert',
+            'cause' => $data['cause'],
+            'titre' => $data['titre'],
+            'description' => $data['description'] ?? null,
+            'latitude' => $data['latitude'] ?? null,
+            'longitude' => $data['longitude'] ?? null,
+            'cree_par_compte_id' => $compte?->id,
+            'prestataire_compte_id' => $data['prestataire_compte_id'] ?? ($parentGarantie?->prestataire_compte_id),
+            'mode_materiel' => $data['mode_materiel'] ?? $params->mode_materiel_defaut,
+            'est_sous_garantie' => $parentGarantie !== null,
+            'ticket_garantie_parent_id' => $parentGarantie?->id,
+            'garantie_jours' => $params->garantie_jours_defaut,
+        ]);
+
+        return response()->json($ticket->load(['prestataire:id,nom', 'technicien:id,nom']), 201);
+    }
+
+    public function updateTicket(Request $request, int $id)
+    {
+        $ticket = FtthTicketMaintenance::findOrFail($id);
+        $compte = Tenant::compte();
+
+        if ($compte && $compte->role === 'prestataire' && (int) $ticket->prestataire_compte_id !== (int) $compte->id) {
+            return response()->json(['message' => 'Ticket non assigné à ce prestataire.'], 403);
+        }
+
+        $data = $request->validate([
+            'statut' => 'sometimes|in:ouvert,assigne,en_route,sur_place,diagnostique,repare,cloture,rejete',
+            'priorite' => 'sometimes|in:critique,haute,normale',
+            'cause' => 'sometimes|in:cable_brule,cable_coupe,cable_vandalise,pbo_sature,poteau_endommage,defaut_soudure,densification,autre',
+            'prestataire_compte_id' => 'sometimes|nullable|integer',
+            'technicien_compte_id' => 'sometimes|nullable|integer',
+            'diagnostic' => 'sometimes|nullable|string|max:2000',
+            'travaux_effectues' => 'sometimes|nullable|string|max:2000',
+            'materiel_consomme_json' => 'sometimes|array',
+            'requisition_statut' => 'sometimes|in:aucune,demandee,validee,livree,refusee',
+            'garantie_jours' => 'sometimes|integer|min:7|max:365',
+        ]);
+
+        $ancienStatut = $ticket->statut;
+        $nouveauStatut = $data['statut'] ?? $ancienStatut;
+
+        if ($nouveauStatut === 'en_route' && !$ticket->debut_route_at) {
+            $data['debut_route_at'] = now();
+        }
+        if ($nouveauStatut === 'sur_place' && !$ticket->arrivee_site_at) {
+            $data['arrivee_site_at'] = now();
+        }
+        if ($nouveauStatut === 'repare' && !$ticket->repare_at) {
+            $data['repare_at'] = now();
+        }
+
+        if ($nouveauStatut === 'cloture' && $ancienStatut !== 'cloture') {
+            $jours = (int) ($data['garantie_jours'] ?? $ticket->garantie_jours ?? 60);
+            $data['cloture_at'] = now();
+            $data['valide_par_compte_id'] = $compte?->id;
+            $data['garantie_jusqu_au'] = now()->addDays($jours)->toDateString();
+
+            // Incrémenter le compteur de pannes de l'élément pour l'alerte pannes récurrentes
+            if ($ticket->element_type === 'cable' && $ticket->element_code) {
+                FtthCable::where('code_cable', $ticket->element_code)->increment('nb_pannes');
+            } elseif ($ticket->element_code) {
+                FtthEquipement::where('code', $ticket->element_code)->increment('nb_pannes');
+            }
+
+            // Décrémenter automatiquement le stock tampon du prestataire
+            $materiels = $data['materiel_consomme_json'] ?? $ticket->materiel_consomme_json ?? [];
+            if ($ticket->mode_materiel === 'stock_tampon' && $ticket->prestataire_compte_id && is_array($materiels)) {
+                $mois = now()->format('Y-m');
+                foreach ($materiels as $m) {
+                    $codeArt = trim((string) ($m['code'] ?? $m['article_code'] ?? ''));
+                    $qte = (float) ($m['quantite'] ?? 0);
+                    if ($codeArt === '' || $qte <= 0) {
+                        continue;
+                    }
+                    $ligne = FtthStockTampon::where('prestataire_compte_id', $ticket->prestataire_compte_id)
+                        ->where('article_code', $codeArt)
+                        ->where('periode_mois', $mois)
+                        ->first();
+                    if ($ligne) {
+                        $ligne->quantite_consommee += $qte;
+                        $ligne->quantite_restante = max(0, $ligne->quantite_dotee - $ligne->quantite_consommee);
+                        $ligne->save();
+                    }
+                }
+            }
+        }
+
+        $ticket->update($data);
+        return response()->json($ticket->fresh()->load(['prestataire:id,nom', 'technicien:id,nom']));
+    }
+
+    public function ajouterJoint(Request $request, int $ticketId)
+    {
+        $ticket = FtthTicketMaintenance::findOrFail($ticketId);
+        $data = $request->validate([
+            'code_cable' => 'required|string|max:140',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'marqueur_cable' => 'nullable|string|max:60',
+            'longueur_remplacee_m' => 'nullable|numeric|min:0',
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        $cable = FtthCable::where('code_cable', $data['code_cable'])->first();
+        $num = FtthJoint::where('code_cable', $data['code_cable'])->count() + 1;
+        $codeJoint = sprintf('JNT-%s-%02d', $data['code_cable'], $num);
+
+        $params = $this->getParametres();
+        $joint = FtthJoint::create([
+            'entreprise_id' => Tenant::entrepriseId(),
+            'cable_id' => $cable?->id,
+            'code_cable' => $data['code_cable'],
+            'ticket_id' => $ticket->id,
+            'code_joint' => $codeJoint,
+            'latitude' => $data['latitude'] ?? $ticket->latitude,
+            'longitude' => $data['longitude'] ?? $ticket->longitude,
+            'marqueur_cable' => $data['marqueur_cable'] ?? null,
+            'longueur_remplacee_m' => $data['longueur_remplacee_m'] ?? 0,
+            'cause' => $ticket->cause,
+            'pose_par_compte_id' => Tenant::compte()?->id,
+            'prestataire_compte_id' => $ticket->prestataire_compte_id,
+            'pose_le' => now(),
+            'garantie_jusqu_au' => now()->addDays($ticket->garantie_jours ?: $params->garantie_jours_defaut)->toDateString(),
+            'notes' => $data['notes'] ?? null,
+        ]);
+
+        if ($cable) {
+            $cable->increment('nb_joints');
+            $cable->refresh();
+        }
+
+        return response()->json([
+            'joint' => $joint,
+            'cable_nb_joints' => $cable?->nb_joints ?? $num,
+            'alerte_multi_joints' => ($cable?->nb_joints ?? $num) >= $params->seuil_alerte_joints,
+        ], 201);
+    }
+
+    public function stockTampon(Request $request)
+    {
+        $compte = Tenant::compte();
+        $mois = $request->query('mois', now()->format('Y-m'));
+
+        $query = FtthStockTampon::with('prestataire:id,nom,identifiant')
+            ->where('periode_mois', $mois)
+            ->orderBy('prestataire_compte_id')
+            ->orderBy('article_nom');
+
+        if ($compte && $compte->role === 'prestataire') {
+            $query->where('prestataire_compte_id', $compte->id);
+        } elseif ($pId = $request->query('prestataire_id')) {
+            $query->where('prestataire_compte_id', (int) $pId);
+        }
+
+        return response()->json([
+            'periode_mois' => $mois,
+            'lignes' => $query->get(),
+        ]);
+    }
+
+    public function doterStockTampon(Request $request)
+    {
+        $data = $request->validate([
+            'prestataire_compte_id' => 'required|integer',
+            'article_code' => 'required|string|max:80',
+            'article_nom' => 'required|string|max:180',
+            'unite' => 'nullable|string|max:30',
+            'quantite' => 'required|numeric|min:0.1',
+            'seuil_alerte' => 'nullable|numeric|min:0',
+            'periode_mois' => 'nullable|string|size:7',
+        ]);
+
+        $mois = $data['periode_mois'] ?? now()->format('Y-m');
+        $ligne = FtthStockTampon::firstOrNew([
+            'entreprise_id' => Tenant::entrepriseId(),
+            'prestataire_compte_id' => (int) $data['prestataire_compte_id'],
+            'article_code' => trim($data['article_code']),
+            'periode_mois' => $mois,
+        ]);
+
+        $ligne->article_nom = trim($data['article_nom']);
+        $ligne->unite = $data['unite'] ?? 'u';
+        $ligne->quantite_dotee = ($ligne->quantite_dotee ?? 0) + (float) $data['quantite'];
+        $ligne->quantite_consommee = $ligne->quantite_consommee ?? 0;
+        $ligne->quantite_restante = max(0, $ligne->quantite_dotee - $ligne->quantite_consommee);
+        $ligne->seuil_alerte = (float) ($data['seuil_alerte'] ?? 2);
+        $ligne->updated_by_compte_id = Tenant::compte()?->id;
+        $ligne->save();
+
+        return response()->json($ligne->load('prestataire:id,nom'), 201);
+    }
+
+    public function exportCablesCsv()
+    {
+        $cables = FtthCable::orderBy('sro_code')->orderBy('code_cable')->get();
+        $lines = ["ID CABLE;SRO;TRUNK;Fonction;Capacite;Longueur_m;Marqueur_Debut;Marqueur_Fin;Statut;Nb_Joints;Nb_Pannes;Source"];
+        foreach ($cables as $c) {
+            $lines[] = implode(';', [
+                $c->code_cable,
+                $c->sro_code,
+                $c->trunk,
+                $c->fonction,
+                $c->capacite,
+                $c->longueur_m,
+                $c->marqueur_debut,
+                $c->marqueur_fin,
+                $c->statut,
+                $c->nb_joints,
+                $c->nb_pannes,
+                $c->source,
+            ]);
+        }
+
+        return response(implode("\n", $lines), 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="reseau_ftth_cables.csv"',
+        ]);
+    }
+}

@@ -11,11 +11,13 @@ class Compte extends TenantModel
 
     public const ROLES = [
         'super_admin', 'admin', 'coordonnateur', 'superviseur',
-        'gestionnaire', 'conformite', 'rh', 'comptable', 'chef', 'technicien',
+        'gestionnaire', 'conformite', 'rh', 'comptable',
+        'gfo', 'prestataire', 'logistique', 'moona',
+        'chef', 'technicien',
     ];
 
     protected $fillable = [
-        'entreprise_id', 'ville_id', 'equipe_id', 'identifiant', 'nom',
+        'entreprise_id', 'ville_id', 'equipe_id', 'prestataire_compte_id', 'identifiant', 'nom',
         'password_hash', 'role', 'actif', 'en_repos', 'repos_motif',
         'repos_debut', 'repos_fin', 'fcm_token', 'fcm_platform',
     ];

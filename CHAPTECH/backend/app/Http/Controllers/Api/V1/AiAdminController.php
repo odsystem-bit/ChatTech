@@ -362,7 +362,33 @@ class AiAdminController extends Controller
             'top_fats_incidents_30j' => $topFatsSav,
             'blocages_terrain' => array_slice($blocages, 0, 10),
             'mouvements_stock_7j' => MouvementStock::query()->where('created_at', '>=', $since7d)->count(),
+            'reseau_ftth_gfo' => $this->buildFtthSummary(),
         ];
+    }
+
+    private function buildFtthSummary(): array
+    {
+        try {
+            if (!\Illuminate\Support\Facades\Schema::hasTable('ftth_cables')) {
+                return [];
+            }
+            $params = \App\Models\FtthParametre::first();
+            $seuilJoints = $params?->seuil_alerte_joints ?? 3;
+            $seuilPannes = $params?->seuil_alerte_pannes ?? 5;
+
+            return [
+                'nb_cables' => \App\Models\FtthCable::count(),
+                'nb_spc' => \App\Models\FtthEquipement::where('type', 'spc')->count(),
+                'nb_pbo' => \App\Models\FtthEquipement::whereIn('type', ['pbo', 'pbi'])->count(),
+                'nb_joints_poses' => \App\Models\FtthJoint::count(),
+                'tickets_maintenance_ouverts' => \App\Models\FtthTicketMaintenance::whereNotIn('statut', ['cloture', 'rejete'])->count(),
+                'tickets_sous_garantie' => \App\Models\FtthTicketMaintenance::where('est_sous_garantie', true)->whereNotIn('statut', ['cloture', 'rejete'])->count(),
+                'cables_alerte_multi_joints' => \App\Models\FtthCable::where('nb_joints', '>=', $seuilJoints)->pluck('code_cable')->take(10)->values()->all(),
+                'cables_alerte_pannes_recurrentes' => \App\Models\FtthCable::where('nb_pannes', '>=', $seuilPannes)->pluck('code_cable')->take(10)->values()->all(),
+            ];
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     /**

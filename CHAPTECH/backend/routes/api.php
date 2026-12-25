@@ -212,6 +212,31 @@ Route::prefix('v1')->group(function () {
             Route::patch('obligations/{id}', [\App\Http\Controllers\Api\V1\ComptaController::class, 'updateObligation']);
         });
 
+        // Module Maintenance Réseau FTTH (GFO / Prestataire / Logistique / MOONA / Admin / Terrain)
+        Route::prefix('ftth')->middleware('role:super_admin,admin,gfo,prestataire,logistique,moona,coordonnateur,superviseur,chef,technicien')->group(function () {
+            Route::get('dashboard', [\App\Http\Controllers\Api\V1\FtthController::class, 'dashboard']);
+            Route::get('carte', [\App\Http\Controllers\Api\V1\FtthController::class, 'carte']);
+            Route::get('plan-boite/{code}', [\App\Http\Controllers\Api\V1\FtthController::class, 'planBoite']);
+            Route::get('tickets', [\App\Http\Controllers\Api\V1\FtthController::class, 'tickets']);
+            Route::post('tickets', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeTicket']);
+            Route::patch('tickets/{id}', [\App\Http\Controllers\Api\V1\FtthController::class, 'updateTicket']);
+            Route::post('tickets/{id}/joint', [\App\Http\Controllers\Api\V1\FtthController::class, 'ajouterJoint']);
+            Route::post('equipements', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeEquipement']);
+            Route::patch('equipements/{id}', [\App\Http\Controllers\Api\V1\FtthController::class, 'updateEquipement']);
+            Route::post('cables', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeCable']);
+            Route::post('routing', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeRouting']);
+            Route::get('stock-tampon', [\App\Http\Controllers\Api\V1\FtthController::class, 'stockTampon']);
+            Route::get('export/cables-csv', [\App\Http\Controllers\Api\V1\FtthController::class, 'exportCablesCsv']);
+
+            Route::middleware('role:super_admin,admin,gfo,logistique')->group(function () {
+                Route::patch('parametres', [\App\Http\Controllers\Api\V1\FtthController::class, 'updateParametres']);
+                Route::post('stock-tampon/doter', [\App\Http\Controllers\Api\V1\FtthController::class, 'doterStockTampon']);
+                Route::post('import/gpkg', [\App\Http\Controllers\Api\V1\FtthController::class, 'importGpkg']);
+                Route::post('import/routing-xlsx', [\App\Http\Controllers\Api\V1\FtthController::class, 'importRoutingXlsx']);
+                Route::post('import/rot-images', [\App\Http\Controllers\Api\V1\FtthController::class, 'importRotImages']);
+            });
+        });
+
         // Modèles de fiches personnalisables par entreprise (SaaS multi-entreprises)
         Route::get('fiches', [FichesController::class, 'index']);
         Route::middleware('role:admin,super_admin,coordonnateur')->group(function () {
