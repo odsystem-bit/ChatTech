@@ -82,6 +82,10 @@ export default function ReseauFtth() {
   });
 
   const [modalJoint, setModalJoint] = useState(null);
+  const [modalDetailTicket, setModalDetailTicket] = useState(null);
+  const [formDetailTicket, setFormDetailTicket] = useState({
+    diagnostic: '', travaux_effectues: '', requisition_statut: 'aucune', matCode: '', matQte: 1,
+  });
   const [formJoint, setFormJoint] = useState({
     code_cable: '', latitude: '', longitude: '', marqueur_cable: '', longueur_remplacee_m: '', notes: '',
   });
@@ -213,7 +217,8 @@ export default function ReseauFtth() {
               ${c.fonction} ${c.capacite}FO | ${c.longueur_m || 0} m<br/>
               Marqueurs : ${c.marqueur_debut || '?'} -> ${c.marqueur_fin || '?'}<br/>
               Statut : ${c.statut}<br/>
-              <b>Joints posés : ${c.nb_joints}</b> | Pannes : ${c.nb_pannes}
+              <b>Joints posés : ${c.nb_joints}</b> | Pannes : ${c.nb_pannes}<br/>
+              <button onclick="window.__chaptechNewTicket && window.__chaptechNewTicket('cable','${c.code_cable}','${c.sro_code || ''}',${pts[0][0]},${pts[0][1]})" style="margin-top:6px;padding:4px 8px;background:#DC2626;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;">Ticket panne</button>
             </div>`
           );
           pts.forEach((p) => { if (Array.isArray(p) && p.length === 2) bounds.push(p); });
@@ -266,9 +271,12 @@ export default function ReseauFtth() {
     // 4. Poteaux (si activé)
     (carteData.poteaux || []).forEach((pt) => {
       if (!pt.latitude || !pt.longitude) return;
+      const a = pt.attributes_json || {};
       L.circleMarker([Number(pt.latitude), Number(pt.longitude)], {
         radius: 3.5, color: '#475569', weight: 1, fillColor: '#94A3B8', fillOpacity: 0.8,
-      }).bindPopup(`<b>Poteau ${pt.code}</b><br/>État : ${pt.statut}`).addTo(group);
+      }).bindPopup(
+        `<b>Poteau ${pt.code}</b><br/>État : ${pt.statut || '-'}<br/>Matériau : ${a.materiaux || '-'} | Util : ${a.utilisation || '-'}<br/>Hauteurs : P=${a.hauteur_poteau || '-'}m / Élec=${a.hauteur_electrique || '-'}m / Tél=${a.hauteur_telecom || '-'}m`
+      ).addTo(group);
     });
 
     // 5. Joints de réparation
@@ -827,6 +835,21 @@ export default function ReseauFtth() {
                     )}
                   </td>
                   <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
+                    <button
+                      onClick={() => {
+                        setModalDetailTicket(t);
+                        setFormDetailTicket({
+                          diagnostic: t.diagnostic || '',
+                          travaux_effectues: t.travaux_effectues || '',
+                          requisition_statut: t.requisition_statut || 'aucune',
+                          matCode: '',
+                          matQte: 1,
+                        });
+                      }}
+                      className="px-2.5 py-1 rounded bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
+                    >
+                      Détails / Photos
+                    </button>
                     {t.statut !== 'cloture' && (
                       <>
                         <button
@@ -1034,6 +1057,17 @@ export default function ReseauFtth() {
                 </div>
 
                 {importEnCours && <div className="text-xs font-semibold text-[#0284C7]">Importation en cours, merci de patienter...</div>}
+                <div className="pt-2 border-t border-slate-200 flex justify-between items-center">
+                  <span className="text-xs text-slate-500">Export bureau d'études GFO :</span>
+                  <a
+                    href="/api/v1/ftth/export/cables-csv"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
+                  >
+                    Exporter Câbles (CSV)
+                  </a>
+                </div>
               </div>
 
               <form onSubmit={sauverParametres} className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
@@ -1126,6 +1160,116 @@ export default function ReseauFtth() {
               <button type="submit" className="px-4 py-2 rounded-lg bg-orange-600 text-white text-sm font-semibold">Enregistrer le joint</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* MODAL DÉTAILS TICKET (DIAGNOSTIC, PHOTOS, MATÉRIEL & RÉQUISITION) */}
+      {modalDetailTicket && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-xl w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center">
+              <h3 className="text-lg font-bold text-[#142D4E]">Fiche Ticket {modalDetailTicket.reference}</h3>
+              <button onClick={() => setModalDetailTicket(null)} className="text-slate-400 font-bold">x</button>
+            </div>
+            <div className="text-xs text-slate-600">
+              Élément : <b>{modalDetailTicket.element_code || modalDetailTicket.titre}</b> | Mode matériel : <b>{modalDetailTicket.mode_materiel}</b> | Réquisition : <b>{modalDetailTicket.requisition_statut}</b>
+            </div>
+            <textarea
+              rows="2"
+              placeholder="Diagnostic terrain..."
+              value={formDetailTicket.diagnostic}
+              onChange={(e) => setFormDetailTicket({ ...formDetailTicket, diagnostic: e.target.value })}
+              className="w-full border rounded-lg px-3 py-2 text-sm"
+            />
+            <textarea
+              rows="2"
+              placeholder="Travaux effectués..."
+              value={formDetailTicket.travaux_effectues}
+              onChange={(e) => setFormDetailTicket({ ...formDetailTicket, travaux_effectues: e.target.value })}
+              className="w-full border rounded-lg px-3 py-2 text-sm"
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                placeholder="Code article consommé (ex. JOINT-144)"
+                value={formDetailTicket.matCode}
+                onChange={(e) => setFormDetailTicket({ ...formDetailTicket, matCode: e.target.value })}
+                className="col-span-2 border rounded-lg px-3 py-1.5 text-xs"
+              />
+              <input
+                type="number"
+                min="0.1"
+                step="0.1"
+                placeholder="Qté"
+                value={formDetailTicket.matQte}
+                onChange={(e) => setFormDetailTicket({ ...formDetailTicket, matQte: Number(e.target.value) })}
+                className="border rounded-lg px-3 py-1.5 text-xs"
+              />
+            </div>
+            {peutGererGfo && (
+              <div className="flex items-center gap-2 text-xs">
+                <span>Statut réquisition logistique :</span>
+                <select
+                  value={formDetailTicket.requisition_statut}
+                  onChange={(e) => setFormDetailTicket({ ...formDetailTicket, requisition_statut: e.target.value })}
+                  className="border rounded px-2 py-1"
+                >
+                  <option value="aucune">Aucune</option>
+                  <option value="demandee">Demandée</option>
+                  <option value="validee">Validée</option>
+                  <option value="livree">Livrée</option>
+                  <option value="refusee">Refusée</option>
+                </select>
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-3 rounded-lg border">
+              {['avant', 'apres', 'plan_soudure', 'jarretierage_sro'].map((ptype) => (
+                <label key={ptype} className="block">
+                  <span className="font-semibold block mb-1">Photo {ptype.replace('_', ' ')}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      const fd = new FormData();
+                      fd.append('type', ptype);
+                      fd.append('photo', f);
+                      try {
+                        const res = await api.post(`/ftth/tickets/${modalDetailTicket.id}/photo`, fd);
+                        setModalDetailTicket(res.ticket);
+                        setMessage(`Photo ${ptype} enregistrée.`);
+                        chargerTout();
+                      } catch (err) {
+                        setErreur(err.message);
+                      }
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setModalDetailTicket(null)} className="px-4 py-2 rounded-lg border text-sm">Fermer</button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const mats = Array.isArray(modalDetailTicket.materiel_consomme_json) ? [...modalDetailTicket.materiel_consomme_json] : [];
+                  if (formDetailTicket.matCode.trim()) {
+                    mats.push({ code: formDetailTicket.matCode.trim(), quantite: formDetailTicket.matQte || 1 });
+                  }
+                  await majTicket(modalDetailTicket.id, {
+                    diagnostic: formDetailTicket.diagnostic,
+                    travaux_effectues: formDetailTicket.travaux_effectues,
+                    requisition_statut: formDetailTicket.requisition_statut,
+                    materiel_consomme_json: mats,
+                  });
+                  setModalDetailTicket(null);
+                }}
+                className="px-4 py-2 rounded-lg bg-[#142D4E] text-white text-sm font-semibold"
+              >
+                Enregistrer fiche
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

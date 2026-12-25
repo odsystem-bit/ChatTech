@@ -220,6 +220,7 @@ Route::prefix('v1')->group(function () {
             Route::get('tickets', [\App\Http\Controllers\Api\V1\FtthController::class, 'tickets']);
             Route::post('tickets', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeTicket']);
             Route::patch('tickets/{id}', [\App\Http\Controllers\Api\V1\FtthController::class, 'updateTicket']);
+            Route::post('tickets/{id}/photo', [\App\Http\Controllers\Api\V1\FtthController::class, 'uploadTicketPhoto']);
             Route::post('tickets/{id}/joint', [\App\Http\Controllers\Api\V1\FtthController::class, 'ajouterJoint']);
             Route::post('equipements', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeEquipement']);
             Route::patch('equipements/{id}', [\App\Http\Controllers\Api\V1\FtthController::class, 'updateEquipement']);

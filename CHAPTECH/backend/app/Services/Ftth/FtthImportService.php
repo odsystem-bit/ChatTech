@@ -446,18 +446,85 @@ class FtthImportService
     }
 
     /**
+     * Lecteur ZIP 100% PHP natif (fallback quand ext-zip / ZipArchive n'est pas activé sur l'hébergeur).
+     * Retourne ['entry/path.xml' => 'raw content', ...].
+     */
+    private function readZipEntries(string $filePath): array
+    {
+        if (class_exists(ZipArchive::class)) {
+            $zip = new ZipArchive();
+            if ($zip->open($filePath) !== true) {
+                throw new \RuntimeException('Impossible d\'ouvrir le fichier Excel (.xlsx).');
+            }
+            $entries = [];
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $name = $zip->getNameIndex($i);
+                if ($name !== false) {
+                    $entries[$name] = $zip->getFromIndex($i);
+                }
+            }
+            $zip->close();
+            return $entries;
+        }
+
+        // Fallback pur PHP via Central Directory + gzinflate()
+        $data = file_get_contents($filePath);
+        if ($data === false || strlen($data) < 22) {
+            throw new \RuntimeException('Fichier Excel illisible ou corrompu.');
+        }
+
+        $eocdPos = strrpos($data, "\x50\x4b\x05\x06");
+        if ($eocdPos === false) {
+            throw new \RuntimeException('Format ZIP/XLSX invalide (EOCD introuvable).');
+        }
+
+        $eocd = unpack('vnumDisk/vcdDisk/vnumEntriesDisk/vnumEntries/VcdSize/VcdOffset', substr($data, $eocdPos + 4, 16));
+        $offset = $eocd['cdOffset'];
+        $entries = [];
+
+        for ($i = 0; $i < $eocd['numEntries']; $i++) {
+            if (substr($data, $offset, 4) !== "\x50\x4b\x01\x02") {
+                break;
+            }
+            $hdr = unpack('vverMade/vverNeed/vflags/vmethod/vmtime/vmdate/Vcrc/VcompSize/VuncompSize/vnameLen/vextraLen/vcommLen/vdiskStart/vintAttr/VextAttr/VlocalOffset', substr($data, $offset + 4, 42));
+            $name = substr($data, $offset + 46, $hdr['nameLen']);
+            $offset += 46 + $hdr['nameLen'] + $hdr['extraLen'] + $hdr['commLen'];
+
+            if (str_ends_with($name, '/')) {
+                continue;
+            }
+
+            $lOff = $hdr['localOffset'];
+            if (substr($data, $lOff, 4) !== "\x50\x4b\x03\x04") {
+                continue;
+            }
+            $lhdr = unpack('vver/vflags/vmethod/vmtime/vmdate/Vcrc/VcompSize/VuncompSize/vnameLen/vextraLen', substr($data, $lOff + 4, 26));
+            $dataStart = $lOff + 30 + $lhdr['nameLen'] + $lhdr['extraLen'];
+            $raw = substr($data, $dataStart, $hdr['compSize']);
+
+            if ($hdr['method'] === 0) {
+                $entries[$name] = $raw;
+            } elseif ($hdr['method'] === 8 && function_exists('gzinflate')) {
+                $inflated = @gzinflate($raw);
+                if ($inflated !== false) {
+                    $entries[$name] = $inflated;
+                }
+            }
+        }
+
+        return $entries;
+    }
+
+    /**
      * Importe une Table de Routage Excel (.xlsx) au format NRO BAMBETTO (51 colonnes, multi-onglets SRO).
      */
     public function importRoutingXlsx(string $filePath, int $entrepriseId): array
     {
-        $zip = new ZipArchive();
-        if ($zip->open($filePath) !== true) {
-            throw new \RuntimeException('Impossible d\'ouvrir le fichier Excel (.xlsx).');
-        }
+        $entries = $this->readZipEntries($filePath);
 
         // 1. Lire sharedStrings.xml
         $sharedStrings = [];
-        $ssXml = $zip->getFromName('xl/sharedStrings.xml');
+        $ssXml = $entries['xl/sharedStrings.xml'] ?? false;
         if ($ssXml !== false) {
             $xml = @simplexml_load_string($ssXml);
             if ($xml) {
@@ -477,8 +544,8 @@ class FtthImportService
 
         // 2. Lire workbook.xml + rels pour obtenir les noms d'onglets
         $sheets = [];
-        $wbXml = $zip->getFromName('xl/workbook.xml');
-        $relsXml = $zip->getFromName('xl/_rels/workbook.xml.rels');
+        $wbXml = $entries['xl/workbook.xml'] ?? false;
+        $relsXml = $entries['xl/_rels/workbook.xml.rels'] ?? false;
         $relMap = [];
         if ($relsXml !== false) {
             $rels = @simplexml_load_string($relsXml);
@@ -516,7 +583,7 @@ class FtthImportService
                 continue;
             }
             $sroCode = preg_replace('/\s*\(.*?\)\s*/', '', $sheetName);
-            $xmlStr = $zip->getFromName($sheet['path']);
+            $xmlStr = $entries[$sheet['path']] ?? false;
             if ($xmlStr === false) {
                 continue;
             }
@@ -679,7 +746,6 @@ class FtthImportService
             $stats['onglets_traites'][] = $sroCode;
         }
 
-        $zip->close();
         return $stats;
     }
 

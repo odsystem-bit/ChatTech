@@ -318,7 +318,42 @@ class FtthController extends Controller
             'attributes_json' => 'sometimes|array',
         ]);
         $eq->update($data);
-        return response()->json($eq->fresh());
+        $eq->refresh();
+
+        // Contrôle Zone d'Influence (ZI) si déplacement GPS d'un PBO/PBI
+        $horsZi = null;
+        if (in_array($eq->type, ['pbo', 'pbi'], true) && $eq->zi_code && $eq->latitude && $eq->longitude) {
+            $zi = FtthZone::where('type', 'zi')->where('code', $eq->zi_code)->first();
+            if ($zi && $zi->geometrie_json) {
+                $poly = json_decode($zi->geometrie_json, true);
+                if (is_array($poly) && count($poly) >= 3) {
+                    $horsZi = !$this->pointInPolygon((float) $eq->latitude, (float) $eq->longitude, $poly);
+                }
+            }
+        }
+
+        return response()->json([
+            'equipement' => $eq,
+            'hors_zi' => $horsZi,
+        ]);
+    }
+
+    private function pointInPolygon(float $lat, float $lng, array $polygon): bool
+    {
+        $inside = false;
+        $n = count($polygon);
+        for ($i = 0, $j = $n - 1; $i < $n; $j = $i++) {
+            $yi = (float) ($polygon[$i][0] ?? 0);
+            $xi = (float) ($polygon[$i][1] ?? 0);
+            $yj = (float) ($polygon[$j][0] ?? 0);
+            $xj = (float) ($polygon[$j][1] ?? 0);
+            $intersect = (($yi > $lat) !== ($yj > $lat))
+                && ($lng < ($xj - $xi) * ($lat - $yi) / (($yj - $yi) ?: 1e-12) + $xi);
+            if ($intersect) {
+                $inside = !$inside;
+            }
+        }
+        return $inside;
     }
 
     public function storeCable(Request $request)
@@ -586,6 +621,48 @@ class FtthController extends Controller
 
         $ticket->update($data);
         return response()->json($ticket->fresh()->load(['prestataire:id,nom', 'technicien:id,nom']));
+    }
+
+    public function uploadTicketPhoto(Request $request, int $id)
+    {
+        $ticket = FtthTicketMaintenance::findOrFail($id);
+        $request->validate([
+            'type' => 'required|in:avant,apres,plan_soudure,jarretierage_sro',
+            'photo' => 'required|file|mimes:jpg,jpeg,png,webp|max:12288',
+        ]);
+
+        $entrepriseId = Tenant::entrepriseId();
+        $dir = public_path("uploads/ftth/tickets/{$entrepriseId}/{$ticket->id}");
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+
+        $file = $request->file('photo');
+        $ext = $file->getClientOriginalExtension() ?: 'jpg';
+        $name = $request->input('type') . '_' . time() . '_' . rand(100, 999) . '.' . $ext;
+        $file->move($dir, $name);
+        $url = "/uploads/ftth/tickets/{$entrepriseId}/{$ticket->id}/{$name}";
+
+        $type = $request->input('type');
+        if ($type === 'avant') {
+            $arr = $ticket->photos_avant_json ?? [];
+            $arr[] = $url;
+            $ticket->photos_avant_json = $arr;
+        } elseif ($type === 'apres') {
+            $arr = $ticket->photos_apres_json ?? [];
+            $arr[] = $url;
+            $ticket->photos_apres_json = $arr;
+        } elseif ($type === 'plan_soudure') {
+            $ticket->photo_plan_soudure = $url;
+        } elseif ($type === 'jarretierage_sro') {
+            $ticket->photo_jarretierage_sro = $url;
+        }
+        $ticket->save();
+
+        return response()->json([
+            'url' => $url,
+            'ticket' => $ticket->fresh(),
+        ], 201);
     }
 
     public function ajouterJoint(Request $request, int $ticketId)
