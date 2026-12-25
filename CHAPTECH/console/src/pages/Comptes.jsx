@@ -10,6 +10,8 @@ const ROLES_OPTIONS = [
   { value: 'coordonnateur', label: 'Coordonnateur' },
   { value: 'conformite', label: 'Responsable Conformité' },
   { value: 'gestionnaire', label: 'Gestionnaire de Stock' },
+  { value: 'rh', label: 'Ressources Humaines (RH)' },
+  { value: 'comptable', label: 'Comptable / Finance' },
   { value: 'admin', label: 'Administrateur' },
 ];
 

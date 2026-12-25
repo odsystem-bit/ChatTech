@@ -11,13 +11,23 @@ class Entreprise extends Model
 
     protected $fillable = [
         'nom', 'etat_abonnement', 'fin_abonnement', 'limite_equipes',
-        'epi_obligatoire',
+        'epi_obligatoire', 'modules_actifs',
     ];
 
     protected $casts = [
         'fin_abonnement' => 'date',
         'epi_obligatoire' => 'boolean',
+        'modules_actifs' => 'array',
     ];
+
+    public function hasModule(string $module): bool
+    {
+        if ($module === 'raccordement') {
+            return true;
+        }
+        $mods = is_array($this->modules_actifs) ? $this->modules_actifs : [];
+        return !empty($mods[$module]);
+    }
 
     public function equipes()
     {

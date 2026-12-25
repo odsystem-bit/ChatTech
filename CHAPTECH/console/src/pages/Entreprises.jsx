@@ -36,6 +36,14 @@ export default function Entreprises() {
     }
   }
 
+  async function toggleModule(ent, modKey) {
+    const cur = Boolean(ent.modules_actifs?.[modKey]);
+    await api.patch(`/entreprises/${ent.id}/modules`, {
+      modules_actifs: { [modKey]: !cur },
+    });
+    entreprises.recharger();
+  }
+
   async function supprimer(ent) {
     if (!confirm(`Supprimer l'entreprise « ${ent.nom} » (soft delete) ?`)) return;
     await api.delete(`/entreprises/${ent.id}`);
@@ -97,6 +105,40 @@ export default function Entreprises() {
             { cle: 'comptes_count', label: 'Comptes', rendu: (e) => (
               <span className="font-mono text-slate-700">{e.comptes_count ?? 0}</span>
             )},
+            {
+              cle: 'modules_actifs',
+              label: 'Modules SaaS',
+              rendu: (e) => {
+                const mods = e.modules_actifs || {};
+                const items = [
+                  { k: 'rh', label: 'RH' },
+                  { k: 'comptabilite', label: 'Compta' },
+                  { k: 'reseau_ftth', label: 'Réseau FTTH' },
+                ];
+                return (
+                  <div className="flex flex-wrap gap-1">
+                    {items.map((m) => {
+                      const actif = Boolean(mods[m.k]);
+                      return (
+                        <button
+                          key={m.k}
+                          type="button"
+                          onClick={() => toggleModule(e, m.k)}
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold border transition-colors ${
+                            actif
+                              ? 'bg-[#142D4E] text-white border-[#142D4E]'
+                              : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100'
+                          }`}
+                          title={`Cliquer pour ${actif ? 'désactiver' : 'activer'} ${m.label}`}
+                        >
+                          {m.label} {actif ? 'ON' : 'OFF'}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              },
+            },
             {
               cle: 'actions', label: '',
               rendu: (e) => (

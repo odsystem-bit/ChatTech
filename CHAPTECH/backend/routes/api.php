@@ -190,6 +190,28 @@ Route::prefix('v1')->group(function () {
             Route::get('audit/sauvegarde', [AuditController::class, 'sauvegarde']);
         });
 
+        // Module Ressources Humaines (RH + Admin + Super Admin)
+        Route::prefix('rh')->middleware('role:super_admin,admin,rh')->group(function () {
+            Route::get('dashboard', [\App\Http\Controllers\Api\V1\RhController::class, 'dashboard']);
+            Route::post('dossiers', [\App\Http\Controllers\Api\V1\RhController::class, 'upsertDossier']);
+            Route::post('dossiers/{compteId}/document', [\App\Http\Controllers\Api\V1\RhController::class, 'uploadDocument']);
+            Route::post('paie', [\App\Http\Controllers\Api\V1\RhController::class, 'storePaie']);
+            Route::patch('paie/{id}', [\App\Http\Controllers\Api\V1\RhController::class, 'updatePaieStatut']);
+            Route::post('alertes-effectif', [\App\Http\Controllers\Api\V1\RhController::class, 'storeAlerteEffectif']);
+            Route::patch('alertes-effectif/{id}', [\App\Http\Controllers\Api\V1\RhController::class, 'updateAlerteEffectif']);
+        });
+
+        // Module Comptabilité & Finance (Comptable + Admin + Super Admin)
+        Route::prefix('compta')->middleware('role:super_admin,admin,comptable')->group(function () {
+            Route::get('dashboard', [\App\Http\Controllers\Api\V1\ComptaController::class, 'dashboard']);
+            Route::post('projets', [\App\Http\Controllers\Api\V1\ComptaController::class, 'storeProjet']);
+            Route::patch('projets/{id}', [\App\Http\Controllers\Api\V1\ComptaController::class, 'updateProjet']);
+            Route::post('pieces', [\App\Http\Controllers\Api\V1\ComptaController::class, 'storePiece']);
+            Route::delete('pieces/{id}', [\App\Http\Controllers\Api\V1\ComptaController::class, 'deletePiece']);
+            Route::post('obligations', [\App\Http\Controllers\Api\V1\ComptaController::class, 'storeObligation']);
+            Route::patch('obligations/{id}', [\App\Http\Controllers\Api\V1\ComptaController::class, 'updateObligation']);
+        });
+
         // Modèles de fiches personnalisables par entreprise (SaaS multi-entreprises)
         Route::get('fiches', [FichesController::class, 'index']);
         Route::middleware('role:admin,super_admin,coordonnateur')->group(function () {
@@ -217,6 +239,7 @@ Route::prefix('v1')->group(function () {
         Route::middleware('role:super_admin')->group(function () {
             Route::apiResource('entreprises', EntreprisesController::class)
                 ->only(['index', 'store', 'show', 'update', 'destroy']);
+            Route::patch('entreprises/{id}/modules', [EntreprisesController::class, 'updateModules']);
             Route::get('abonnements', [AbonnementsController::class, 'index']);
             Route::put('abonnements/{id}', [AbonnementsController::class, 'update']);
             Route::post('abonnements/confirmer-manuel', [AbonnementsController::class, 'confirmerPaiementManuel']);

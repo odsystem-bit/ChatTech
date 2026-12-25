@@ -142,4 +142,40 @@ class EntreprisesController extends Controller
 
         return response()->json(['statut' => 'supprime']);
     }
+
+    /**
+     * PATCH /api/v1/entreprises/{id}/modules
+     * Active ou désactive les modules SaaS (rh, comptabilite, reseau_ftth) pour une entreprise.
+     */
+    public function updateModules(Request $request, string $id)
+    {
+        $entreprise = Entreprise::findOrFail($id);
+        $data = $request->validate([
+            'modules_actifs' => 'required|array',
+            'modules_actifs.raccordement' => 'nullable|boolean',
+            'modules_actifs.rh' => 'nullable|boolean',
+            'modules_actifs.comptabilite' => 'nullable|boolean',
+            'modules_actifs.reseau_ftth' => 'nullable|boolean',
+        ]);
+
+        $current = is_array($entreprise->modules_actifs) ? $entreprise->modules_actifs : [];
+        $merged = array_merge([
+            'raccordement' => true,
+            'rh' => false,
+            'comptabilite' => false,
+            'reseau_ftth' => false,
+        ], $current, $data['modules_actifs']);
+
+        $entreprise->update(['modules_actifs' => $merged]);
+
+        AuditLog::ecrire('modules_entreprise_maj', 'entreprise', $entreprise->id, [
+            'nom' => $entreprise->nom,
+            'modules_actifs' => $merged,
+        ], $entreprise->id);
+
+        return response()->json([
+            'ok' => true,
+            'entreprise' => $entreprise->fresh(),
+        ]);
+    }
 }

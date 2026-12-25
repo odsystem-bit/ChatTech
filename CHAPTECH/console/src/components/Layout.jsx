@@ -66,7 +66,7 @@ const NAV_SECTIONS = [
       { vers: '/dossiers', label: 'Dossiers du jour', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'] },
       { vers: '/dispatching', label: 'Dispatching', roles: ['admin', 'superviseur', 'coordonnateur', 'super_admin'] },
       { vers: '/interventions', label: 'Interventions', roles: ['admin', 'gestionnaire', 'conformite', 'coordonnateur', 'superviseur', 'super_admin'] },
-      { vers: '/messagerie', label: 'ChatTech', roles: ['admin', 'coordonnateur', 'superviseur', 'gestionnaire', 'conformite', 'chef', 'technicien', 'super_admin'] },
+      { vers: '/messagerie', label: 'ChatTech', roles: ['admin', 'coordonnateur', 'superviseur', 'gestionnaire', 'conformite', 'rh', 'comptable', 'chef', 'technicien', 'super_admin'] },
     ],
   },
   {
@@ -84,6 +84,13 @@ const NAV_SECTIONS = [
     items: [
       { vers: '/stock', label: 'Stock & Équipes', roles: ['admin', 'gestionnaire', 'super_admin'] },
       { vers: '/articles', label: 'Catalogue Articles', roles: ['admin', 'gestionnaire', 'super_admin'] },
+    ],
+  },
+  {
+    titre: 'Gestion Entreprise',
+    items: [
+      { vers: '/rh', label: 'Ressources Humaines', roles: ['admin', 'rh', 'super_admin'], module: 'rh' },
+      { vers: '/comptabilite', label: 'Comptabilité & Finance', roles: ['admin', 'comptable', 'super_admin'], module: 'comptabilite' },
     ],
   },
   {
@@ -279,7 +286,11 @@ export default function Layout() {
     ? []
     : NAV_SECTIONS.map((sec) => ({
         ...sec,
-        items: sec.items.filter((item) => Array.isArray(item.roles) && item.roles.includes(compte.role)),
+        items: sec.items.filter((item) => {
+          if (!Array.isArray(item.roles) || !item.roles.includes(compte.role)) return false;
+          if (item.module && !enInspectionSuperAdmin && !compte.modules_actifs?.[item.module]) return false;
+          return true;
+        }),
       })).filter((sec) => sec.items.length > 0);
 
   async function seDeconnecter() {

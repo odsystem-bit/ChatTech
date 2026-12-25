@@ -11,7 +11,7 @@ class Compte extends TenantModel
 
     public const ROLES = [
         'super_admin', 'admin', 'coordonnateur', 'superviseur',
-        'gestionnaire', 'conformite', 'chef', 'technicien',
+        'gestionnaire', 'conformite', 'rh', 'comptable', 'chef', 'technicien',
     ];
 
     protected $fillable = [

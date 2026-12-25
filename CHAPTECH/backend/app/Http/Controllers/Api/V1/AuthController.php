@@ -151,6 +151,14 @@ class AuthController extends Controller
         AuditLog::ecrire('login', 'compte', $compte->id,
             ['appareil' => $request->header('User-Agent')], $compte->entreprise_id);
 
+        $ent = $compte->entreprise_id ? \App\Models\Entreprise::find($compte->entreprise_id) : null;
+        $modulesActifs = array_merge([
+            'raccordement' => true,
+            'rh' => false,
+            'comptabilite' => false,
+            'reseau_ftth' => false,
+        ], is_array($ent?->modules_actifs) ? $ent->modules_actifs : []);
+
         return response()->json([
             'token' => $plain,
             'compte' => [
@@ -161,6 +169,10 @@ class AuthController extends Controller
                 'entreprise_id' => $compte->entreprise_id,
                 'ville_id' => $compte->ville_id,
                 'equipe_id' => $compte->equipe_id,
+                'en_repos' => $compte->estEnReposAujourdHui(),
+                'repos_motif' => $compte->repos_motif,
+                'repos_fin' => $compte->repos_fin?->toDateString(),
+                'modules_actifs' => $modulesActifs,
             ],
         ]);
     }
