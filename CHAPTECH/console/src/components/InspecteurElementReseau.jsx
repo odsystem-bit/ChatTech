@@ -320,10 +320,10 @@ export default function InspecteurElementReseau({
         <div className="p-4 space-y-4">
           <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 flex items-center gap-4">
             {/* Élévation technique SVG du poteau */}
-            <svg viewBox="0 0 180 205" className="w-40 h-44 shrink-0">
+            <svg viewBox="0 0 210 205" className="w-44 h-44 shrink-0">
               {/* Sol */}
-              <line x1="15" y1="186" x2="165" y2="186" stroke="#64748B" strokeWidth="3" />
-              <rect x="15" y="186" width="150" height="12" fill="#E2E8F0" />
+              <line x1="15" y1="186" x2="175" y2="186" stroke="#64748B" strokeWidth="3" />
+              <rect x="15" y="186" width="160" height="12" fill="#E2E8F0" />
               {/* Fût du poteau */}
               <polygon
                 points={`83,${yFromMeter(hPot)} 97,${yFromMeter(hPot)} 101,186 79,186`}
@@ -332,24 +332,24 @@ export default function InspecteurElementReseau({
                 strokeWidth="1.5"
               />
               {/* Cote hauteur totale */}
-              <line x1="36" y1={yFromMeter(hPot)} x2="78" y2={yFromMeter(hPot)} stroke="#0F172A" strokeWidth="1" strokeDasharray="3 2" />
-              <text x="32" y={yFromMeter(hPot) + 4} textAnchor="end" fontSize="9.5" fontWeight="800" fill="#0F172A">{hPot}m</text>
+              <line x1="40" y1={yFromMeter(hPot)} x2="78" y2={yFromMeter(hPot)} stroke="#0F172A" strokeWidth="1" strokeDasharray="3 2" />
+              <text x="36" y={yFromMeter(hPot) + 4} textAnchor="end" fontSize="9.5" fontWeight="800" fill="#0F172A">{hPot}m</text>
 
               {/* Niveau Électrique */}
               {hElec > 0 && (
                 <g>
-                  <line x1="68" y1={yFromMeter(hElec)} x2="155" y2={yFromMeter(hElec)} stroke="#DC2626" strokeWidth="2" />
+                  <line x1="68" y1={yFromMeter(hElec)} x2="142" y2={yFromMeter(hElec)} stroke="#DC2626" strokeWidth="2" />
                   <circle cx="72" cy={yFromMeter(hElec)} r="3" fill="#DC2626" />
                   <circle cx="108" cy={yFromMeter(hElec)} r="3" fill="#DC2626" />
-                  <text x="158" y={yFromMeter(hElec) + 3} fontSize="8.5" fontWeight="800" fill="#DC2626">Élec {hElec}m</text>
+                  <text x="146" y={yFromMeter(hElec) + 3} fontSize="8.5" fontWeight="800" fill="#DC2626">Élec {hElec}m</text>
                 </g>
               )}
 
               {/* Niveau Télécom + Boîtier */}
               <g>
-                <line x1="65" y1={yFromMeter(hTel)} x2="145" y2={yFromMeter(hTel)} stroke="#0284C7" strokeWidth="2" />
+                <line x1="65" y1={yFromMeter(hTel)} x2="138" y2={yFromMeter(hTel)} stroke="#0284C7" strokeWidth="2" />
                 <rect x="98" y={yFromMeter(hTel) - 7} width="14" height="18" rx="2" fill="#142D4E" stroke="#38BDF8" strokeWidth="1.2" />
-                <text x="148" y={yFromMeter(hTel) + 3} fontSize="8.5" fontWeight="800" fill="#0284C7">Tél {hTel}m</text>
+                <text x="142" y={yFromMeter(hTel) + 3} fontSize="8.5" fontWeight="800" fill="#0284C7">Tél {hTel}m</text>
               </g>
             </svg>
 
