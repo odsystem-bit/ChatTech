@@ -56,15 +56,21 @@ class EntreprisesController extends Controller
                                     Rule::unique('comptes', 'identifiant')->withoutTrashed()],
             'admin_nom' => 'required|string|max:255',
             'admin_password' => 'required|string|min:4',
+            'modules_actifs' => 'sometimes|array',
         ]);
 
         return DB::transaction(function () use ($data) {
+            $mods = array_merge(
+                ['raccordement' => true, 'rh' => false, 'comptabilite' => false, 'reseau_ftth' => false],
+                $data['modules_actifs'] ?? []
+            );
             $entreprise = Entreprise::create([
                 'nom' => $data['nom'],
                 'etat_abonnement' => $data['etat_abonnement'] ?? 'essai',
                 'fin_abonnement' => $data['fin_abonnement'] ?? now()->addMonth(),
                 'limite_equipes' => $data['limite_equipes'] ?? 5,
                 'epi_obligatoire' => $data['epi_obligatoire'] ?? false,
+                'modules_actifs' => $mods,
             ]);
 
             $admin = Compte::withoutGlobalScopes()->create([

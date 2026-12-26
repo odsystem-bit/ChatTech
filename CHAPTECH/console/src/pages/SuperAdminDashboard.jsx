@@ -278,7 +278,9 @@ export default function SuperAdminDashboard() {
 
   async function toggleModuleEnt(ent, modKey) {
     try {
-      const cur = Boolean(ent.modules_actifs?.[modKey]);
+      const cur = modKey === 'raccordement'
+        ? ent.modules_actifs?.raccordement !== false
+        : Boolean(ent.modules_actifs?.[modKey]);
       await api.patch(`/entreprises/${ent.id}/modules`, {
         modules_actifs: { [modKey]: !cur },
       });
@@ -549,11 +551,14 @@ export default function SuperAdminDashboard() {
                         <p className="text-[11px] text-[#5F6368]">ID Organisation : #{ent.id}</p>
                         <div className="mt-1.5 flex flex-wrap gap-1">
                           {[
+                            { k: 'raccordement', label: 'Raccordement' },
+                            { k: 'reseau_ftth', label: 'GFO Réseau' },
                             { k: 'rh', label: 'RH' },
                             { k: 'comptabilite', label: 'Compta' },
-                            { k: 'reseau_ftth', label: 'Réseau FTTH' },
                           ].map((m) => {
-                            const actif = Boolean(ent.modules_actifs?.[m.k]);
+                            const actif = m.k === 'raccordement'
+                              ? ent.modules_actifs?.raccordement !== false
+                              : Boolean(ent.modules_actifs?.[m.k]);
                             return (
                               <button
                                 key={m.k}

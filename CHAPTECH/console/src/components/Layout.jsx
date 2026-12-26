@@ -60,31 +60,41 @@ const NAV_SUPER_ADMIN = [
 
 const NAV_SECTIONS = [
   {
-    titre: 'Opérations',
+    titre: 'Réseau GFO',
     items: [
-      { vers: '/supervision', label: 'Supervision', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'] },
-      { vers: '/dossiers', label: 'Dossiers du jour', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'] },
-      { vers: '/dispatching', label: 'Dispatching', roles: ['admin', 'superviseur', 'coordonnateur', 'super_admin'] },
-      { vers: '/interventions', label: 'Interventions', roles: ['admin', 'gestionnaire', 'conformite', 'coordonnateur', 'superviseur', 'super_admin'] },
+      { vers: '/reseau-ftth', label: 'Tableau de bord GFO', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
+    ],
+  },
+  {
+    titre: 'Opérations Raccordement',
+    items: [
+      { vers: '/supervision', label: 'Supervision', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'], module: 'raccordement' },
+      { vers: '/dossiers', label: 'Dossiers du jour', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'], module: 'raccordement' },
+      { vers: '/dispatching', label: 'Dispatching', roles: ['admin', 'superviseur', 'coordonnateur', 'super_admin'], module: 'raccordement' },
+      { vers: '/interventions', label: 'Interventions', roles: ['admin', 'gestionnaire', 'conformite', 'coordonnateur', 'superviseur', 'super_admin'], module: 'raccordement' },
+    ],
+  },
+  {
+    titre: 'Communication',
+    items: [
       { vers: '/messagerie', label: 'ChatTech', roles: ['admin', 'coordonnateur', 'superviseur', 'gestionnaire', 'conformite', 'rh', 'comptable', 'gfo', 'prestataire', 'logistique', 'moona', 'chef', 'technicien', 'super_admin'] },
     ],
   },
   {
-    titre: 'Réseau & Terrain',
+    titre: 'Terrain Raccordement',
     items: [
-      { vers: '/cartographie', label: 'Cartographie SIG', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'] },
-      { vers: '/reseau-ftth', label: 'Maintenance Réseau FTTH', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
-      { vers: '/fats', label: 'Référentiel FAT', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'] },
-      { vers: '/conformite', label: 'Poteaux & Conformité', roles: ['admin', 'conformite', 'coordonnateur', 'superviseur', 'super_admin'] },
-      { vers: '/epi', label: 'Contrôle EPI', roles: ['admin', 'conformite', 'coordonnateur', 'superviseur', 'super_admin'] },
-      { vers: '/fiches', label: 'Fiches techniques', roles: ['admin', 'coordonnateur', 'super_admin'] },
+      { vers: '/cartographie', label: 'Cartographie SIG', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'], module: 'raccordement' },
+      { vers: '/fats', label: 'Référentiel FAT', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'], module: 'raccordement' },
+      { vers: '/conformite', label: 'Poteaux & Conformité', roles: ['admin', 'conformite', 'coordonnateur', 'superviseur', 'super_admin'], module: 'raccordement' },
+      { vers: '/epi', label: 'Contrôle EPI', roles: ['admin', 'conformite', 'coordonnateur', 'superviseur', 'super_admin'], module: 'raccordement' },
+      { vers: '/fiches', label: 'Fiches techniques', roles: ['admin', 'coordonnateur', 'super_admin'], module: 'raccordement' },
     ],
   },
   {
     titre: 'Logistique & Matériel',
     items: [
-      { vers: '/stock', label: 'Stock & Équipes', roles: ['admin', 'gestionnaire', 'super_admin'] },
-      { vers: '/articles', label: 'Catalogue Articles', roles: ['admin', 'gestionnaire', 'super_admin'] },
+      { vers: '/stock', label: 'Stock & Équipes', roles: ['admin', 'gestionnaire', 'super_admin'], module: 'raccordement' },
+      { vers: '/articles', label: 'Catalogue Articles', roles: ['admin', 'gestionnaire', 'super_admin'], module: 'raccordement' },
     ],
   },
   {
@@ -97,9 +107,9 @@ const NAV_SECTIONS = [
   {
     titre: 'Administration',
     items: [
-      { vers: '/equipes', label: 'Équipes', roles: ['admin', 'coordonnateur', 'chef', 'super_admin'] },
-      { vers: '/villes', label: 'Villes & Dépôts', roles: ['admin', 'coordonnateur', 'super_admin'] },
-      { vers: '/comptes', label: 'Comptes d\'accès', roles: ['admin', 'coordonnateur', 'chef', 'super_admin'] },
+      { vers: '/equipes', label: 'Équipes', roles: ['admin', 'coordonnateur', 'chef', 'super_admin'], module: 'raccordement' },
+      { vers: '/villes', label: 'Villes & Dépôts', roles: ['admin', 'coordonnateur', 'super_admin'], module: 'raccordement' },
+      { vers: '/comptes', label: 'Comptes d\'accès', roles: ['admin', 'gfo', 'coordonnateur', 'chef', 'super_admin'] },
       { vers: '/audit', label: 'Journal système', roles: ['admin'] },
     ],
   },
@@ -136,8 +146,9 @@ export default function Layout() {
   useEffect(() => {
     if (!compte || !compte.role) return;
     let actif = true;
-    const estSupervision = ['admin', 'coordonnateur', 'superviseur', 'super_admin'].includes(compte.role);
-    const estLogistique = ['admin', 'gestionnaire', 'super_admin'].includes(compte.role);
+    const aRaccordement = compte.modules_actifs?.raccordement !== false;
+    const estSupervision = aRaccordement && ['admin', 'coordonnateur', 'superviseur', 'super_admin'].includes(compte.role);
+    const estLogistique = aRaccordement && ['admin', 'gestionnaire', 'super_admin'].includes(compte.role);
 
     async function verifierAlertes() {
       if (isPollingRef.current) return;
@@ -289,7 +300,11 @@ export default function Layout() {
         ...sec,
         items: sec.items.filter((item) => {
           if (!Array.isArray(item.roles) || !item.roles.includes(compte.role)) return false;
-          if (item.module && !enInspectionSuperAdmin && !compte.modules_actifs?.[item.module]) return false;
+          if (item.module === 'raccordement') {
+            if (!enInspectionSuperAdmin && compte.modules_actifs?.raccordement === false) return false;
+          } else if (item.module) {
+            if (!enInspectionSuperAdmin && !compte.modules_actifs?.[item.module]) return false;
+          }
           return true;
         }),
       })).filter((sec) => sec.items.length > 0);

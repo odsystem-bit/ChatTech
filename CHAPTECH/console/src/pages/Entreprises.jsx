@@ -8,7 +8,7 @@ export default function Entreprises() {
   const entreprises = useCharge(() => api.get('/entreprises'));
   const [form, setForm] = useState({
     nom: '', admin_identifiant: '', admin_nom: '', admin_password: '',
-    etat_abonnement: 'essai', limite_equipes: 5,
+    etat_abonnement: 'actif', limite_equipes: 10, profil_dashboard: 'raccordement',
   });
   const [erreur, setErreur] = useState(null);
   const [envoi, setEnvoi] = useState(false);
@@ -18,13 +18,19 @@ export default function Entreprises() {
     setErreur(null);
     setEnvoi(true);
     try {
+      const modulesActifs = form.profil_dashboard === 'gfo'
+        ? { raccordement: false, reseau_ftth: true, rh: false, comptabilite: false }
+        : form.profil_dashboard === 'mixte'
+          ? { raccordement: true, reseau_ftth: true, rh: false, comptabilite: false }
+          : { raccordement: true, reseau_ftth: false, rh: false, comptabilite: false };
       await api.post('/entreprises', {
         ...form,
         limite_equipes: Number(form.limite_equipes),
+        modules_actifs: modulesActifs,
       });
       setForm({
         nom: '', admin_identifiant: '', admin_nom: '', admin_password: '',
-        etat_abonnement: 'essai', limite_equipes: 5,
+        etat_abonnement: 'actif', limite_equipes: 10, profil_dashboard: 'raccordement',
       });
       entreprises.recharger();
     } catch (err) {
@@ -37,7 +43,9 @@ export default function Entreprises() {
   }
 
   async function toggleModule(ent, modKey) {
-    const cur = Boolean(ent.modules_actifs?.[modKey]);
+    const cur = modKey === 'raccordement'
+      ? ent.modules_actifs?.raccordement !== false
+      : Boolean(ent.modules_actifs?.[modKey]);
     await api.patch(`/entreprises/${ent.id}/modules`, {
       modules_actifs: { [modKey]: !cur },
     });
@@ -77,7 +85,13 @@ export default function Entreprises() {
         <Champ label="Admin · mot de passe *" type="password" required minLength={4}
           value={form.admin_password}
           onChange={(e) => setForm({ ...form, admin_password: e.target.value })} />
-        <div className="col-span-3 flex items-end pt-2">
+        <Select label="Tableau de bord *" value={form.profil_dashboard}
+          onChange={(e) => setForm({ ...form, profil_dashboard: e.target.value })}>
+          <option value="raccordement">Raccordement FTTH (Abonnés)</option>
+          <option value="gfo">GFO Maintenance Réseau (Détaché)</option>
+          <option value="mixte">Complet (Raccordement + Réseau GFO)</option>
+        </Select>
+        <div className="col-span-2 flex items-end pt-2">
           <Bouton type="submit" disabled={envoi}>Créer l'entreprise + administrateur</Bouton>
         </div>
         {erreur && <p className="col-span-3 text-sm font-medium text-rose-600">{erreur}</p>}
@@ -111,14 +125,17 @@ export default function Entreprises() {
               rendu: (e) => {
                 const mods = e.modules_actifs || {};
                 const items = [
+                  { k: 'raccordement', label: 'Raccordement' },
+                  { k: 'reseau_ftth', label: 'GFO Réseau' },
                   { k: 'rh', label: 'RH' },
                   { k: 'comptabilite', label: 'Compta' },
-                  { k: 'reseau_ftth', label: 'Réseau FTTH' },
                 ];
                 return (
                   <div className="flex flex-wrap gap-1">
                     {items.map((m) => {
-                      const actif = Boolean(mods[m.k]);
+                      const actif = m.k === 'raccordement'
+                        ? mods.raccordement !== false
+                        : Boolean(mods[m.k]);
                       return (
                         <button
                           key={m.k}

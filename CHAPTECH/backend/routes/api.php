@@ -254,7 +254,7 @@ Route::prefix('v1')->group(function () {
         Route::get('equipes', [EquipesController::class, 'index']);
         Route::get('comptes', [ComptesController::class, 'index']);
         Route::post('comptes/fcm-token', [ComptesController::class, 'enregistrerFcmToken']);
-        Route::middleware('role:admin,super_admin,coordonnateur,chef')->group(function () {
+        Route::middleware('role:admin,super_admin,gfo,coordonnateur,chef')->group(function () {
             Route::apiResource('equipes', EquipesController::class)
                 ->only(['store', 'update', 'destroy']);
             Route::apiResource('comptes', ComptesController::class)

@@ -60,6 +60,10 @@ const ACCUEIL = {
 function Accueil() {
   const { compte } = useAuth();
   const role = compte?.role;
+  const mods = compte?.modules_actifs || {};
+  if (role === 'admin' && mods.raccordement === false && mods.reseau_ftth) {
+    return <Navigate to="/reseau-ftth" replace />;
+  }
   const cible = (role && ACCUEIL[role]) ? ACCUEIL[role] : '/login';
   return <Navigate to={cible} replace />;
 }
@@ -118,7 +122,7 @@ export default function App() {
             <Protege roles={['admin', 'coordonnateur', 'super_admin']}><Villes /></Protege>
           } />
           <Route path="/comptes" element={
-            <Protege roles={['admin', 'coordonnateur', 'chef', 'super_admin']}><Comptes /></Protege>
+            <Protege roles={['admin', 'gfo', 'coordonnateur', 'chef', 'super_admin']}><Comptes /></Protege>
           } />
           <Route path="/equipes" element={
             <Protege roles={['admin', 'coordonnateur', 'chef', 'super_admin']}><Equipes /></Protege>
