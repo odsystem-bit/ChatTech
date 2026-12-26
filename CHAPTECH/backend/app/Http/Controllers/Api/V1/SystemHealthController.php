@@ -536,9 +536,19 @@ PROMPT;
             'compte_imite' => $admin->identifiant,
         ], $entreprise->id);
 
+        $modulesActifs = array_merge([
+            'raccordement' => true,
+            'rh' => false,
+            'comptabilite' => false,
+            'reseau_ftth' => false,
+        ], is_array($entreprise->modules_actifs) ? $entreprise->modules_actifs : []);
+
+        $comptePayload = $admin->load('entreprise:id,nom,etat_abonnement,fin_abonnement,limite_equipes,modules_actifs')->toArray();
+        $comptePayload['modules_actifs'] = $modulesActifs;
+
         return response()->json([
             'token' => $plain,
-            'compte' => $admin->load('entreprise:id,nom,etat_abonnement,fin_abonnement,limite_equipes'),
+            'compte' => $comptePayload,
         ]);
     }
 

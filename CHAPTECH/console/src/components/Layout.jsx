@@ -300,10 +300,11 @@ export default function Layout() {
         ...sec,
         items: sec.items.filter((item) => {
           if (!Array.isArray(item.roles) || !item.roles.includes(compte.role)) return false;
+          const mods = compte.modules_actifs || compte.entreprise?.modules_actifs || {};
           if (item.module === 'raccordement') {
-            if (!enInspectionSuperAdmin && compte.modules_actifs?.raccordement === false) return false;
+            if (mods.raccordement === false) return false;
           } else if (item.module) {
-            if (!enInspectionSuperAdmin && !compte.modules_actifs?.[item.module]) return false;
+            if (!mods[item.module]) return false;
           }
           return true;
         }),

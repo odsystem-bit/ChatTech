@@ -60,7 +60,18 @@ Route::prefix('v1')->group(function () {
     // Authentifié + tenant résolu + abonnement vérifié
     Route::middleware(['tenant', 'abonnement'])->group(function () {
         Route::post('auth/logout', [AuthController::class, 'logout']);
-        Route::get('auth/me', fn () => response()->json(\App\Support\Tenant\Tenant::compte()?->load(['equipe:id,nom', 'ville:id,nom,code'])));
+        Route::get('auth/me', function () {
+            $c = \App\Support\Tenant\Tenant::compte()?->load(['equipe:id,nom', 'ville:id,nom,code', 'entreprise:id,nom,modules_actifs']);
+            if (!$c) return response()->json(null);
+            $arr = $c->toArray();
+            $arr['modules_actifs'] = array_merge([
+                'raccordement' => true,
+                'rh' => false,
+                'comptabilite' => false,
+                'reseau_ftth' => false,
+            ], is_array($c->entreprise?->modules_actifs) ? $c->entreprise->modules_actifs : []);
+            return response()->json($arr);
+        });
 
         // Sync terrain §16 — le cœur
         Route::post('interventions/{id}/ops', [SyncController::class, 'ops'])->middleware('epi');

@@ -171,7 +171,9 @@ export default function SuperAdminDashboard() {
   async function ouvrirConsoleEntreprise(ent) {
     try {
       await impersonateEntreprise(ent.id);
-      navigate('/supervision', { replace: true });
+      const mods = ent.modules_actifs || {};
+      const cible = (mods.raccordement === false && mods.reseau_ftth) ? '/reseau-ftth' : '/supervision';
+      navigate(cible, { replace: true });
     } catch (err) {
       alert(err?.corps?.error || err?.message || 'Impossible d\'ouvrir la console de cette organisation.');
     }
@@ -181,9 +183,16 @@ export default function SuperAdminDashboard() {
     e.preventDefault();
     setCreationEnvoi(true);
     try {
+      const profil = creationForm.profil_dashboard || 'raccordement';
+      const modulesActifs = profil === 'gfo'
+        ? { raccordement: false, reseau_ftth: true, rh: false, comptabilite: false }
+        : profil === 'mixte'
+          ? { raccordement: true, reseau_ftth: true, rh: false, comptabilite: false }
+          : { raccordement: true, reseau_ftth: false, rh: false, comptabilite: false };
       await api.post('/entreprises', {
         ...creationForm,
         limite_equipes: Number(creationForm.limite_equipes),
+        modules_actifs: modulesActifs,
       });
       setModalCreation(false);
       setCreationForm({
@@ -193,6 +202,7 @@ export default function SuperAdminDashboard() {
         admin_identifiant: '',
         admin_nom: '',
         admin_password: '',
+        profil_dashboard: 'raccordement',
       });
       entreprises.recharger();
       sante.recharger();
@@ -995,6 +1005,14 @@ export default function SuperAdminDashboard() {
               <div>
                 <label className="block font-semibold text-[#3C4043] mb-1">Admin · Nom complet *</label>
                 <input required value={creationForm.admin_nom} onChange={(e) => setCreationForm({ ...creationForm, admin_nom: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-[#3C4043] mb-1">Type de tableau de bord *</label>
+                <select value={creationForm.profil_dashboard || 'raccordement'} onChange={(e) => setCreationForm({ ...creationForm, profil_dashboard: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]">
+                  <option value="raccordement">Raccordement FTTH (Abonnés)</option>
+                  <option value="gfo">GFO Maintenance Réseau (Détaché, sans raccordement)</option>
+                  <option value="mixte">Complet (Raccordement + Réseau GFO)</option>
+                </select>
               </div>
               <div className="sm:col-span-2">
                 <label className="block font-semibold text-[#3C4043] mb-1">Admin · Mot de passe initial *</label>
