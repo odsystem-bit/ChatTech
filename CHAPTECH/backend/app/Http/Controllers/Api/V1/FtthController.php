@@ -15,10 +15,24 @@ use App\Models\FtthZone;
 use App\Services\Ftth\FtthImportService;
 use App\Support\Tenant\Tenant;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class FtthController extends Controller
 {
+    private function ftthCacheVersion(): int
+    {
+        $entId = Tenant::entrepriseId() ?: 0;
+        return (int) Cache::get("ftth:ver:ent:{$entId}", 1);
+    }
+
+    private function bumpFtthCache(): void
+    {
+        $entId = Tenant::entrepriseId() ?: 0;
+        $key = "ftth:ver:ent:{$entId}";
+        $next = ((int) Cache::get($key, 1)) + 1;
+        Cache::forever($key, $next);
+    }
     public const COULEURS_FIBRES = [
         1 => ['nom' => 'Bleu', 'hex' => '#2563EB', 'texte' => '#FFFFFF'],
         2 => ['nom' => 'Orange', 'hex' => '#F97316', 'texte' => '#FFFFFF'],
@@ -50,117 +64,126 @@ class FtthController extends Controller
     public function dashboard(Request $request)
     {
         $compte = Tenant::compte();
-        $params = $this->getParametres();
+        $entId = Tenant::entrepriseId() ?: 0;
         $ville = trim((string) $request->query('ville_zone', ''));
+        $roleKey = $compte ? ($compte->role . ':' . $compte->id) : 'anon';
+        $ver = $this->ftthCacheVersion();
+        $cacheKey = "ftth:v{$ver}:ent:{$entId}:dash:" . md5("{$ville}|{$roleKey}");
 
-        $ticketsQuery = FtthTicketMaintenance::query()
-            ->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville));
-        if ($compte && $compte->role === 'prestataire') {
-            $ticketsQuery->where('prestataire_compte_id', $compte->id);
-        } elseif ($compte && $compte->role === 'technicien') {
-            $ticketsQuery->where('technicien_compte_id', $compte->id);
-        }
+        $payload = Cache::remember($cacheKey, 180, function () use ($compte, $ville) {
+            $params = $this->getParametres();
 
-        $cablesQ = FtthCable::query()->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville));
-        $eqQ = FtthEquipement::query()->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville));
-        $ziQ = FtthZone::where('type', 'zi')->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville));
-        $rtQ = FtthRoutingFibre::query()->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville));
+            $ticketsQuery = FtthTicketMaintenance::query()
+                ->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville));
+            if ($compte && $compte->role === 'prestataire') {
+                $ticketsQuery->where('prestataire_compte_id', $compte->id);
+            } elseif ($compte && $compte->role === 'technicien') {
+                $ticketsQuery->where('technicien_compte_id', $compte->id);
+            }
 
-        $stats = [
-            'cables' => (clone $cablesQ)->count(),
-            'spc' => (clone $eqQ)->where('type', 'spc')->count(),
-            'pbo' => (clone $eqQ)->whereIn('type', ['pbo', 'pbi'])->count(),
-            'poteaux' => (clone $eqQ)->where('type', 'poteau')->count(),
-            'zi' => $ziQ->count(),
-            'routing_lignes' => $rtQ->count(),
-            'joints' => FtthJoint::count(),
-            'tickets_ouverts' => (clone $ticketsQuery)->whereIn('statut', ['ouvert', 'assigne', 'en_route', 'sur_place', 'diagnostique'])->count(),
-            'tickets_repares' => (clone $ticketsQuery)->where('statut', 'repare')->count(),
-            'tickets_clotures' => (clone $ticketsQuery)->where('statut', 'cloture')->count(),
-            'tickets_sous_garantie' => (clone $ticketsQuery)->where('est_sous_garantie', true)->whereNotIn('statut', ['cloture', 'rejete'])->count(),
-        ];
+            $cablesQ = FtthCable::query()->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville));
+            $eqQ = FtthEquipement::query()->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville));
+            $ziQ = FtthZone::where('type', 'zi')->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville));
+            $rtQ = FtthRoutingFibre::query()->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville));
 
-        $avancementCables = (clone $cablesQ)
-            ->selectRaw('statut, COUNT(*) as total, ROUND(SUM(longueur_m), 1) as longueur_totale_m')
-            ->groupBy('statut')
-            ->get();
+            $stats = [
+                'cables' => (clone $cablesQ)->count(),
+                'spc' => (clone $eqQ)->where('type', 'spc')->count(),
+                'pbo' => (clone $eqQ)->whereIn('type', ['pbo', 'pbi'])->count(),
+                'poteaux' => (clone $eqQ)->where('type', 'poteau')->count(),
+                'zi' => $ziQ->count(),
+                'routing_lignes' => $rtQ->count(),
+                'joints' => FtthJoint::count(),
+                'tickets_ouverts' => (clone $ticketsQuery)->whereIn('statut', ['ouvert', 'assigne', 'en_route', 'sur_place', 'diagnostique'])->count(),
+                'tickets_repares' => (clone $ticketsQuery)->where('statut', 'repare')->count(),
+                'tickets_clotures' => (clone $ticketsQuery)->where('statut', 'cloture')->count(),
+                'tickets_sous_garantie' => (clone $ticketsQuery)->where('est_sous_garantie', true)->whereNotIn('statut', ['cloture', 'rejete'])->count(),
+            ];
 
-        $perfPrestataires = (clone $ticketsQuery)
-            ->whereNotNull('prestataire_compte_id')
-            ->selectRaw("prestataire_compte_id, COUNT(*) as total_tickets, SUM(CASE WHEN statut = 'cloture' THEN 1 ELSE 0 END) as clotures, SUM(CASE WHEN est_sous_garantie = 1 THEN 1 ELSE 0 END) as reprises_garantie")
-            ->groupBy('prestataire_compte_id')
-            ->get();
+            $avancementCables = (clone $cablesQ)
+                ->selectRaw('statut, COUNT(*) as total, ROUND(SUM(longueur_m), 1) as longueur_totale_m')
+                ->groupBy('statut')
+                ->get();
 
-        $villesZones = collect()
-            ->merge(FtthZone::whereNotNull('ville_zone')->distinct()->pluck('ville_zone'))
-            ->merge(FtthCable::whereNotNull('ville_zone')->distinct()->pluck('ville_zone'))
-            ->merge(FtthEquipement::whereNotNull('ville_zone')->distinct()->pluck('ville_zone'))
-            ->filter()
-            ->unique()
-            ->sort()
-            ->values();
+            $perfPrestataires = (clone $ticketsQuery)
+                ->whereNotNull('prestataire_compte_id')
+                ->selectRaw("prestataire_compte_id, COUNT(*) as total_tickets, SUM(CASE WHEN statut = 'cloture' THEN 1 ELSE 0 END) as clotures, SUM(CASE WHEN est_sous_garantie = 1 THEN 1 ELSE 0 END) as reprises_garantie")
+                ->groupBy('prestataire_compte_id')
+                ->get();
 
-        $alertesMultiJoints = (clone $cablesQ)->where('nb_joints', '>=', $params->seuil_alerte_joints)
-            ->orderByDesc('nb_joints')
-            ->limit(30)
-            ->get(['id', 'code_cable', 'ville_zone', 'sro_code', 'trunk', 'capacite', 'longueur_m', 'nb_joints', 'nb_pannes', 'statut']);
+            $villesZones = collect()
+                ->merge(FtthZone::whereNotNull('ville_zone')->distinct()->pluck('ville_zone'))
+                ->merge(FtthCable::whereNotNull('ville_zone')->distinct()->pluck('ville_zone'))
+                ->merge(FtthEquipement::whereNotNull('ville_zone')->distinct()->pluck('ville_zone'))
+                ->filter()
+                ->unique()
+                ->sort()
+                ->values();
 
-        $alertesPannesCables = (clone $cablesQ)->where('nb_pannes', '>=', $params->seuil_alerte_pannes)
-            ->orderByDesc('nb_pannes')
-            ->limit(20)
-            ->get(['id', 'code_cable', 'ville_zone', 'sro_code', 'trunk', 'nb_pannes', 'nb_joints']);
+            $alertesMultiJoints = (clone $cablesQ)->where('nb_joints', '>=', $params->seuil_alerte_joints)
+                ->orderByDesc('nb_joints')
+                ->limit(30)
+                ->get(['id', 'code_cable', 'ville_zone', 'sro_code', 'trunk', 'capacite', 'longueur_m', 'nb_joints', 'nb_pannes', 'statut']);
 
-        $alertesPannesEquipements = (clone $eqQ)->where('nb_pannes', '>=', $params->seuil_alerte_pannes)
-            ->orderByDesc('nb_pannes')
-            ->limit(20)
-            ->get(['id', 'type', 'code', 'ville_zone', 'sro_code', 'nb_pannes', 'pole_id']);
+            $alertesPannesCables = (clone $cablesQ)->where('nb_pannes', '>=', $params->seuil_alerte_pannes)
+                ->orderByDesc('nb_pannes')
+                ->limit(20)
+                ->get(['id', 'code_cable', 'ville_zone', 'sro_code', 'trunk', 'nb_pannes', 'nb_joints']);
 
-        $pboSatures = (clone $eqQ)->whereIn('type', ['pbo', 'pbi'])
-            ->whereColumn('ports_utilises', '>=', 'ports_total')
-            ->where('ports_total', '>', 0)
-            ->limit(30)
-            ->get(['id', 'code', 'ville_zone', 'sro_code', 'cable_code', 'ports_utilises', 'ports_total', 'zi_code', 'latitude', 'longitude']);
+            $alertesPannesEquipements = (clone $eqQ)->where('nb_pannes', '>=', $params->seuil_alerte_pannes)
+                ->orderByDesc('nb_pannes')
+                ->limit(20)
+                ->get(['id', 'type', 'code', 'ville_zone', 'sro_code', 'nb_pannes', 'pole_id']);
 
-        $sros = collect()
-            ->merge((clone $cablesQ)->whereNotNull('sro_code')->distinct()->pluck('sro_code'))
-            ->merge((clone $eqQ)->whereNotNull('sro_code')->distinct()->pluck('sro_code'))
-            ->merge($rtQ->whereNotNull('sro_code')->distinct()->pluck('sro_code'))
-            ->filter()
-            ->unique()
-            ->sort()
-            ->values();
+            $pboSatures = (clone $eqQ)->whereIn('type', ['pbo', 'pbi'])
+                ->whereColumn('ports_utilises', '>=', 'ports_total')
+                ->where('ports_total', '>', 0)
+                ->limit(30)
+                ->get(['id', 'code', 'ville_zone', 'sro_code', 'cable_code', 'ports_utilises', 'ports_total', 'zi_code', 'latitude', 'longitude']);
 
-        $prestataires = Compte::where('role', 'prestataire')
-            ->where('actif', true)
-            ->orderBy('nom')
-            ->get(['id', 'identifiant', 'nom', 'role']);
+            $sros = collect()
+                ->merge((clone $cablesQ)->whereNotNull('sro_code')->distinct()->pluck('sro_code'))
+                ->merge((clone $eqQ)->whereNotNull('sro_code')->distinct()->pluck('sro_code'))
+                ->merge($rtQ->whereNotNull('sro_code')->distinct()->pluck('sro_code'))
+                ->filter()
+                ->unique()
+                ->sort()
+                ->values();
 
-        $techniciens = Compte::whereIn('role', ['technicien', 'chef'])
-            ->where('actif', true)
-            ->when($compte && $compte->role === 'prestataire', fn ($q) => $q->where('prestataire_compte_id', $compte->id))
-            ->orderBy('nom')
-            ->get(['id', 'identifiant', 'nom', 'role', 'prestataire_compte_id', 'equipe_id']);
+            $prestataires = Compte::where('role', 'prestataire')
+                ->where('actif', true)
+                ->orderBy('nom')
+                ->get(['id', 'identifiant', 'nom', 'role']);
 
-        return response()->json([
-            'entreprise_id' => Tenant::entrepriseId(),
-            'parametres' => $params,
-            'stats' => $stats,
-            'villes_zones' => $villesZones,
-            'sros' => $sros,
-            'prestataires' => $prestataires,
-            'techniciens' => $techniciens,
-            'direction' => [
-                'avancement_cables' => $avancementCables,
-                'performance_prestataires' => $perfPrestataires,
-            ],
-            'alertes' => [
-                'multi_joints' => $alertesMultiJoints,
-                'pannes_cables' => $alertesPannesCables,
-                'pannes_equipements' => $alertesPannesEquipements,
-                'pbo_satures' => $pboSatures,
-            ],
-            'couleurs_fibres' => self::COULEURS_FIBRES,
-        ]);
+            $techniciens = Compte::whereIn('role', ['technicien', 'chef'])
+                ->where('actif', true)
+                ->when($compte && $compte->role === 'prestataire', fn ($q) => $q->where('prestataire_compte_id', $compte->id))
+                ->orderBy('nom')
+                ->get(['id', 'identifiant', 'nom', 'role', 'prestataire_compte_id', 'equipe_id']);
+
+            return [
+                'entreprise_id' => Tenant::entrepriseId(),
+                'parametres' => $params,
+                'stats' => $stats,
+                'villes_zones' => $villesZones,
+                'sros' => $sros,
+                'prestataires' => $prestataires,
+                'techniciens' => $techniciens,
+                'direction' => [
+                    'avancement_cables' => $avancementCables,
+                    'performance_prestataires' => $perfPrestataires,
+                ],
+                'alertes' => [
+                    'multi_joints' => $alertesMultiJoints,
+                    'pannes_cables' => $alertesPannesCables,
+                    'pannes_equipements' => $alertesPannesEquipements,
+                    'pbo_satures' => $pboSatures,
+                ],
+                'couleurs_fibres' => self::COULEURS_FIBRES,
+            ];
+        });
+
+        return response()->json($payload);
     }
 
     public function updateParametres(Request $request)
@@ -184,76 +207,84 @@ class FtthController extends Controller
         $avecPoteaux = $request->boolean('avec_poteaux', false);
         $avecZi = $request->boolean('avec_zi', false);
 
-        $cables = FtthCable::query()
-            ->when($ville !== '', fn ($qr) => $qr->where('ville_zone', $ville))
-            ->when($sro !== '', fn ($qr) => $qr->where('sro_code', $sro))
-            ->when($q !== '', fn ($qr) => $qr->where('code_cable', 'like', "%{$q}%"))
-            ->limit(1500)
-            ->get();
+        $entId = Tenant::entrepriseId() ?: 0;
+        $ver = $this->ftthCacheVersion();
+        $cacheKey = "ftth:v{$ver}:ent:{$entId}:carte:" . md5("{$ville}|{$sro}|{$q}|" . ($avecPoteaux ? '1' : '0') . '|' . ($avecZi ? '1' : '0'));
 
-        $equipements = FtthEquipement::query()
-            ->whereIn('type', ['spc', 'pbo', 'pbi', 'point_difficulte', 'croix'])
-            ->when($ville !== '', fn ($qr) => $qr->where('ville_zone', $ville))
-            ->when($sro !== '', fn ($qr) => $qr->where('sro_code', $sro))
-            ->when($q !== '', fn ($qr) => $qr->where(function ($sub) use ($q) {
-                $sub->where('code', 'like', "%{$q}%")
-                    ->orWhere('pole_id', 'like', "%{$q}%")
-                    ->orWhere('cable_code', 'like', "%{$q}%");
-            }))
-            ->limit(2500)
-            ->get();
-
-        $poteaux = [];
-        if ($avecPoteaux) {
-            $ptQuery = FtthEquipement::where('type', 'poteau')
+        $payload = Cache::remember($cacheKey, 240, function () use ($ville, $sro, $q, $avecPoteaux, $avecZi) {
+            $cables = FtthCable::query()
                 ->when($ville !== '', fn ($qr) => $qr->where('ville_zone', $ville))
-                ->when($q !== '', fn ($qr) => $qr->where('code', 'like', "%{$q}%"))
-                ->whereNotNull('latitude')
-                ->whereNotNull('longitude');
+                ->when($sro !== '', fn ($qr) => $qr->where('sro_code', $sro))
+                ->when($q !== '', fn ($qr) => $qr->where('code_cable', 'like', "%{$q}%"))
+                ->limit(1500)
+                ->get(['id', 'ville_zone', 'code_cable', 'sro_code', 'trunk', 'fonction', 'capacite', 'longueur_m', 'marqueur_debut', 'marqueur_fin', 'statut', 'nb_joints', 'nb_pannes', 'geometrie_json']);
 
-            $eqCoords = $equipements->filter(fn ($e) => !empty($e->latitude) && !empty($e->longitude));
-            if ($q === '' && $eqCoords->isNotEmpty()) {
-                $minLat = (float) $eqCoords->min('latitude') - 0.004;
-                $maxLat = (float) $eqCoords->max('latitude') + 0.004;
-                $minLng = (float) $eqCoords->min('longitude') - 0.004;
-                $maxLng = (float) $eqCoords->max('longitude') + 0.004;
-                $ptQuery->whereBetween('latitude', [$minLat, $maxLat])
-                    ->whereBetween('longitude', [$minLng, $maxLng]);
+            $equipements = FtthEquipement::query()
+                ->whereIn('type', ['spc', 'pbo', 'pbi', 'point_difficulte', 'croix'])
+                ->when($ville !== '', fn ($qr) => $qr->where('ville_zone', $ville))
+                ->when($sro !== '', fn ($qr) => $qr->where('sro_code', $sro))
+                ->when($q !== '', fn ($qr) => $qr->where(function ($sub) use ($q) {
+                    $sub->where('code', 'like', "%{$q}%")
+                        ->orWhere('pole_id', 'like', "%{$q}%")
+                        ->orWhere('cable_code', 'like', "%{$q}%");
+                }))
+                ->limit(2500)
+                ->get(['id', 'ville_zone', 'type', 'code', 'sro_code', 'trunk', 'capacite', 'ports_total', 'ports_utilises', 'cable_code', 'fibre_range', 'pole_id', 'zi_code', 'latitude', 'longitude', 'statut', 'nb_pannes', 'rot_image_path']);
+
+            $poteaux = [];
+            if ($avecPoteaux) {
+                $ptQuery = FtthEquipement::where('type', 'poteau')
+                    ->when($ville !== '', fn ($qr) => $qr->where('ville_zone', $ville))
+                    ->when($q !== '', fn ($qr) => $qr->where('code', 'like', "%{$q}%"))
+                    ->whereNotNull('latitude')
+                    ->whereNotNull('longitude');
+
+                $eqCoords = $equipements->filter(fn ($e) => !empty($e->latitude) && !empty($e->longitude));
+                if ($q === '' && $eqCoords->isNotEmpty()) {
+                    $minLat = (float) $eqCoords->min('latitude') - 0.004;
+                    $maxLat = (float) $eqCoords->max('latitude') + 0.004;
+                    $minLng = (float) $eqCoords->min('longitude') - 0.004;
+                    $maxLng = (float) $eqCoords->max('longitude') + 0.004;
+                    $ptQuery->whereBetween('latitude', [$minLat, $maxLat])
+                        ->whereBetween('longitude', [$minLng, $maxLng]);
+                }
+
+                $poteaux = $ptQuery
+                    ->limit(1500)
+                    ->get(['id', 'type', 'code', 'ville_zone', 'pole_id', 'latitude', 'longitude', 'statut', 'attributes_json']);
             }
 
-            $poteaux = $ptQuery
-                ->limit(1500)
-                ->get(['id', 'type', 'code', 'ville_zone', 'pole_id', 'latitude', 'longitude', 'statut', 'attributes_json']);
-        }
+            $zis = $avecZi
+                ? FtthZone::where('type', 'zi')
+                    ->when($ville !== '', fn ($qr) => $qr->where('ville_zone', $ville))
+                    ->when($sro !== '', fn ($qr) => $qr->where('parent_code', $sro))
+                    ->limit(400)
+                    ->get(['id', 'code', 'parent_code', 'nb_el_zone', 'valide', 'geometrie_json'])
+                : [];
 
-        $zis = $avecZi
-            ? FtthZone::where('type', 'zi')
-                ->when($ville !== '', fn ($qr) => $qr->where('ville_zone', $ville))
-                ->when($sro !== '', fn ($qr) => $qr->where('parent_code', $sro))
+            $joints = FtthJoint::with('prestataire:id,nom')
+                ->orderByDesc('pose_le')
                 ->limit(400)
-                ->get()
-            : [];
+                ->get();
 
-        $joints = FtthJoint::with('prestataire:id,nom')
-            ->orderByDesc('pose_le')
-            ->limit(400)
-            ->get();
+            $ticketsActifs = FtthTicketMaintenance::with(['prestataire:id,nom', 'technicien:id,nom'])
+                ->whereNotIn('statut', ['cloture', 'rejete'])
+                ->when($sro !== '', fn ($qr) => $qr->where('sro_code', $sro))
+                ->orderByDesc('created_at')
+                ->limit(200)
+                ->get(['id', 'reference', 'sro_code', 'element_type', 'element_code', 'statut', 'priorite', 'latitude', 'longitude', 'prestataire_compte_id', 'technicien_compte_id']);
 
-        $ticketsActifs = FtthTicketMaintenance::with(['prestataire:id,nom', 'technicien:id,nom'])
-            ->whereNotIn('statut', ['cloture', 'rejete'])
-            ->when($sro !== '', fn ($qr) => $qr->where('sro_code', $sro))
-            ->orderByDesc('created_at')
-            ->limit(200)
-            ->get();
+            return [
+                'cables' => $cables,
+                'equipements' => $equipements,
+                'poteaux' => $poteaux,
+                'zis' => $zis,
+                'joints' => $joints,
+                'tickets_actifs' => $ticketsActifs,
+            ];
+        });
 
-        return response()->json([
-            'cables' => $cables,
-            'equipements' => $equipements,
-            'poteaux' => $poteaux,
-            'zis' => $zis,
-            'joints' => $joints,
-            'tickets_actifs' => $ticketsActifs,
-        ]);
+        return response()->json($payload);
     }
 
     public function planBoite(string $code)
@@ -309,6 +340,7 @@ class FtthController extends Controller
             'entreprise_id' => Tenant::entrepriseId(),
             'source' => 'console',
         ]));
+        $this->bumpFtthCache();
 
         return response()->json($row, 201);
     }
@@ -348,6 +380,8 @@ class FtthController extends Controller
             ])
         );
 
+        $this->bumpFtthCache();
+
         return response()->json($eq, 201);
     }
 
@@ -371,6 +405,7 @@ class FtthController extends Controller
         ]);
         $eq->update($data);
         $eq->refresh();
+        $this->bumpFtthCache();
 
         // Contrôle Zone d'Influence (ZI) si déplacement GPS d'un PBO/PBI
         $horsZi = null;
@@ -439,6 +474,8 @@ class FtthController extends Controller
                 'created_by_compte_id' => Tenant::compte()?->id,
             ])
         );
+
+        $this->bumpFtthCache();
 
         return response()->json($cable, 201);
     }
@@ -605,6 +642,8 @@ class FtthController extends Controller
             'garantie_jours' => $params->garantie_jours_defaut,
         ]);
 
+        $this->bumpFtthCache();
+
         return response()->json($ticket->load(['prestataire:id,nom', 'technicien:id,nom']), 201);
     }
 
@@ -730,6 +769,8 @@ class FtthController extends Controller
             );
         }
 
+        $this->bumpFtthCache();
+
         return response()->json($ticket->fresh()->load(['prestataire:id,nom', 'technicien:id,nom']));
     }
 
@@ -815,6 +856,8 @@ class FtthController extends Controller
             $cable->refresh();
         }
 
+        $this->bumpFtthCache();
+
         return response()->json([
             'joint' => $joint,
             'cable_nb_joints' => $cable?->nb_joints ?? $num,
@@ -899,6 +942,7 @@ class FtthController extends Controller
                 'source' => 'console',
             ]
         );
+        $this->bumpFtthCache();
         return response()->json($zone, 201);
     }
 
@@ -939,6 +983,7 @@ class FtthController extends Controller
         }
         FtthRoutingFibre::where('objet_nom', trim($data['objet_nom']))->delete();
         DB::table('ftth_routing_fibres')->insert($batch);
+        $this->bumpFtthCache();
         return response()->json(['message' => "{$capa} fibres générées automatiquement pour {$data['objet_nom']}."], 201);
     }
 
@@ -997,6 +1042,7 @@ class FtthController extends Controller
             ])
         );
 
+        $this->bumpFtthCache();
         return response()->json($zone, 201);
     }
 

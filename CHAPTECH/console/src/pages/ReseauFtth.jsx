@@ -142,7 +142,17 @@ export default function ReseauFtth() {
   const layerGroupRef = useRef(null);
   const drawGroupRef = useRef(null);
   const lastFitKeyRef = useRef('');
+  const dashSeqRef = useRef(0);
+  const carteSeqRef = useRef(0);
+  const dashCacheRef = useRef(new Map());
+  const carteCacheRef = useRef(new Map());
+  const prefetchedRef = useRef(false);
   const studioStateRef = useRef({ studioActif: false, studioOutil: '', villeFiltre: '', sroFiltre: '', studioCapa: 48, studioCode: '' });
+
+  function viderCacheLocal() {
+    dashCacheRef.current.clear();
+    carteCacheRef.current.clear();
+  }
 
   studioStateRef.current = { studioActif, studioOutil, villeFiltre, sroFiltre, studioCapa, studioCode };
 
@@ -198,8 +208,9 @@ export default function ReseauFtth() {
         setMessage(`${prefix} "${codeAuto}" posé directement sur la carte.`);
       }
       setStudioCode('');
-      chargerTout(st.villeFiltre);
-      chargerCarte();
+      viderCacheLocal();
+      chargerTout(st.villeFiltre, true);
+      chargerCarte(true);
     } catch (err) {
       setErreur(err.message);
     } finally {
@@ -252,8 +263,9 @@ export default function ReseauFtth() {
       }
       setStudioPoints([]);
       setStudioCode('');
-      chargerTout(villeFiltre);
-      chargerCarte();
+      viderCacheLocal();
+      chargerTout(villeFiltre, true);
+      chargerCarte(true);
     } catch (err) {
       setErreur(err.message);
     } finally {
@@ -408,9 +420,22 @@ export default function ReseauFtth() {
     setModalTicket(true);
   }
 
-  async function chargerTout(villeOverride) {
+  async function chargerTout(villeOverride, forceFresh = false) {
     const v = villeOverride !== undefined ? villeOverride : villeFiltre;
-    setCharge(true);
+    const seq = ++dashSeqRef.current;
+    const cacheKey = v || '__ALL__';
+
+    // Affichage instantané (0ms) depuis le cache mémoire si disponible
+    const cached = !forceFresh ? dashCacheRef.current.get(cacheKey) : null;
+    if (cached) {
+      setDash(cached.d);
+      setTickets(cached.t);
+      setStockTampon(cached.st);
+      setCharge(false);
+    } else {
+      setCharge(true);
+    }
+
     setErreur(null);
     try {
       const qv = v ? `?ville_zone=${encodeURIComponent(v)}` : '';
@@ -419,6 +444,13 @@ export default function ReseauFtth() {
         api.get('/ftth/tickets'),
         api.get('/ftth/stock-tampon'),
       ]);
+      // Anti-décalage : ignorer toute réponse obsolète arrivée après un changement de ville
+      if (seq !== dashSeqRef.current) return;
+
+      const tArr = Array.isArray(t) ? t : [];
+      const stObj = st || { periode_mois: new Date().toISOString().slice(0, 7), lignes: [] };
+      dashCacheRef.current.set(cacheKey, { d, t: tArr, st: stObj, at: Date.now() });
+
       setDash(d);
       if (d?.parametres) {
         setFormParams({
@@ -428,16 +460,46 @@ export default function ReseauFtth() {
           mode_materiel_defaut: d.parametres.mode_materiel_defaut ?? 'stock_tampon',
         });
       }
-      setTickets(Array.isArray(t) ? t : []);
-      setStockTampon(st || { periode_mois: new Date().toISOString().slice(0, 7), lignes: [] });
+      setTickets(tArr);
+      setStockTampon(stObj);
+
+      // Préchargement silencieux des autres villes en arrière-plan (bascule 0ms garantie)
+      if (!prefetchedRef.current && Array.isArray(d?.villes_zones) && d.villes_zones.length > 0) {
+        prefetchedRef.current = true;
+        setTimeout(() => {
+          d.villes_zones.slice(0, 3).forEach(async (vz) => {
+            const pKey = `${vz}|||0|0`;
+            if (!carteCacheRef.current.has(pKey)) {
+              try {
+                const [dv, cv] = await Promise.all([
+                  api.get(`/ftth/dashboard?ville_zone=${encodeURIComponent(vz)}`),
+                  api.get(`/ftth/carte?ville_zone=${encodeURIComponent(vz)}`),
+                ]);
+                dashCacheRef.current.set(vz, { d: dv, t: tArr, st: stObj, at: Date.now() });
+                carteCacheRef.current.set(pKey, cv);
+              } catch {}
+            }
+          });
+        }, 1200);
+      }
     } catch (e) {
-      setErreur(e.message || 'Impossible de charger le module Réseau FTTH.');
+      if (seq === dashSeqRef.current) {
+        setErreur(e.message || 'Impossible de charger le module Réseau FTTH.');
+      }
     } finally {
-      setCharge(false);
+      if (seq === dashSeqRef.current) setCharge(false);
     }
   }
 
-  async function chargerCarte() {
+  async function chargerCarte(forceFresh = false) {
+    const seq = ++carteSeqRef.current;
+    const cKey = `${villeFiltre}|${sroFiltre}|${recherche}|${avecPoteaux ? '1' : '0'}|${avecZi ? '1' : '0'}`;
+
+    const cached = !forceFresh ? carteCacheRef.current.get(cKey) : null;
+    if (cached) {
+      setCarteData(cached);
+    }
+
     try {
       const params = new URLSearchParams();
       if (villeFiltre) params.set('ville_zone', villeFiltre);
@@ -446,9 +508,13 @@ export default function ReseauFtth() {
       if (avecPoteaux) params.set('avec_poteaux', '1');
       if (avecZi) params.set('avec_zi', '1');
       const res = await api.get(`/ftth/carte?${params.toString()}`);
-      setCarteData(res || { cables: [], equipements: [], poteaux: [], zis: [], joints: [], tickets_actifs: [] });
+      // Anti-décalage : ignorer toute réponse obsolète
+      if (seq !== carteSeqRef.current) return;
+      const clean = res || { cables: [], equipements: [], poteaux: [], zis: [], joints: [], tickets_actifs: [] };
+      carteCacheRef.current.set(cKey, clean);
+      setCarteData(clean);
     } catch (e) {
-      setErreur(e.message);
+      if (seq === carteSeqRef.current) setErreur(e.message);
     }
   }
 
@@ -761,8 +827,9 @@ export default function ReseauFtth() {
       });
       setModalTicket(false);
       setMessage('Ticket de maintenance créé avec succès.');
-      chargerTout();
-      chargerCarte();
+      viderCacheLocal();
+      chargerTout(undefined, true);
+      chargerCarte(true);
     } catch (err) {
       setErreur(err.message);
     }
@@ -796,8 +863,9 @@ export default function ReseauFtth() {
           ? `Joint posé (${res.cable_nb_joints} joints sur ce câble). ALERTE : remplacement de portion recommandé.`
           : `Joint enregistré (${res.cable_nb_joints} joint(s) sur ce câble).`
       );
-      chargerTout();
-      chargerCarte();
+      viderCacheLocal();
+      chargerTout(undefined, true);
+      chargerCarte(true);
     } catch (err) {
       setErreur(err.message);
     }
@@ -837,8 +905,9 @@ export default function ReseauFtth() {
       }
       setModalElement(false);
       setMessage('Élément réseau ajouté et visible immédiatement.');
-      chargerTout();
-      chargerCarte();
+      viderCacheLocal();
+      chargerTout(undefined, true);
+      chargerCarte(true);
     } catch (err) {
       setErreur(err.message);
     }
@@ -904,8 +973,9 @@ export default function ReseauFtth() {
         const s = res.stats || {};
         setMessage(`Table de routage importée : ${s.lignes_importees || 0} liaisons optiques (${(s.onglets_traites || []).join(', ')}).`);
       }
-      chargerTout();
-      chargerCarte();
+      viderCacheLocal();
+      chargerTout(undefined, true);
+      chargerCarte(true);
     } catch (err) {
       setErreur(err.message || 'Erreur lors de l\'import.');
     } finally {
