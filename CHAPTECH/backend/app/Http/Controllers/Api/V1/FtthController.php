@@ -223,7 +223,7 @@ class FtthController extends Controller
 
             $poteaux = $ptQuery
                 ->limit(1500)
-                ->get(['id', 'code', 'ville_zone', 'pole_id', 'latitude', 'longitude', 'statut', 'attributes_json']);
+                ->get(['id', 'type', 'code', 'ville_zone', 'pole_id', 'latitude', 'longitude', 'statut', 'attributes_json']);
         }
 
         $zis = $avecZi

@@ -294,11 +294,10 @@ export default function ReseauFtth() {
   }
 
   useEffect(() => {
-    chargerTout();
-  }, []);
+    chargerTout(villeFiltre);
+  }, [villeFiltre]);
 
   useEffect(() => {
-    chargerTout(villeFiltre);
     chargerCarte();
   }, [villeFiltre, sroFiltre, avecPoteaux, avecZi]);
 
@@ -354,7 +353,22 @@ export default function ReseauFtth() {
       } catch {}
     });
 
-    // 3. Equipements (SPC, PBO, PBI, Points difficulté -> clic direct ouvre le boîtier interactif)
+    // 3. Poteaux (dessinés sous les boîtiers pour garder SPC/PBO prioritaires, clic direct -> élévation technique du poteau)
+    (carteData.poteaux || []).forEach((pt) => {
+      if (!pt.latitude || !pt.longitude) return;
+      const isSelected = selectionCarte?.kind === 'poteau' && selectionCarte?.data?.code === pt.code;
+      const m = L.circleMarker([Number(pt.latitude), Number(pt.longitude)], {
+        radius: isSelected ? 8 : 5,
+        color: isSelected ? '#FACC15' : '#1E293B',
+        weight: isSelected ? 3 : 1.3,
+        fillColor: isSelected ? '#F59E0B' : '#64748B',
+        fillOpacity: 0.92,
+      }).addTo(group);
+      m.bindTooltip(`Poteau ${pt.code}`);
+      m.on('click', () => selectionnerSurCarte({ kind: 'poteau', data: pt }));
+    });
+
+    // 4. Equipements (SPC, PBO, PBI, Points difficulté -> clic direct ouvre le boîtier interactif)
     const impactSet = new Set([
       ...(simulationCoupure?.spc_impactes || []),
       ...(simulationCoupure?.pbo_impactes || []),
@@ -390,26 +404,11 @@ export default function ReseauFtth() {
         fillOpacity: 0.95,
       }).addTo(group);
 
-      marker.bindTooltip(`${eq.type.toUpperCase()} : ${eq.code}`);
+      marker.bindTooltip(`${(eq.type || 'EQ').toUpperCase()} : ${eq.code}`);
       marker.on('click', () => {
         const kind = eq.type === 'spc' ? 'spc' : (eq.type === 'pbo' || eq.type === 'pbi' ? 'pbo' : 'spc');
         selectionnerSurCarte({ kind, data: eq });
       });
-    });
-
-    // 4. Poteaux (si activé -> clic direct ouvre l'élévation technique du poteau)
-    (carteData.poteaux || []).forEach((pt) => {
-      if (!pt.latitude || !pt.longitude) return;
-      const isSelected = selectionCarte?.kind === 'poteau' && selectionCarte?.data?.code === pt.code;
-      const m = L.circleMarker([Number(pt.latitude), Number(pt.longitude)], {
-        radius: isSelected ? 7 : 4.5,
-        color: isSelected ? '#FACC15' : '#334155',
-        weight: isSelected ? 2.5 : 1.2,
-        fillColor: '#94A3B8',
-        fillOpacity: 0.9,
-      }).addTo(group);
-      m.bindTooltip(`Poteau ${pt.code}`);
-      m.on('click', () => selectionnerSurCarte({ kind: 'poteau', data: pt }));
     });
 
     // 5. Joints de réparation (clic direct -> ouvre le joint)

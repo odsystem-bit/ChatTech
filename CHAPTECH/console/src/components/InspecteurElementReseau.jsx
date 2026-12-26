@@ -266,11 +266,34 @@ export default function InspecteurElementReseau({
   // RENDU 2 : POTEAU TÉLÉCOM / ÉLECTRIQUE (Élévation graduée + boîtiers portés)
   // ============================================================================
   if (kind === 'poteau') {
-    const attrs = data.attributes_json || {};
+    const rawAttrs = data.attributes_json;
+    const attrs =
+      (typeof rawAttrs === 'string'
+        ? (() => {
+            try {
+              return JSON.parse(rawAttrs);
+            } catch {
+              return {};
+            }
+          })()
+        : rawAttrs) || {};
     const hPot = Number(attrs.hauteur_poteau) || 9;
     const hElec = Number(attrs.hauteur_electrique) || 0;
     const hTel = Number(attrs.hauteur_telecom) || Math.round(hPot * 0.72 * 10) / 10;
-    const boitiersPortes = equipementsCarte.filter((eq) => eq.pole_id && eq.pole_id === data.code);
+    const poleNumMatch = String(data.code || '').match(/(\d+)$/);
+    const poleNumSuffix = poleNumMatch ? poleNumMatch[1] : null;
+    const boitiersPortes = equipementsCarte.filter((eq) => {
+      if (!eq || !eq.type || eq.type === 'poteau') return false;
+      if (eq.pole_id && eq.pole_id === data.code) return true;
+      if (poleNumSuffix && eq.pole_id && String(eq.pole_id).endsWith(`-${poleNumSuffix}`)) return true;
+      if (data.latitude && data.longitude && eq.latitude && eq.longitude) {
+        return (
+          Math.abs(Number(eq.latitude) - Number(data.latitude)) < 0.00009 &&
+          Math.abs(Number(eq.longitude) - Number(data.longitude)) < 0.00009
+        );
+      }
+      return false;
+    });
 
     const yFromMeter = (m) => {
       const ratio = Math.min(1, Math.max(0, m / Math.max(hPot, 10)));
@@ -363,7 +386,7 @@ export default function InspecteurElementReseau({
                   onClick={() => onSelectElement && onSelectElement({ kind: eq.type === 'spc' ? 'spc' : 'pbo', data: eq })}
                   className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-bold text-[#142D4E]"
                 >
-                  <span>{eq.type.toUpperCase()} : {eq.code}</span>
+                  <span>{(eq.type || 'BOÎTIER').toUpperCase()} : {eq.code}</span>
                   <span className="text-[#0284C7]">Ouvrir boîtier -&gt;</span>
                 </button>
               ))
