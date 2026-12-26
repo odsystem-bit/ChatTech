@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
+import Vue3dBoitier from '../components/Vue3dBoitier.jsx';
 
 const COULEURS_FIBRES = {
   1: { nom: 'Bleu', hex: '#2563EB', texte: '#FFFFFF' },
@@ -64,9 +65,10 @@ export default function ReseauFtth() {
   const [message, setMessage] = useState(null);
   const [erreur, setErreur] = useState(null);
 
-  // Plan de boîte
-  const [codeBoite, setCodeBoite] = useState('');
+  // Plan de boîte 3D
+  const [codeBoite, setCodeBoite] = useState('CKYMTT01-SPC144-01');
   const [planBoite, setPlanBoite] = useState(null);
+  const [voirTableauTechnique, setVoirTableauTechnique] = useState(false);
   const [filtreFibre, setFiltreFibre] = useState('');
   const [formSoudure, setFormSoudure] = useState({
     cable_entrant: '', tube_entrant: 1, fibre_entrant: 1, action: 'Splice',
@@ -559,7 +561,7 @@ export default function ReseauFtth() {
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
         {[
           { id: 'carte', label: 'Carte SIG & Réseau' },
-          { id: 'plan', label: 'Plan de Boîte (Couleur)' },
+          { id: 'plan', label: 'Boîtier 3D & Soudures' },
           { id: 'tickets', label: `Tickets Maintenance (${tickets.length})` },
           { id: 'stock', label: 'Stock Tampon' },
           { id: 'alertes', label: `Alertes & Import (${totalAlertes})` },
@@ -654,27 +656,73 @@ export default function ReseauFtth() {
 
           {planBoite ? (
             <div className="space-y-4">
-              {planBoite.equipement && (
-                <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap justify-between gap-4">
-                  <div>
-                    <div className="text-lg font-bold text-[#142D4E]">{planBoite.equipement.code}</div>
-                    <div className="text-xs text-slate-500">
-                      Type : {planBoite.equipement.type.toUpperCase()} | SRO : {planBoite.equipement.sro_code || '-'} | Capacité : {planBoite.equipement.capacite}FO | Poteau : {planBoite.equipement.pole_id || '-'}
-                    </div>
-                  </div>
-                  {planBoite.equipement.rot_image_path && (
-                    <a
-                      href={planBoite.equipement.rot_image_path}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold self-center"
-                    >
-                      Ouvrir schéma image RoT original
-                    </a>
-                  )}
-                </div>
-              )}
+              <Vue3dBoitier
+                planData={planBoite}
+                onUtiliserBrin={async (fibre) => {
+                  try {
+                    await api.post('/ftth/routing', {
+                      sro_code: planBoite?.equipement?.sro_code || 'CKYMTT01',
+                      cable_entrant: fibre?.raw?.cable_entrant || 'CKYMTT01-144FO-01',
+                      tube_entrant: fibre.tube,
+                      fibre_entrant: fibre.num,
+                      action: 'Joint',
+                      objet_nom: planBoite.code,
+                      cable_sortant: `JOINT-${planBoite.code}`,
+                      tube_sortant: fibre.tube,
+                      fibre_sortant: fibre.pos,
+                      pbo_destination: 'Réparation / Joint actif',
+                    });
+                    setMessage(`Fil F${fibre.num} (Tube ${fibre.tube}) réservé et enregistré dans le joint ${planBoite.code}.`);
+                    ouvrirPlanBoite(planBoite.code);
+                  } catch (err) {
+                    setErreur(err.message);
+                  }
+                }}
+                onMajPortsPbo={async (eq, nbPorts) => {
+                  try {
+                    await api.patch(`/ftth/equipements/${eq.id}`, { ports_utilises: nbPorts });
+                    setMessage(`PBO ${eq.code} mis à jour : ${nbPorts}/${eq.ports_total || 8} ports occupés.`);
+                    ouvrirPlanBoite(eq.code);
+                    chargerCarte();
+                  } catch (err) {
+                    setErreur(err.message);
+                  }
+                }}
+                onCreerTicket={(eq) => {
+                  setFormTicket((prev) => ({
+                    ...prev,
+                    element_type: eq?.type === 'pbi' ? 'pbo' : (eq?.type || 'spc'),
+                    element_code: eq?.code || planBoite.code,
+                    sro_code: eq?.sro_code || '',
+                    latitude: eq?.latitude ? String(eq.latitude) : '',
+                    longitude: eq?.longitude ? String(eq.longitude) : '',
+                    titre: `Panne sur ${eq?.code || planBoite.code}`,
+                  }));
+                  setModalTicket(true);
+                }}
+              />
 
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-xl border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setVoirTableauTechnique((v) => !v)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold hover:bg-slate-200"
+                >
+                  {voirTableauTechnique ? 'Masquer le tableau technique' : `Afficher le tableau technique ingénieurs (${(planBoite.routing || []).length} lignes)`}
+                </button>
+                {planBoite.equipement?.rot_image_path && (
+                  <a
+                    href={planBoite.equipement.rot_image_path}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 text-xs font-semibold"
+                  >
+                    Ouvrir schéma image RoT original
+                  </a>
+                )}
+              </div>
+
+              {voirTableauTechnique && (
               <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
@@ -747,6 +795,7 @@ export default function ReseauFtth() {
                   </tbody>
                 </table>
               </div>
+              )}
 
               {/* Ajout manuel d'une soudure */}
               <form onSubmit={ajouterSoudure} className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-2 md:grid-cols-5 gap-3">
