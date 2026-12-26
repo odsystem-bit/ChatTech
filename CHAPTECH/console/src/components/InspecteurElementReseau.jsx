@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import Visionneuse3dInteractive from './Visionneuse3dInteractive';
 
 const EIA_COLORS = [
   { id: 1, nom: 'Bleu', hex: '#2563EB', fg: '#FFFFFF', border: '#1D4ED8' },
@@ -18,134 +19,6 @@ const EIA_COLORS = [
 function colorAt(n) {
   const idx = (Math.max(1, Number(n) || 1) - 1) % 12;
   return EIA_COLORS[idx];
-}
-
-function detectWebGlSupport() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
-  try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2') || c.getContext('webgl');
-    return Boolean(gl);
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Visionneuse 3D Blender Studio + PBR glTF/GLB sécurisée (zéro crash WebGL) :
- * - Affiche instantanément le rendu photoréaliste Blender Cycles (64 samples, AgX)
- * - Permet d'ouvrir / fermer le boîtier (SPC & PBO) en 1 clic
- * - Active sur demande la rotation orbitale 360° du fichier .glb Blender si le GPU du navigateur le supporte
- */
-function BlenderHardwareStage({
-  glbOpen,
-  glbClosed,
-  posterOpen,
-  posterClosed,
-  hasOpenToggle = false,
-  defaultOpen = true,
-  defaultOrbit3d = '38deg 58deg 105%',
-  heightClass = 'h-56',
-  caption,
-  callouts = [],
-}) {
-  const [boitierOuvert, setBoitierOuvert] = useState(defaultOpen);
-  const [mode3dActif, setMode3dActif] = useState(false);
-  const [webglDispo, setWebglDispo] = useState(false);
-
-  useEffect(() => {
-    setWebglDispo(detectWebGlSupport());
-  }, []);
-
-  useEffect(() => {
-    setBoitierOuvert(defaultOpen);
-  }, [glbOpen, defaultOpen]);
-
-  const currentPoster = hasOpenToggle ? (boitierOuvert ? posterOpen : posterClosed) : posterOpen;
-  const currentGlb = hasOpenToggle ? (boitierOuvert ? glbOpen : glbClosed) : glbOpen;
-
-  return (
-    <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-[#14181F] select-none">
-      {/* Barre supérieure de contrôle 3D */}
-      <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none">
-        <div className="pointer-events-auto flex items-center gap-1.5">
-          {hasOpenToggle && (
-            <div className="inline-flex rounded-lg bg-slate-950/85 backdrop-blur-xs p-0.5 border border-slate-700/80 shadow-md">
-              <button
-                type="button"
-                onClick={() => setBoitierOuvert(true)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
-                  boitierOuvert ? 'bg-[#0284C7] text-white' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Boîtier ouvert
-              </button>
-              <button
-                type="button"
-                onClick={() => setBoitierOuvert(false)}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
-                  !boitierOuvert ? 'bg-[#0284C7] text-white' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Boîtier fermé
-              </button>
-            </div>
-          )}
-        </div>
-
-        {webglDispo && currentGlb && (
-          <button
-            type="button"
-            onClick={() => setMode3dActif((v) => !v)}
-            className={`pointer-events-auto px-2.5 py-1 rounded-lg text-[11px] font-bold border backdrop-blur-xs shadow-md transition cursor-pointer ${
-              mode3dActif
-                ? 'bg-sky-500 text-slate-950 border-sky-300'
-                : 'bg-slate-950/80 text-slate-200 border-slate-700 hover:border-sky-400 hover:text-white'
-            }`}
-          >
-            {mode3dActif ? 'Vue Studio HD' : ' Manipuler en 3D 360°'}
-          </button>
-        )}
-      </div>
-
-      {/* Scène 3D : soit glTF/GLB interactif, soit rendu raytracé Blender Cycles HD */}
-      <div className={`relative w-full ${heightClass} flex items-center justify-center bg-gradient-to-b from-[#1B2028] to-[#0F1318]`}>
-        {mode3dActif && webglDispo ? (
-          <model-viewer
-            src={currentGlb}
-            poster={currentPoster}
-            camera-controls
-            touch-action="pan-y"
-            camera-orbit={defaultOrbit3d}
-            shadow-intensity="1.1"
-            exposure="1.08"
-            interaction-prompt="none"
-            style={{ width: '100%', height: '100%', backgroundColor: 'transparent' }}
-          />
-        ) : (
-          <img
-            src={currentPoster}
-            alt={caption || 'Modèle 3D équipement télécom'}
-            className="w-full h-full object-cover object-center transition-opacity duration-200"
-          />
-        )}
-
-        {/* Repères techniques superposés en vue Studio */}
-        {!mode3dActif && callouts.length > 0 && (
-          <div className="absolute bottom-2.5 left-2.5 right-2.5 flex flex-wrap items-center gap-1.5 pointer-events-none">
-            {callouts.map((c, idx) => (
-              <span
-                key={idx}
-                className="px-2 py-0.5 rounded-md bg-slate-950/80 backdrop-blur-xs border border-slate-700/80 text-[10.5px] font-semibold text-slate-200 shadow-sm"
-              >
-                {c}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
 }
 
 export default function InspecteurElementReseau({
@@ -245,7 +118,7 @@ export default function InspecteurElementReseau({
   const brinSel = brinsDuTube.find((b) => b.num === fibreActive) || brinsDuTube[0];
 
   // ============================================================================
-  // 1. CÂBLE OPTIQUE (Écorché 3D Blender + Sélecteur de Tubes EIA/TIA-598)
+  // 1. CÂBLE OPTIQUE (3D Interactif fond clair + Tubes cliquables en 3D)
   // ============================================================================
   if (kind === 'cable') {
     const cap = Math.max(1, Number(data.capacite) || 12);
@@ -271,27 +144,23 @@ export default function InspecteurElementReseau({
         </div>
 
         <div className="p-3.5 space-y-3.5">
-          {/* Modèle 3D Blender écorché du câble optique */}
-          <BlenderHardwareStage
-            glbOpen="/models/telecom/cable_cutaway.glb"
-            posterOpen="/models/telecom/cable_cutaway.webp"
-            hasOpenToggle={false}
-            defaultOrbit3d="42deg 65deg 105%"
-            heightClass="h-52"
-            caption={`Câble optique ${data.code_cable}`}
+          <Visionneuse3dInteractive
+            kind="cable"
+            code={data.code_cable}
+            tubeActif={tubeActif}
+            onSelectTube={(t) => setTubeActif(Math.min(tubesCount, t))}
             callouts={[
               `Gaine PEHD · ${cap} FO`,
-              'Armure acier & Kevlar',
-              `${tubesCount} tube(s) lâche(s) + jonc FRP`,
+              `Tube sélectionné : T${tubeActif} (${tubeInfo.nom})`,
+              `${data.longueur_m || 0} m · ${data.nb_joints || 0} joint(s)`,
             ]}
           />
 
-          {/* Sélecteur interactif des tubes du câble */}
           <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 space-y-2.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-slate-700">Tubes optiques du câble ({tubesCount})</span>
+              <span className="font-bold text-slate-700">Cliquez un tube (en 3D ou ci-dessous)</span>
               <span className="font-bold text-[#0284C7]">
-                Tube {tubeActif} ({tubeInfo.nom}) : Brins {(tubeActif - 1) * 12 + 1} à {Math.min(cap, tubeActif * 12)}
+                T{tubeActif} ({tubeInfo.nom}) : Brins {(tubeActif - 1) * 12 + 1} à {Math.min(cap, tubeActif * 12)}
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -376,7 +245,7 @@ export default function InspecteurElementReseau({
   }
 
   // ============================================================================
-  // 2. POTEAU / SUPPORT AÉRIEN (Modèle 3D Blender + Cotes & Boîtiers portés)
+  // 2. POTEAU / SUPPORT AÉRIEN (3D Interactif fond clair + clic sur boîtier porté)
   // ============================================================================
   if (kind === 'poteau') {
     const rawAttrs = data.attributes_json;
@@ -426,18 +295,19 @@ export default function InspecteurElementReseau({
         </div>
 
         <div className="p-3.5 space-y-3.5">
-          {/* Vue 3D Blender du poteau équipé (armement MT + ancrage ADSS + lovage + PBO) */}
-          <BlenderHardwareStage
-            glbOpen="/models/telecom/pole_assembly.glb"
-            posterOpen="/models/telecom/pole_assembly.webp"
-            hasOpenToggle={false}
-            defaultOrbit3d="28deg 74deg 108%"
-            heightClass="h-60"
-            caption={`Support ${data.code}`}
+          <Visionneuse3dInteractive
+            kind="poteau"
+            code={data.code}
+            onClickPoleBox={() => {
+              if (boitiersPortes.length > 0 && onSelectElement) {
+                const eq = boitiersPortes[0];
+                onSelectElement({ kind: eq.type === 'spc' ? 'spc' : 'pbo', data: eq });
+              }
+            }}
             callouts={[
               `Hauteur : ${hPot} m (${attrs.materiaux || 'Béton'})`,
-              hElec > 0 ? `Armement Élec : ${hElec} m` : 'Support Télécom dédié',
-              `Ancrage Fibre : ${hTel} m`,
+              hElec > 0 ? `Électrique : ${hElec} m` : 'Support Télécom',
+              `Fibre ADSS : ${hTel} m`,
             ]}
           />
 
@@ -496,11 +366,11 @@ export default function InspecteurElementReseau({
   }
 
   // ============================================================================
-  // 3. BOÎTIER PBO / PBI (Modèle 3D Blender Ouvert/Fermé + Ports SC/APC)
+  // 3. BOÎTIER PBO / PBI (3D Interactif fond clair : câbles branchés en direct!)
   // ============================================================================
   if (kind === 'pbo') {
     const eq = planData?.equipement || data;
-    const portsTotal = Math.max(4, Number(eq?.ports_total || eq?.capacite) || 8);
+    const portsTotal = Math.max(4, Math.min(16, Number(eq?.ports_total || eq?.capacite) || 8));
     const portsUtilises = Math.min(portsTotal, Number(eq?.ports_utilises) || 0);
     const portsLibres = Math.max(0, portsTotal - portsUtilises);
     const poteauPorteur = equipementsCarte.find((p) => p.type === 'poteau' && p.code === eq?.pole_id);
@@ -523,30 +393,28 @@ export default function InspecteurElementReseau({
         </div>
 
         <div className="p-3.5 space-y-3.5">
-          {/* Modèle 3D Blender du PBO avec porte articulée Ouvert / Fermé */}
-          <BlenderHardwareStage
-            glbOpen="/models/telecom/pbo_open.glb"
-            glbClosed="/models/telecom/pbo_closed.glb"
-            posterOpen="/models/telecom/pbo_open.webp"
-            posterClosed="/models/telecom/pbo_closed.webp"
-            hasOpenToggle={true}
-            defaultOpen={true}
-            defaultOrbit3d="26deg 76deg 105%"
-            heightClass="h-56"
-            caption={`Boîtier PBO ${eq?.code}`}
+          {/* Vraie scène 3D Blender : cliquer un port sur le boîtier 3D ou brancher un client fait apparaître le câble en direct! */}
+          <Visionneuse3dInteractive
+            kind="pbo"
+            code={eq?.code}
+            portsTotal={portsTotal}
+            portsUtilises={portsUtilises}
+            portActif={portActif}
+            onSelectPort={(p) => setPortActif(p)}
             callouts={[
-              `Bornier ${portsTotal} ports SC/APC`,
-              `${portsUtilises} branché(s) · ${portsLibres} libre(s)`,
+              `Ports occupés (câbles branchés) : ${portsUtilises}/${portsTotal}`,
+              `Ports libres : ${portsLibres}`,
+              `Sélection : Port ${portActif}`,
             ]}
           />
 
-          {/* Grille interactive des connecteurs SC/APC */}
-          <div className="bg-slate-900 rounded-xl p-3 border border-slate-800 space-y-2.5">
-            <div className="flex items-center justify-between text-[11px] text-slate-300">
-              <span className="font-bold uppercase tracking-wider text-emerald-400">
-                Connecteurs Optiques SC/APC ({portsUtilises}/{portsTotal})
+          {/* Panneau clair (zéro noir) des connecteurs SC/APC synchronisé avec le 3D */}
+          <div className="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-2.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-700">
+              <span className="font-extrabold uppercase tracking-wider text-[#142D4E]">
+                Connecteurs SC/APC ({portsUtilises} occupés · {portsLibres} libres)
               </span>
-              <span>Sélectionnez un port</span>
+              <span className="text-slate-500">Cliquez un port en 3D ou ici</span>
             </div>
             <div className="grid grid-cols-4 gap-1.5">
               {Array.from({ length: portsTotal }).map((_, i) => {
@@ -560,12 +428,12 @@ export default function InspecteurElementReseau({
                     onClick={() => setPortActif(pNum)}
                     className={`rounded-lg p-1.5 border text-center transition cursor-pointer ${
                       occupe
-                        ? 'bg-rose-950/90 border-rose-500 text-rose-100'
-                        : 'bg-emerald-950/80 border-emerald-500 text-emerald-100'
-                    } ${isSel ? 'ring-2 ring-yellow-400 scale-[1.02]' : ''}`}
+                        ? 'bg-rose-50 border-rose-300 text-rose-900'
+                        : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                    } ${isSel ? 'ring-2 ring-[#0284C7] shadow-sm scale-[1.02]' : ''}`}
                   >
                     <div className="text-[9.5px] font-bold opacity-80">PORT {pNum}</div>
-                    <div className={`mt-0.5 mx-auto w-3.5 h-2 rounded-xs ${occupe ? 'bg-rose-500' : 'bg-emerald-400'}`} />
+                    <div className={`mt-0.5 mx-auto w-3.5 h-2 rounded-xs ${occupe ? 'bg-rose-500' : 'bg-emerald-500'}`} />
                     <div className="mt-0.5 text-[9.5px] font-extrabold">{occupe ? 'Occupé' : 'Libre'}</div>
                   </button>
                 );
@@ -573,16 +441,16 @@ export default function InspecteurElementReseau({
             </div>
 
             {onMajPortsPbo && eq?.id && (
-              <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
-                <span className="text-xs text-slate-200 font-semibold">
-                  Port {portActif} : {portActif <= portsUtilises ? 'Client actif' : 'Disponible'}
+              <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2">
+                <span className="text-xs text-slate-800 font-bold">
+                  Port {portActif} : {portActif <= portsUtilises ? 'Occupé (câble abonné)' : 'Libre (disponible)'}
                 </span>
                 <div className="flex gap-1.5">
                   <button
                     type="button"
                     onClick={() => onMajPortsPbo(eq, Math.min(portsTotal, portsUtilises + 1))}
                     disabled={portsUtilises >= portsTotal}
-                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
                   >
                     + Brancher client
                   </button>
@@ -590,7 +458,7 @@ export default function InspecteurElementReseau({
                     type="button"
                     onClick={() => onMajPortsPbo(eq, Math.max(0, portsUtilises - 1))}
                     disabled={portsUtilises <= 0}
-                    className="px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 disabled:opacity-40 text-slate-700 text-[11px] font-bold cursor-pointer"
                   >
                     - Libérer port
                   </button>
@@ -636,7 +504,7 @@ export default function InspecteurElementReseau({
   }
 
   // ============================================================================
-  // 4. BOÎTIER SPC / JOINT IP68 (Modèle 3D Blender Ouvert/Fermé + Cassettes EIA)
+  // 4. BOÎTIER SPC / JOINT IP68 (3D Interactif fond clair + Brins cliquables en 3D)
   // ============================================================================
   const eqSpc = planData?.equipement || data;
   const codeSpc = planData?.code || eqSpc?.code || eqSpc?.code_joint || 'Boîtier';
@@ -661,21 +529,23 @@ export default function InspecteurElementReseau({
       </div>
 
       <div className="p-3.5 space-y-3">
-        {/* Modèle 3D Blender du Boîtier IP68 avec couvercle articulé Ouvert / Fermé */}
-        <BlenderHardwareStage
-          glbOpen="/models/telecom/spc_open.glb"
-          glbClosed="/models/telecom/spc_closed.glb"
-          posterOpen="/models/telecom/spc_open.webp"
-          posterClosed="/models/telecom/spc_closed.webp"
-          hasOpenToggle={true}
-          defaultOpen={true}
-          defaultOrbit3d="36deg 56deg 105%"
-          heightClass="h-52"
-          caption={`Boîtier IP68 ${codeSpc}`}
+        {/* Vraie scène 3D Blender fond clair : cliquer le couvercle pour ouvrir/fermer, cliquer un brin ou une cassette en 3D! */}
+        <Visionneuse3dInteractive
+          kind={kind === 'joint' ? 'joint' : 'spc'}
+          code={codeSpc}
+          tubeActif={tubeActif}
+          brinPosActif={brinSel?.pos || 1}
+          brinsDuTube={brinsDuTube}
+          onSelectTube={(t) => {
+            const clamped = Math.min(nbTubes, Math.max(1, t));
+            setTubeActif(clamped);
+            setFibreActive((clamped - 1) * 12 + 1);
+          }}
+          onSelectFibrePos={(pos) => setFibreActive((tubeActif - 1) * 12 + pos)}
           callouts={[
-            `Boîtier IP68 · ${nbTubes} cassettes`,
             `Cassette T${tubeActif} (${ct.nom})`,
-            `Brin F${brinSel?.num || 1} (${cf.nom})`,
+            `Brin F${brinSel?.num || 1} (${cf.nom}) : ${brinSel?.badge || 'Libre'}`,
+            `-> ${brinSel?.cible || 'Disponible'}`,
           ]}
         />
 
@@ -719,33 +589,35 @@ export default function InspecteurElementReseau({
           </div>
         </div>
 
-        {/* Peigne des 12 brins de la cassette active */}
-        <div className="bg-slate-900 rounded-xl p-2.5 border border-slate-800 space-y-1">
-          <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1 border-b border-slate-800">
-            <span className="font-bold text-sky-400">ENTRÉE CÂBLE</span>
-            <span className="font-bold text-slate-300">SMOUV CASSETTE T{tubeActif}</span>
-            <span className="font-bold text-emerald-400">SORTIE / PBO</span>
+        {/* Liste claire (zéro noir) des 12 brins de la cassette synchronisée avec le 3D */}
+        <div className="bg-slate-50 rounded-xl p-2.5 border border-slate-200 space-y-1">
+          <div className="flex items-center justify-between text-[10px] text-slate-500 pb-1 border-b border-slate-200">
+            <span className="font-bold text-[#142D4E]">ENTRÉE CÂBLE</span>
+            <span className="font-bold text-slate-600">SMOUV CASSETTE T{tubeActif}</span>
+            <span className="font-bold text-emerald-700">SORTIE / PBO</span>
           </div>
 
-          <div className="space-y-1 max-h-[215px] overflow-y-auto pr-0.5">
+          <div className="space-y-1 max-h-[210px] overflow-y-auto pr-0.5">
             {brinsDuTube.map((b) => {
               const cb = colorAt(b.pos);
               const isSel = brinSel?.num === b.num;
               const badgeCls =
                 b.etat === 'soude'
-                  ? 'bg-emerald-500 text-slate-950'
+                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                   : b.etat === 'joint'
-                    ? 'bg-orange-500 text-white'
+                    ? 'bg-orange-100 text-orange-800 border border-orange-300'
                     : b.etat === 'passage'
-                      ? 'bg-slate-600 text-slate-100'
-                      : 'bg-amber-400 text-slate-950';
+                      ? 'bg-sky-100 text-sky-800 border border-sky-300'
+                      : 'bg-amber-100 text-amber-800 border border-amber-300';
 
               return (
                 <div
                   key={b.num}
                   onClick={() => setFibreActive(b.num)}
-                  className={`grid grid-cols-12 items-center gap-1.5 px-2 py-1.5 rounded-lg cursor-pointer transition text-[11px] ${
-                    isSel ? 'bg-[#142D4E] ring-1.5 ring-sky-400' : 'bg-slate-800/75 hover:bg-slate-800'
+                  className={`grid grid-cols-12 items-center gap-1.5 px-2 py-1.5 rounded-lg cursor-pointer transition text-[11px] border ${
+                    isSel
+                      ? 'bg-sky-50 border-[#0284C7] shadow-xs'
+                      : 'bg-white border-slate-200 hover:bg-slate-100'
                   }`}
                 >
                   <div className="col-span-4 flex items-center gap-1.5 min-w-0">
@@ -755,7 +627,7 @@ export default function InspecteurElementReseau({
                     >
                       F{b.num}
                     </span>
-                    <span className="truncate text-slate-200 font-mono text-[10px]">{b.cableIn}</span>
+                    <span className="truncate text-slate-700 font-mono text-[10px]">{b.cableIn}</span>
                   </div>
 
                   <div className="col-span-4 flex items-center justify-center relative">
@@ -766,7 +638,7 @@ export default function InspecteurElementReseau({
                   </div>
 
                   <div className="col-span-4 text-right min-w-0">
-                    <div className="truncate font-bold text-sky-300">{b.cible}</div>
+                    <div className="truncate font-bold text-[#142D4E]">{b.cible}</div>
                   </div>
                 </div>
               );
