@@ -65,6 +65,21 @@ export default function ReseauFtth() {
   const [recherche, setRecherche] = useState('');
   const [avecPoteaux, setAvecPoteaux] = useState(false);
   const [avecZi, setAvecZi] = useState(false);
+  const [avecHeatmap, setAvecHeatmap] = useState(false);
+  const [avecEquipesLive, setAvecEquipesLive] = useState(false);
+  const [equipesLive, setEquipesLive] = useState([]);
+  const [fondSatellite, setFondSatellite] = useState(false);
+
+  // Studio Réseau (dessin direct sur la carte sans QGIS)
+  const [studioActif, setStudioActif] = useState(false);
+  const [studioOutil, setStudioOutil] = useState(''); // 'sro' | 'spc' | 'pbo' | 'poteau' | 'cable' | 'zi'
+  const [studioPoints, setStudioPoints] = useState([]);
+  const [studioCapa, setStudioCapa] = useState(48);
+  const [studioFonction, setStudioFonction] = useState('DISTRIBUTION');
+  const [studioCode, setStudioCode] = useState('');
+  const [studioEnCours, setStudioEnCours] = useState(false);
+
+  const [analyseIaEnCours, setAnalyseIaEnCours] = useState(false);
   const [charge, setCharge] = useState(true);
   const [message, setMessage] = useState(null);
   const [erreur, setErreur] = useState(null);
@@ -87,8 +102,8 @@ export default function ReseauFtth() {
   // Modals / formulaires
   const [modalTicket, setModalTicket] = useState(false);
   const [formTicket, setFormTicket] = useState({
-    sro_code: '', element_type: 'cable', element_code: '', priorite: 'haute',
-    cause: 'cable_coupe', titre: '', description: '', latitude: '', longitude: '',
+    sro_code: '', element_type: 'cable', element_code: '', tube_assigne: '', fibre_assignee: '',
+    priorite: 'haute', cause: 'cable_coupe', titre: '', description: '', latitude: '', longitude: '',
     prestataire_compte_id: '', mode_materiel: 'stock_tampon',
   });
 
@@ -96,6 +111,7 @@ export default function ReseauFtth() {
   const [modalDetailTicket, setModalDetailTicket] = useState(null);
   const [formDetailTicket, setFormDetailTicket] = useState({
     diagnostic: '', travaux_effectues: '', requisition_statut: 'aucune', matCode: '', matQte: 1,
+    tube_assigne: '', fibre_assignee: '', tube_reel: '', fibre_reelle: '', motif_changement_brin: '',
   });
   const [formJoint, setFormJoint] = useState({
     code_cable: '', latitude: '', longitude: '', marqueur_cable: '', longueur_remplacee_m: '', notes: '',
@@ -121,8 +137,182 @@ export default function ReseauFtth() {
 
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
+  const tileLayerRef = useRef(null);
   const layerGroupRef = useRef(null);
+  const drawGroupRef = useRef(null);
   const lastFitKeyRef = useRef('');
+  const studioStateRef = useRef({ studioActif: false, studioOutil: '', villeFiltre: '', sroFiltre: '', studioCapa: 48, studioCode: '' });
+
+  studioStateRef.current = { studioActif, studioOutil, villeFiltre, sroFiltre, studioCapa, studioCode };
+
+  function calcLongueurMetres(pts) {
+    if (!Array.isArray(pts) || pts.length < 2) return 0;
+    const R = 6371000;
+    let total = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const [lat1, lon1] = pts[i - 1];
+      const [lat2, lon2] = pts[i];
+      const dLat = ((lat2 - lat1) * Math.PI) / 180;
+      const dLon = ((lon2 - lon1) * Math.PI) / 180;
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      total += 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+    return Math.round(total);
+  }
+
+  async function poserPointStudio(outil, lat, lng) {
+    const st = studioStateRef.current;
+    const ville = st.villeFiltre || 'Matoto';
+    const sro = st.sroFiltre || `${ville.toUpperCase().slice(0, 6)}01`;
+    const prefix = outil.toUpperCase();
+    const codeAuto = st.studioCode.trim() || `${sro}-${prefix}-${String(Date.now()).slice(-4)}`;
+    setStudioEnCours(true);
+    setErreur(null);
+    try {
+      if (outil === 'sro') {
+        await api.post('/ftth/zones', {
+          ville_zone: ville,
+          type: 'sro',
+          code: codeAuto,
+          nom: codeAuto,
+          latitude: lat,
+          longitude: lng,
+        });
+        setMessage(`Armoire SRO "${codeAuto}" posée sur la carte (${ville}).`);
+      } else {
+        await api.post('/ftth/equipements', {
+          ville_zone: ville,
+          type: outil,
+          code: codeAuto,
+          sro_code: sro,
+          capacite: outil === 'spc' ? Number(st.studioCapa) || 48 : outil === 'pbo' ? 16 : 0,
+          ports_total: outil === 'pbo' ? 16 : 0,
+          latitude: lat,
+          longitude: lng,
+          source: 'console',
+        });
+        setMessage(`${prefix} "${codeAuto}" posé directement sur la carte.`);
+      }
+      setStudioCode('');
+      chargerTout(st.villeFiltre);
+      chargerCarte();
+    } catch (err) {
+      setErreur(err.message);
+    } finally {
+      setStudioEnCours(false);
+    }
+  }
+
+  async function enregistrerTraceStudio() {
+    if (studioOutil === 'cable' && studioPoints.length < 2) {
+      setErreur('Cliquez au moins 2 points sur la carte pour tracer un câble.');
+      return;
+    }
+    if (studioOutil === 'zi' && studioPoints.length < 3) {
+      setErreur('Cliquez au moins 3 sommets sur la carte pour délimiter une Zone ZI.');
+      return;
+    }
+    const ville = villeFiltre || 'Matoto';
+    const sro = sroFiltre || `${ville.toUpperCase().slice(0, 6)}01`;
+    setStudioEnCours(true);
+    setErreur(null);
+    try {
+      if (studioOutil === 'cable') {
+        const longM = calcLongueurMetres(studioPoints);
+        const codeCab = studioCode.trim() || `${sro}-${studioCapa}FO-${String(Date.now()).slice(-3)}`;
+        await api.post('/ftth/cables', {
+          ville_zone: ville,
+          code_cable: codeCab,
+          sro_code: sro,
+          fonction: studioFonction,
+          capacite: Number(studioCapa) || 48,
+          longueur_m: longM,
+          geometrie_json: JSON.stringify(studioPoints),
+          statut: 'Planifié',
+          source: 'console',
+        });
+        setMessage(`Câble "${codeCab}" (${studioCapa} FO · ${longM} m) enregistré directement sur la carte.`);
+      } else if (studioOutil === 'zi') {
+        const codeZi = studioCode.trim() || `ZI-${sro}-${String(Date.now()).slice(-3)}`;
+        await api.post('/ftth/zones', {
+          ville_zone: ville,
+          type: 'zi',
+          code: codeZi,
+          parent_code: sro,
+          nb_el_zone: 40,
+          latitude: studioPoints[0][0],
+          longitude: studioPoints[0][1],
+          geometrie_json: JSON.stringify(studioPoints),
+        });
+        setMessage(`Zone d'Influence "${codeZi}" dessinée et enregistrée.`);
+      }
+      setStudioPoints([]);
+      setStudioCode('');
+      chargerTout(villeFiltre);
+      chargerCarte();
+    } catch (err) {
+      setErreur(err.message);
+    } finally {
+      setStudioEnCours(false);
+    }
+  }
+
+  async function genererSouduresAutoStudio() {
+    const cible = selectionCarte?.data?.code || codeBoite || '';
+    if (!cible) {
+      setErreur('Sélectionnez d\'abord un boîtier SPC sur la carte pour générer ses soudures.');
+      return;
+    }
+    const capa = Number(selectionCarte?.data?.capacite) || Number(studioCapa) || 48;
+    const validCapa = [12, 24, 48, 144].includes(capa) ? capa : 48;
+    const cab = selectionCarte?.data?.cable_code || `${sroFiltre || 'SRO1'}-${validCapa}FO-01`;
+    setStudioEnCours(true);
+    try {
+      const res = await api.post('/ftth/studio/auto-routing', {
+        objet_nom: cible,
+        cable_entrant: cab,
+        capacite: validCapa,
+        ville_zone: villeFiltre || null,
+        sro_code: selectionCarte?.data?.sro_code || sroFiltre || null,
+      });
+      setMessage(res.message || `Soudures générées automatiquement pour ${cible}.`);
+      if (selectionCarte) {
+        const p = await api.get(`/ftth/plan-boite/${encodeURIComponent(cible)}`);
+        setPlanCarte(p);
+      }
+    } catch (err) {
+      setErreur(err.message);
+    } finally {
+      setStudioEnCours(false);
+    }
+  }
+
+  async function lancerDiagnosticPhotoIa(file) {
+    if (!file) return;
+    setAnalyseIaEnCours(true);
+    setErreur(null);
+    try {
+      const fd = new FormData();
+      fd.append('photo', file);
+      fd.append('contexte', `${formTicket.element_type} ${formTicket.element_code || ''}`);
+      const res = await api.post('/ftth/tickets/diagnostic-ia', fd);
+      setFormTicket((prev) => ({
+        ...prev,
+        cause: res.cause || prev.cause,
+        priorite: res.priorite || prev.priorite,
+        titre: res.titre || prev.titre,
+        description: res.diagnostic || prev.description,
+      }));
+      setMessage(`Diagnostic Photo IA complété (${res.confiance || 85}% confiance) : cause et description pré-remplies.`);
+    } catch (err) {
+      setErreur(err.message);
+    } finally {
+      setAnalyseIaEnCours(false);
+    }
+  }
 
   async function selectionnerSurCarte(sel) {
     setSelectionCarte(sel);
@@ -192,17 +382,27 @@ export default function ReseauFtth() {
     }
   }
 
-  function ouvrirModalTicketDepuisElement(kindElem, item) {
+  function ouvrirModalTicketDepuisElement(kindElem, item, brinOption = null) {
     const typeClean = kindElem === 'pbi' ? 'pbo' : (kindElem === 'joint' ? 'spc' : kindElem);
     const codeElem = item?.code || item?.code_cable || item?.code_joint || '';
+    const tNum = brinOption?.tube ? String(brinOption.tube) : '';
+    const fNum = brinOption?.num ? String(brinOption.num) : '';
     setFormTicket((prev) => ({
       ...prev,
       element_type: ['cable', 'spc', 'pbo', 'poteau'].includes(typeClean) ? typeClean : 'autre',
       element_code: codeElem,
+      tube_assigne: tNum,
+      fibre_assignee: fNum,
       sro_code: item?.sro_code || sroFiltre || '',
       latitude: item?.latitude ? String(item.latitude) : '',
       longitude: item?.longitude ? String(item.longitude) : '',
-      titre: `Intervention ${typeClean.toUpperCase()} ${codeElem}`,
+      cause: brinOption ? 'defaut_soudure' : prev.cause,
+      titre: brinOption
+        ? `Soudure Tube ${tNum} / Brin F${fNum} sur ${codeElem}`
+        : `Intervention ${typeClean.toUpperCase()} ${codeElem}`,
+      description: brinOption
+        ? `Consigne GFO : utiliser le Tube ${tNum} / Brin F${fNum} sur ${codeElem} (destination : ${brinOption.cible || 'à raccorder'}).`
+        : prev.description,
     }));
     setModalTicket(true);
   }
@@ -301,6 +501,38 @@ export default function ReseauFtth() {
     chargerCarte();
   }, [villeFiltre, sroFiltre, avecPoteaux, avecZi]);
 
+  // Charger les équipes GPS live quand activé
+  useEffect(() => {
+    if (!avecEquipesLive) {
+      setEquipesLive([]);
+      return;
+    }
+    let actif = true;
+    const fetchLive = async () => {
+      try {
+        const res = await api.get('/ftth/equipes-live');
+        if (actif) setEquipesLive(Array.isArray(res?.equipes) ? res.equipes : []);
+      } catch {}
+    };
+    fetchLive();
+    const timer = setInterval(fetchLive, 15000);
+    return () => { actif = false; clearInterval(timer); };
+  }, [avecEquipesLive]);
+
+  // Bascule Plan / Satellite sur Leaflet sans détruire la carte
+  useEffect(() => {
+    if (!mapRef.current || !window.L) return;
+    const L = window.L;
+    if (tileLayerRef.current) {
+      mapRef.current.removeLayer(tileLayerRef.current);
+    }
+    const url = fondSatellite
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+      : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+    const attrib = fondSatellite ? '&copy; Esri Satellite' : '&copy; OpenStreetMap';
+    tileLayerRef.current = L.tileLayer(url, { maxZoom: 20, attribution: attrib }).addTo(mapRef.current);
+  }, [fondSatellite, onglet]);
+
   // Initialisation et mise à jour de la carte Leaflet
   useEffect(() => {
     if (onglet !== 'carte' || !mapContainerRef.current || !window.L) return;
@@ -308,11 +540,27 @@ export default function ReseauFtth() {
 
     if (!mapRef.current) {
       mapRef.current = L.map(mapContainerRef.current).setView([9.58, -13.62], 13);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        maxZoom: 20,
-        attribution: '&copy; OpenStreetMap',
-      }).addTo(mapRef.current);
+      tileLayerRef.current = L.tileLayer(
+        fondSatellite
+          ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+          : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+        { maxZoom: 20, attribution: fondSatellite ? '&copy; Esri Satellite' : '&copy; OpenStreetMap' }
+      ).addTo(mapRef.current);
       layerGroupRef.current = L.layerGroup().addTo(mapRef.current);
+      drawGroupRef.current = L.layerGroup().addTo(mapRef.current);
+
+      // Clic sur la carte en mode Studio Réseau (dessin sans QGIS)
+      mapRef.current.on('click', (e) => {
+        const st = studioStateRef.current;
+        if (!st.studioActif || !st.studioOutil) return;
+        const lat = Number(e.latlng.lat.toFixed(7));
+        const lng = Number(e.latlng.lng.toFixed(7));
+        if (['sro', 'spc', 'pbo', 'poteau'].includes(st.studioOutil)) {
+          poserPointStudio(st.studioOutil, lat, lng);
+        } else if (st.studioOutil === 'cable' || st.studioOutil === 'zi') {
+          setStudioPoints((prev) => [...prev, [lat, lng]]);
+        }
+      });
     }
 
     const group = layerGroupRef.current;
@@ -422,19 +670,78 @@ export default function ReseauFtth() {
       m.on('click', () => selectionnerSurCarte({ kind: 'joint', data: j }));
     });
 
+    // 6. Calque Heatmap / Points Noirs (halos de chaleur sur joints, câbles multi-joints et tickets pannes)
+    if (avecHeatmap) {
+      const hotPts = [];
+      (carteData.joints || []).forEach((j) => {
+        if (j.latitude && j.longitude) hotPts.push({ lat: Number(j.latitude), lng: Number(j.longitude), r: 160, label: `Point noir Joint : ${j.code_joint}` });
+      });
+      (carteData.tickets_actifs || []).forEach((tk) => {
+        if (tk.latitude && tk.longitude) hotPts.push({ lat: Number(tk.latitude), lng: Number(tk.longitude), r: 210, label: `Panne active : ${tk.reference}` });
+      });
+      (carteData.cables || []).forEach((c) => {
+        if ((c.nb_joints || 0) >= 1 || (c.nb_pannes || 0) >= 1) {
+          try {
+            const pts = JSON.parse(c.geometrie_json || '[]');
+            if (pts.length > 0) {
+              const mid = pts[Math.floor(pts.length / 2)];
+              hotPts.push({ lat: mid[0], lng: mid[1], r: 190 + (c.nb_joints || 0) * 50, label: `Zone à risque : ${c.code_cable} (${c.nb_joints} joint(s), ${c.nb_pannes} panne(s))` });
+            }
+          } catch {}
+        }
+      });
+      hotPts.forEach((hp) => {
+        L.circle([hp.lat, hp.lng], { radius: hp.r, color: '#DC2626', weight: 1, fillColor: '#EF4444', fillOpacity: 0.24 })
+          .bindTooltip(hp.label)
+          .addTo(group);
+      });
+    }
+
+    // 7. Calque Équipes Terrain GPS Live
+    if (avecEquipesLive && equipesLive.length > 0) {
+      equipesLive.forEach((eq) => {
+        if (!eq.latitude || !eq.longitude) return;
+        const m = L.circleMarker([Number(eq.latitude), Number(eq.longitude)], {
+          radius: 9, color: '#FFFFFF', weight: 2.5, fillColor: '#16A34A', fillOpacity: 1,
+        }).addTo(group);
+        m.bindTooltip(`Équipe Live : ${eq.nom} (${eq.statut}) · ${eq.mission}`);
+      });
+    }
+
     const fitKey = `${villeFiltre}|${sroFiltre}|${(carteData.cables || []).length}|${(carteData.equipements || []).length}`;
     if (bounds.length > 0 && lastFitKeyRef.current !== fitKey) {
       lastFitKeyRef.current = fitKey;
       mapRef.current.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
     }
-  }, [onglet, carteData, simulationCoupure, selectionCarte]);
+  }, [onglet, carteData, simulationCoupure, selectionCarte, avecHeatmap, avecEquipesLive, equipesLive]);
+
+  // Prévisualisation en direct du tracé Studio (câble ou Zone ZI en cours de dessin)
+  useEffect(() => {
+    if (!drawGroupRef.current || !window.L) return;
+    const L = window.L;
+    drawGroupRef.current.clearLayers();
+    if (!studioActif || studioPoints.length === 0) return;
+
+    studioPoints.forEach((pt, idx) => {
+      L.circleMarker(pt, { radius: 5, color: '#FFFFFF', weight: 2, fillColor: '#F59E0B', fillOpacity: 1 })
+        .bindTooltip(`Point #${idx + 1}`)
+        .addTo(drawGroupRef.current);
+    });
+    if (studioOutil === 'cable' && studioPoints.length >= 2) {
+      L.polyline(studioPoints, { color: '#F59E0B', weight: 4, dashArray: '8 5' }).addTo(drawGroupRef.current);
+    } else if (studioOutil === 'zi' && studioPoints.length >= 3) {
+      L.polygon(studioPoints, { color: '#6366F1', weight: 2.5, fillColor: '#6366F1', fillOpacity: 0.2 }).addTo(drawGroupRef.current);
+    }
+  }, [studioActif, studioOutil, studioPoints]);
 
   // Nettoyer l'instance Leaflet quand on quitte l'onglet carte
   useEffect(() => {
     if (onglet !== 'carte' && mapRef.current) {
       mapRef.current.remove();
       mapRef.current = null;
+      tileLayerRef.current = null;
       layerGroupRef.current = null;
+      drawGroupRef.current = null;
     }
   }, [onglet]);
 
@@ -444,6 +751,9 @@ export default function ReseauFtth() {
     try {
       await api.post('/ftth/tickets', {
         ...formTicket,
+        ville_zone: villeFiltre || null,
+        tube_assigne: formTicket.tube_assigne ? Number(formTicket.tube_assigne) : null,
+        fibre_assignee: formTicket.fibre_assignee ? Number(formTicket.fibre_assignee) : null,
         latitude: formTicket.latitude ? Number(formTicket.latitude) : null,
         longitude: formTicket.longitude ? Number(formTicket.longitude) : null,
         prestataire_compte_id: formTicket.prestataire_compte_id ? Number(formTicket.prestataire_compte_id) : null,
@@ -765,15 +1075,152 @@ export default function ReseauFtth() {
             <button onClick={chargerCarte} className="px-3 py-1.5 rounded-lg bg-[#0284C7] text-white text-sm font-medium">
               Filtrer
             </button>
-            <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer">
               <input type="checkbox" checked={avecPoteaux} onChange={(e) => setAvecPoteaux(e.target.checked)} />
               Poteaux
             </label>
-            <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600">
+            <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 cursor-pointer">
               <input type="checkbox" checked={avecZi} onChange={(e) => setAvecZi(e.target.checked)} />
               Zones ZI
             </label>
+            <label className="flex items-center gap-1.5 text-xs font-medium text-rose-700 cursor-pointer">
+              <input type="checkbox" checked={avecHeatmap} onChange={(e) => setAvecHeatmap(e.target.checked)} />
+              Points Noirs
+            </label>
+            <label className="flex items-center gap-1.5 text-xs font-medium text-emerald-700 cursor-pointer">
+              <input type="checkbox" checked={avecEquipesLive} onChange={(e) => setAvecEquipesLive(e.target.checked)} />
+              Équipes Live
+            </label>
+            <button
+              type="button"
+              onClick={() => setFondSatellite((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                fondSatellite ? 'bg-[#142D4E] text-white border-[#142D4E]' : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+              }`}
+            >
+              {fondSatellite ? 'Vue Plan' : 'Vue Satellite'}
+            </button>
+            {peutGererGfo && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStudioActif((v) => !v);
+                  setStudioOutil('');
+                  setStudioPoints([]);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                  studioActif ? 'bg-amber-500 text-white border-amber-600' : 'bg-sky-50 text-[#142D4E] border-sky-300 hover:bg-sky-100'
+                }`}
+              >
+                {studioActif ? 'Fermer Studio Réseau' : 'Studio Réseau (Dessiner sans QGIS)'}
+              </button>
+            )}
           </div>
+
+          {/* BARRE D'OUTILS STUDIO RÉSEAU (DESSIN DIRECT SUR LA CARTE SANS QGIS) */}
+          {studioActif && peutGererGfo && (
+            <div className="bg-amber-50/90 border border-amber-300 rounded-xl p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-extrabold text-[#142D4E]">
+                  STUDIO RÉSEAU · Dessinez votre réseau directement sur la carte ({villeFiltre || 'Matoto'})
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: 'sro', label: '+ Poser SRO' },
+                    { id: 'spc', label: '+ Poser SPC' },
+                    { id: 'pbo', label: '+ Poser PBO' },
+                    { id: 'poteau', label: '+ Poser Poteau' },
+                    { id: 'cable', label: 'Tracer un câble' },
+                    { id: 'zi', label: 'Dessiner Zone ZI' },
+                  ].map((tool) => (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => { setStudioOutil(tool.id); setStudioPoints([]); }}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-bold border cursor-pointer ${
+                        studioOutil === tool.id
+                          ? 'bg-[#142D4E] text-white border-[#142D4E]'
+                          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                      }`}
+                    >
+                      {tool.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={genererSouduresAutoStudio}
+                    disabled={studioEnCours}
+                    className="px-2.5 py-1 rounded-lg text-xs font-bold bg-[#0284C7] hover:bg-[#0369A1] text-white cursor-pointer"
+                  >
+                    Générer soudures (Auto)
+                  </button>
+                </div>
+              </div>
+
+              {studioOutil && (
+                <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-amber-200 text-xs">
+                  <input
+                    type="text"
+                    placeholder="Code optionnel (auto si vide)"
+                    value={studioCode}
+                    onChange={(e) => setStudioCode(e.target.value)}
+                    className="border border-slate-300 bg-white rounded-lg px-2.5 py-1 text-xs w-48"
+                  />
+                  {(studioOutil === 'cable' || studioOutil === 'spc') && (
+                    <select
+                      value={studioCapa}
+                      onChange={(e) => setStudioCapa(Number(e.target.value))}
+                      className="border border-slate-300 bg-white rounded-lg px-2 py-1 text-xs"
+                    >
+                      <option value={12}>12 FO</option>
+                      <option value={24}>24 FO</option>
+                      <option value={48}>48 FO</option>
+                      <option value={144}>144 FO</option>
+                    </select>
+                  )}
+                  {studioOutil === 'cable' && (
+                    <select
+                      value={studioFonction}
+                      onChange={(e) => setStudioFonction(e.target.value)}
+                      className="border border-slate-300 bg-white rounded-lg px-2 py-1 text-xs"
+                    >
+                      <option value="TRUNK">TRUNK</option>
+                      <option value="DISTRIBUTION">DISTRIBUTION</option>
+                      <option value="TRANSPORT">TRANSPORT</option>
+                    </select>
+                  )}
+
+                  {['sro', 'spc', 'pbo', 'poteau'].includes(studioOutil) ? (
+                    <span className="font-semibold text-amber-900">
+                      Cliquez directement à l'endroit souhaité sur la carte pour poser un {studioOutil.toUpperCase()}.
+                    </span>
+                  ) : (
+                    <>
+                      <span className="font-semibold text-amber-900">
+                        {studioPoints.length} point(s) posé(s)
+                        {studioOutil === 'cable' && studioPoints.length >= 2 ? ` · Longueur calculée : ${calcLongueurMetres(studioPoints)} m` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={enregistrerTraceStudio}
+                        disabled={studioEnCours}
+                        className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                      >
+                        Valider le tracé
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudioPoints([])}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold cursor-pointer"
+                      >
+                        Effacer
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {simulationCoupure && (
             <div className="bg-rose-950 text-white p-4 rounded-xl border border-rose-500 flex flex-wrap items-center justify-between gap-3">
@@ -831,6 +1278,7 @@ export default function ReseauFtth() {
                   onMajPortsPbo={(eq, nb) => majPortsPboDirect(eq, nb, true)}
                   onSimulerCoupure={(codeCable) => simulerCoupureCable(codeCable)}
                   onCreerTicket={(k, item) => ouvrirModalTicketDepuisElement(k, item)}
+                  onAssignerBrinTicket={(k, item, brin) => ouvrirModalTicketDepuisElement(k, item, brin)}
                   onOuvrirPlanComplet={(codeObj) => ouvrirPlanBoite(codeObj)}
                 />
               </div>
@@ -1043,6 +1491,20 @@ export default function ReseauFtth() {
                   <td className="p-3">
                     <div className="font-semibold">{t.element_code || t.titre}</div>
                     <div className="text-xs text-slate-500">{t.element_type.toUpperCase()} | SRO : {t.sro_code || '-'}</div>
+                    {(t.fibre_assignee || t.fibre_reelle) && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {t.fibre_assignee && (
+                          <span className="px-2 py-0.5 rounded bg-sky-100 text-sky-900 text-[10.5px] font-bold">
+                            Brin GFO : T{t.tube_assigne || Math.ceil(t.fibre_assignee / 12)} / F{t.fibre_assignee}
+                          </span>
+                        )}
+                        {t.fibre_reelle && Number(t.fibre_reelle) !== Number(t.fibre_assignee) && (
+                          <span className={`px-2 py-0.5 rounded text-[10.5px] font-bold ${t.brin_valide_gfo ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900 border border-amber-300'}`}>
+                            Terrain : T{t.tube_reel || Math.ceil(t.fibre_reelle / 12)} / F{t.fibre_reelle} {t.brin_valide_gfo ? '(Validé)' : '(À valider GFO)'}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td className="p-3">
                     <div className="text-xs font-medium">{CAUSES.find((c) => c.val === t.cause)?.label || t.cause}</div>
@@ -1083,6 +1545,11 @@ export default function ReseauFtth() {
                           requisition_statut: t.requisition_statut || 'aucune',
                           matCode: '',
                           matQte: 1,
+                          tube_assigne: t.tube_assigne ? String(t.tube_assigne) : '',
+                          fibre_assignee: t.fibre_assignee ? String(t.fibre_assignee) : '',
+                          tube_reel: t.tube_reel ? String(t.tube_reel) : '',
+                          fibre_reelle: t.fibre_reelle ? String(t.fibre_reelle) : '',
+                          motif_changement_brin: t.motif_changement_brin || '',
                         });
                       }}
                       className="px-2.5 py-1 rounded bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
@@ -1395,6 +1862,14 @@ export default function ReseauFtth() {
                     >
                       Exporter Câbles (CSV)
                     </a>
+                    <a
+                      href={`/api/v1/ftth/export/routing-csv${villeFiltre ? `?ville_zone=${encodeURIComponent(villeFiltre)}` : ''}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3 py-1.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-semibold hover:bg-emerald-100"
+                    >
+                      Exporter Routing (Excel)
+                    </a>
                   </div>
                 </div>
               </div>
@@ -1454,6 +1929,32 @@ export default function ReseauFtth() {
                 <option value="normale">Normale (PBO / Maintenance)</option>
               </select>
             </div>
+            <div className="bg-sky-50 border border-sky-200 rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div>
+                <div className="font-bold text-[#142D4E]">Diagnostic Photo IA (optionnel)</div>
+                <div className="text-[11px] text-slate-600">Chargez une photo de la panne pour pré-remplir automatiquement la cause et le diagnostic.</div>
+              </div>
+              <label className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold cursor-pointer">
+                {analyseIaEnCours ? 'Analyse IA...' : 'Analyser une photo'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  disabled={analyseIaEnCours}
+                  onChange={(e) => lancerDiagnosticPhotoIa(e.target.files?.[0])}
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-3 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+              <div>
+                <label className="text-[11px] font-bold text-slate-600">Tube de soudure assigné (GFO)</label>
+                <input type="number" min="1" max="24" placeholder="Ex. 2 (Orange)" value={formTicket.tube_assigne} onChange={(e) => setFormTicket({ ...formTicket, tube_assigne: e.target.value })} className="w-full border bg-white rounded-lg px-2.5 py-1.5 text-sm mt-0.5" />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-slate-600">Brin / Fibre assigné (GFO)</label>
+                <input type="number" min="1" max="288" placeholder="Ex. 15" value={formTicket.fibre_assignee} onChange={(e) => setFormTicket({ ...formTicket, fibre_assignee: e.target.value })} className="w-full border bg-white rounded-lg px-2.5 py-1.5 text-sm mt-0.5" />
+              </div>
+            </div>
             <input required placeholder="Titre de l'intervention" value={formTicket.titre} onChange={(e) => setFormTicket({ ...formTicket, titre: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" />
             <textarea rows="2" placeholder="Description / détails terrain" value={formTicket.description} onChange={(e) => setFormTicket({ ...formTicket, description: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" />
             <div className="grid grid-cols-2 gap-3">
@@ -1502,6 +2003,62 @@ export default function ReseauFtth() {
             </div>
             <div className="text-xs text-slate-600">
               Élément : <b>{modalDetailTicket.element_code || modalDetailTicket.titre}</b> | Mode matériel : <b>{modalDetailTicket.mode_materiel}</b> | Réquisition : <b>{modalDetailTicket.requisition_statut}</b>
+            </div>
+
+            {/* Bloc Double Contrôle Brin de Soudure (Consigne GFO + Changement Terrain Prestataire + Validation GFO) */}
+            <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-3 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-extrabold text-[#142D4E]">Consigne &amp; Suivi du Brin de Soudure</span>
+                {modalDetailTicket.fibre_assignee ? (
+                  <span className="px-2 py-0.5 rounded bg-[#142D4E] text-white font-bold">
+                    Assigné GFO : Tube {modalDetailTicket.tube_assigne || Math.ceil(modalDetailTicket.fibre_assignee / 12)} · Brin F{modalDetailTicket.fibre_assignee}
+                  </span>
+                ) : (
+                  <span className="text-slate-500">Aucun brin pré-assigné</span>
+                )}
+              </div>
+
+              {peutGererGfo && (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-[10.5px] font-semibold text-slate-600">Modifier Tube assigné (GFO)</label>
+                    <input type="number" min="1" max="24" value={formDetailTicket.tube_assigne} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, tube_assigne: e.target.value })} className="w-full border bg-white rounded px-2 py-1 mt-0.5" />
+                  </div>
+                  <div>
+                    <label className="text-[10.5px] font-semibold text-slate-600">Modifier Brin assigné (GFO)</label>
+                    <input type="number" min="1" max="288" value={formDetailTicket.fibre_assignee} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, fibre_assignee: e.target.value })} className="w-full border bg-white rounded px-2 py-1 mt-0.5" />
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-1.5 border-t border-sky-200/80 space-y-1.5">
+                <div className="font-bold text-slate-700">
+                  Changement de brin sur le terrain (si brin occupé ou cassé sur place) :
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input type="number" min="1" max="24" placeholder="Tube réellement soudé" value={formDetailTicket.tube_reel} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, tube_reel: e.target.value })} className="border bg-white rounded px-2 py-1" />
+                  <input type="number" min="1" max="288" placeholder="Brin réellement soudé (ex. F16)" value={formDetailTicket.fibre_reelle} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, fibre_reelle: e.target.value })} className="border bg-white rounded px-2 py-1" />
+                </div>
+                <input
+                  type="text"
+                  placeholder="Motif obligatoire du changement (ex. Brin F15 déjà occupé sur place)"
+                  value={formDetailTicket.motif_changement_brin}
+                  onChange={(e) => setFormDetailTicket({ ...formDetailTicket, motif_changement_brin: e.target.value })}
+                  className="w-full border bg-white rounded px-2.5 py-1"
+                />
+                {peutGererGfo && modalDetailTicket.fibre_reelle && !modalDetailTicket.brin_valide_gfo && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const upd = await majTicket(modalDetailTicket.id, { brin_valide_gfo: true });
+                      if (upd) setModalDetailTicket(upd);
+                    }}
+                    className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
+                  >
+                    Valider le nouveau brin terrain (mettre à jour le plan de soudure)
+                  </button>
+                )}
+              </div>
             </div>
             <textarea
               rows="2"
@@ -1590,6 +2147,11 @@ export default function ReseauFtth() {
                     travaux_effectues: formDetailTicket.travaux_effectues,
                     requisition_statut: formDetailTicket.requisition_statut,
                     materiel_consomme_json: mats,
+                    tube_assigne: formDetailTicket.tube_assigne ? Number(formDetailTicket.tube_assigne) : undefined,
+                    fibre_assignee: formDetailTicket.fibre_assignee ? Number(formDetailTicket.fibre_assignee) : undefined,
+                    tube_reel: formDetailTicket.tube_reel ? Number(formDetailTicket.tube_reel) : undefined,
+                    fibre_reelle: formDetailTicket.fibre_reelle ? Number(formDetailTicket.fibre_reelle) : undefined,
+                    motif_changement_brin: formDetailTicket.motif_changement_brin || undefined,
                   });
                   setModalDetailTicket(null);
                 }}

@@ -316,6 +316,7 @@ class FtthController extends Controller
     public function storeEquipement(Request $request)
     {
         $data = $request->validate([
+            'ville_zone' => 'nullable|string|max:80',
             'type' => 'required|in:spc,pbo,pbi,poteau,point_difficulte,croix',
             'code' => 'required|string|max:140',
             'sro_code' => 'nullable|string|max:80',
@@ -410,6 +411,7 @@ class FtthController extends Controller
     public function storeCable(Request $request)
     {
         $data = $request->validate([
+            'ville_zone' => 'nullable|string|max:80',
             'code_cable' => 'required|string|max:140',
             'sro_code' => 'nullable|string|max:80',
             'trunk' => 'nullable|string|max:60',
@@ -543,10 +545,13 @@ class FtthController extends Controller
     public function storeTicket(Request $request)
     {
         $data = $request->validate([
+            'ville_zone' => 'nullable|string|max:80',
             'sro_code' => 'nullable|string|max:80',
             'element_type' => 'required|in:cable,spc,pbo,poteau,autre',
             'element_id' => 'nullable|integer',
             'element_code' => 'nullable|string|max:140',
+            'tube_assigne' => 'nullable|integer|min:1|max:24',
+            'fibre_assignee' => 'nullable|integer|min:1|max:288',
             'priorite' => 'nullable|in:critique,haute,normale',
             'cause' => 'required|in:cable_brule,cable_coupe,cable_vandalise,pbo_sature,poteau_endommage,defaut_soudure,densification,autre',
             'titre' => 'required|string|max:200',
@@ -576,11 +581,15 @@ class FtthController extends Controller
 
         $ticket = FtthTicketMaintenance::create([
             'entreprise_id' => $entrepriseId,
+            'ville_zone' => $data['ville_zone'] ?? null,
             'reference' => $ref,
             'sro_code' => $data['sro_code'] ?? null,
             'element_type' => $data['element_type'],
             'element_id' => $data['element_id'] ?? null,
             'element_code' => $data['element_code'] ?? null,
+            'tube_assigne' => $data['tube_assigne'] ?? null,
+            'fibre_assignee' => $data['fibre_assignee'] ?? null,
+            'brin_valide_gfo' => true,
             'priorite' => $data['priorite'] ?? 'haute',
             'statut' => !empty($data['prestataire_compte_id']) ? 'assigne' : 'ouvert',
             'cause' => $data['cause'],
@@ -619,7 +628,30 @@ class FtthController extends Controller
             'materiel_consomme_json' => 'sometimes|array',
             'requisition_statut' => 'sometimes|in:aucune,demandee,validee,livree,refusee',
             'garantie_jours' => 'sometimes|integer|min:7|max:365',
+            'tube_assigne' => 'sometimes|nullable|integer|min:1|max:24',
+            'fibre_assignee' => 'sometimes|nullable|integer|min:1|max:288',
+            'tube_reel' => 'sometimes|nullable|integer|min:1|max:24',
+            'fibre_reelle' => 'sometimes|nullable|integer|min:1|max:288',
+            'motif_changement_brin' => 'sometimes|nullable|string|max:500',
+            'brin_valide_gfo' => 'sometimes|boolean',
         ]);
+
+        // Gestion double contrôle du brin de soudure (GFO vs changement terrain Prestataire)
+        $estGfoOuAdmin = $compte && in_array($compte->role, ['super_admin', 'admin', 'gfo'], true);
+        $aModifieBrinTerrain = (array_key_exists('fibre_reelle', $data) && $data['fibre_reelle'] !== null)
+            || (array_key_exists('tube_reel', $data) && $data['tube_reel'] !== null);
+
+        if ($aModifieBrinTerrain && !$estGfoOuAdmin) {
+            if (empty(trim((string) ($data['motif_changement_brin'] ?? $ticket->motif_changement_brin ?? '')))) {
+                return response()->json([
+                    'message' => 'Un motif est obligatoire lorsque le prestataire modifie le brin de soudure sur le terrain.',
+                ], 422);
+            }
+            $data['brin_change_par_compte_id'] = $compte?->id;
+            $data['brin_valide_gfo'] = false;
+        } elseif ($estGfoOuAdmin && !empty($data['brin_valide_gfo'])) {
+            $data['brin_valide_gfo'] = true;
+        }
 
         $ancienStatut = $ticket->statut;
         $nouveauStatut = $data['statut'] ?? $ancienStatut;
@@ -671,6 +703,33 @@ class FtthController extends Controller
         }
 
         $ticket->update($data);
+
+        // Si le ticket est clôturé ou le brin terrain validé par GFO, synchroniser automatiquement la table de routage optique
+        $brinFinalFibre = $ticket->fibre_reelle ?: $ticket->fibre_assignee;
+        $brinFinalTube = $ticket->tube_reel ?: $ticket->tube_assigne ?: ($brinFinalFibre ? (int) ceil($brinFinalFibre / 12) : null);
+        if (
+            $brinFinalFibre && $ticket->element_code
+            && (($nouveauStatut === 'cloture' && $ancienStatut !== 'cloture') || ($estGfoOuAdmin && !empty($data['brin_valide_gfo'])))
+        ) {
+            FtthRoutingFibre::updateOrCreate(
+                [
+                    'entreprise_id' => Tenant::entrepriseId(),
+                    'objet_nom' => $ticket->element_code,
+                    'fibre_entrant' => (int) $brinFinalFibre,
+                ],
+                [
+                    'ville_zone' => $ticket->ville_zone,
+                    'sro_code' => $ticket->sro_code,
+                    'tube_entrant' => (int) $brinFinalTube,
+                    'action' => $ticket->element_type === 'cable' ? 'Joint' : 'Splice',
+                    'tube_sortant' => (int) $brinFinalTube,
+                    'fibre_sortant' => (int) $brinFinalFibre,
+                    'pbo_destination' => "Ticket {$ticket->reference}" . ($ticket->motif_changement_brin ? " (Modifié terrain)" : ''),
+                    'source' => 'ticket_valide',
+                ]
+            );
+        }
+
         return response()->json($ticket->fresh()->load(['prestataire:id,nom', 'technicien:id,nom']));
     }
 
@@ -719,6 +778,7 @@ class FtthController extends Controller
     {
         $ticket = FtthTicketMaintenance::findOrFail($ticketId);
         $data = $request->validate([
+            'ville_zone' => 'nullable|string|max:80',
             'code_cable' => 'required|string|max:140',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
@@ -907,5 +967,183 @@ class FtthController extends Controller
             'Content-Type' => 'text/csv; charset=UTF-8',
             'Content-Disposition' => 'attachment; filename="reseau_ftth_cables.csv"',
         ]);
+    }
+
+    public function storeZone(Request $request)
+    {
+        $data = $request->validate([
+            'ville_zone' => 'nullable|string|max:80',
+            'type' => 'required|in:nro,sro,zi',
+            'code' => 'required|string|max:100',
+            'nom' => 'nullable|string|max:160',
+            'parent_code' => 'nullable|string|max:100',
+            'nb_el_zone' => 'nullable|integer|min:0',
+            'latitude' => 'nullable|numeric|between:-90,90',
+            'longitude' => 'nullable|numeric|between:-180,180',
+            'geometrie_json' => 'nullable|string',
+        ]);
+
+        $zone = FtthZone::updateOrCreate(
+            [
+                'entreprise_id' => Tenant::entrepriseId(),
+                'type' => $data['type'],
+                'code' => trim($data['code']),
+            ],
+            array_merge($data, [
+                'entreprise_id' => Tenant::entrepriseId(),
+                'nom' => $data['nom'] ?? trim($data['code']),
+                'valide' => true,
+                'source' => 'studio_carte',
+            ])
+        );
+
+        return response()->json($zone, 201);
+    }
+
+    public function exportRoutingCsv(Request $request)
+    {
+        $ville = trim((string) $request->query('ville_zone', ''));
+        $sro = trim((string) $request->query('sro', ''));
+        $rows = FtthRoutingFibre::query()
+            ->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville))
+            ->when($sro !== '', fn ($q) => $q->where('sro_code', $sro))
+            ->orderBy('sro_code')
+            ->orderBy('objet_nom')
+            ->orderBy('tube_entrant')
+            ->orderBy('fibre_entrant')
+            ->limit(15000)
+            ->get();
+
+        $lines = ["\xEF\xBB\xBFVille;SRO;OLT;Carte;Port;Splitter;Sortie;Cable_Entrant;Tube_In;Fibre_In;Action;Objet_SPC;Fibre_Out;Tube_Out;Cable_Sortant;PBO_Destination"];
+        foreach ($rows as $r) {
+            $lines[] = implode(';', [
+                $r->ville_zone, $r->sro_code, $r->olt_name, $r->olt_carte, $r->olt_port,
+                $r->splitter_name, $r->splitter_output, $r->cable_entrant, $r->tube_entrant,
+                $r->fibre_entrant, $r->action, $r->objet_nom, $r->fibre_sortant,
+                $r->tube_sortant, $r->cable_sortant, $r->pbo_destination,
+            ]);
+        }
+
+        $fname = 'routing_table_' . ($ville ? strtolower($ville) : 'all') . '.csv';
+        return response(implode("\n", $lines), 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => "attachment; filename=\"{$fname}\"",
+        ]);
+    }
+
+    public function diagnosticPhotoIa(Request $request)
+    {
+        $request->validate([
+            'photo' => 'required|file|mimes:jpg,jpeg,png,webp|max:10240',
+            'contexte' => 'nullable|string|max:300',
+        ]);
+
+        $file = $request->file('photo');
+        $mime = $file->getMimeType() ?: 'image/jpeg';
+        $b64 = base64_encode(file_get_contents($file->getRealPath()));
+        $apiKey = env('OPENAI_API_KEY') ?: config('services.openai.key');
+
+        if (!$apiKey) {
+            return response()->json([
+                'cause' => 'cable_coupe',
+                'priorite' => 'haute',
+                'titre' => 'Anomalie terrain détectée sur photo',
+                'diagnostic' => 'Clé IA Vision non configurée sur le serveur : vérifiez visuellement le câble/boîtier sur place.',
+                'confiance' => 50,
+            ]);
+        }
+
+        try {
+            $resp = \Illuminate\Support\Facades\Http::withToken($apiKey)
+                ->timeout(30)
+                ->post('https://api.openai.com/v1/chat/completions', [
+                    'model' => 'gpt-4o-mini',
+                    'response_format' => ['type' => 'json_object'],
+                    'messages' => [
+                        [
+                            'role' => 'system',
+                            'content' => 'Tu es un ingénieur FTTH expert en maintenance réseau fibre optique. Analyse la photo terrain et réponds strictement en JSON avec les clés: cause (une valeur exacte parmi: cable_brule, cable_coupe, cable_vandalise, pbo_sature, poteau_endommage, defaut_soudure, densification, autre), priorite (critique, haute, normale), titre (max 80 caractères, français), diagnostic (2 phrases claires et techniques en français), confiance (entier 0-100).',
+                        ],
+                        [
+                            'role' => 'user',
+                            'content' => [
+                                ['type' => 'text', 'text' => 'Analyse cet incident FTTH terrain. Contexte: ' . ($request->input('contexte') ?: 'Maintenance réseau FTTH')],
+                                ['type' => 'image_url', 'image_url' => ['url' => "data:{$mime};base64,{$b64}"]],
+                            ],
+                        ],
+                    ],
+                ]);
+
+            if ($resp->successful()) {
+                $content = $resp->json('choices.0.message.content');
+                $parsed = json_decode((string) $content, true);
+                if (is_array($parsed) && !empty($parsed['cause'])) {
+                    return response()->json($parsed);
+                }
+            }
+        } catch (\Throwable $e) {
+            // Repli gracieux
+        }
+
+        return response()->json([
+            'cause' => 'cable_coupe',
+            'priorite' => 'haute',
+            'titre' => 'Incident fibre optique à vérifier sur site',
+            'diagnostic' => 'Photo reçue. Analyse automatique indisponible temporairement : vérifiez l\'intégrité du câble, des soudures et du support.',
+            'confiance' => 60,
+        ]);
+    }
+
+    public function equipesLive()
+    {
+        $entrepriseId = Tenant::entrepriseId();
+        $positions = [];
+
+        // 1. Dernières positions GPS issues des tickets maintenance actifs
+        $tickets = FtthTicketMaintenance::with(['technicien:id,nom,role', 'prestataire:id,nom'])
+            ->whereNotIn('statut', ['cloture', 'rejete'])
+            ->whereNotNull('latitude')
+            ->whereNotNull('longitude')
+            ->orderByDesc('updated_at')
+            ->limit(40)
+            ->get();
+
+        foreach ($tickets as $t) {
+            $positions[] = [
+                'id' => 't-' . $t->id,
+                'nom' => $t->technicien?->nom ?: ($t->prestataire?->nom ?: 'Équipe Maintenance'),
+                'statut' => $t->statut,
+                'mission' => $t->reference . ' · ' . ($t->element_code ?: $t->titre),
+                'latitude' => (float) $t->latitude,
+                'longitude' => (float) $t->longitude,
+                'maj_le' => optional($t->updated_at)->toIso8601String(),
+                'source' => 'maintenance_gfo',
+            ];
+        }
+
+        // 2. Positions récentes des techniciens depuis les interventions terrain (si présentes)
+        if (\Illuminate\Support\Facades\Schema::hasTable('interventions')) {
+            $intvs = DB::table('interventions')
+                ->where('entreprise_id', $entrepriseId)
+                ->whereNotNull('latitude')
+                ->whereNotNull('longitude')
+                ->orderByDesc('updated_at')
+                ->limit(25)
+                ->get(['id', 'client_nom', 'statut', 'latitude', 'longitude', 'updated_at']);
+            foreach ($intvs as $iv) {
+                $positions[] = [
+                    'id' => 'iv-' . $iv->id,
+                    'nom' => 'Équipe Terrain #' . $iv->id,
+                    'statut' => $iv->statut ?? 'en_cours',
+                    'mission' => $iv->client_nom ?: 'Intervention terrain',
+                    'latitude' => (float) $iv->latitude,
+                    'longitude' => (float) $iv->longitude,
+                    'maj_le' => (string) $iv->updated_at,
+                    'source' => 'terrain',
+                ];
+            }
+        }
+
+        return response()->json(['equipes' => $positions]);
     }
 }

@@ -33,6 +33,7 @@ export default function InspecteurElementReseau({
   onMajPortsPbo,
   onSimulerCoupure,
   onCreerTicket,
+  onAssignerBrinTicket,
   onOuvrirPlanComplet,
 }) {
   const [tubeActif, setTubeActif] = useState(1);
@@ -672,13 +673,22 @@ export default function InspecteurElementReseau({
             )}
 
             <div className="flex flex-wrap gap-2 pt-0.5">
+              {onAssignerBrinTicket && (
+                <button
+                  type="button"
+                  onClick={() => onAssignerBrinTicket(kind === 'joint' ? 'joint' : 'spc', eqSpc, brinSel)}
+                  className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer"
+                >
+                  Assigner ce brin en ticket
+                </button>
+              )}
               {onUtiliserBrin && (
                 <button
                   type="button"
                   onClick={() => onUtiliserBrin(codeSpc, eqSpc?.sro_code, brinSel)}
                   className="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold cursor-pointer"
                 >
-                  Affecter ce brin à un joint
+                  Affecter à un joint
                 </button>
               )}
               {onCreerTicket && (

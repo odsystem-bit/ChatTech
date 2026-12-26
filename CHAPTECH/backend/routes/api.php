@@ -238,9 +238,13 @@ Route::prefix('v1')->group(function () {
             Route::post('cables', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeCable']);
             Route::post('routing', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeRouting']);
             Route::post('villes', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeVilleZone']);
+            Route::post('zones', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeZone']);
             Route::post('studio/auto-routing', [\App\Http\Controllers\Api\V1\FtthController::class, 'autoGenererRouting']);
+            Route::post('tickets/diagnostic-ia', [\App\Http\Controllers\Api\V1\FtthController::class, 'diagnosticPhotoIa']);
+            Route::get('equipes-live', [\App\Http\Controllers\Api\V1\FtthController::class, 'equipesLive']);
             Route::get('stock-tampon', [\App\Http\Controllers\Api\V1\FtthController::class, 'stockTampon']);
             Route::get('export/cables-csv', [\App\Http\Controllers\Api\V1\FtthController::class, 'exportCablesCsv']);
+            Route::get('export/routing-csv', [\App\Http\Controllers\Api\V1\FtthController::class, 'exportRoutingCsv']);
 
             Route::middleware('role:super_admin,admin,gfo,logistique')->group(function () {
                 Route::patch('parametres', [\App\Http\Controllers\Api\V1\FtthController::class, 'updateParametres']);
