@@ -9,7 +9,7 @@ class FtthTicketMaintenance extends TenantModel
     protected $table = 'ftth_tickets_maintenance';
 
     protected $fillable = [
-        'entreprise_id', 'reference', 'sro_code', 'element_type', 'element_id',
+        'entreprise_id', 'ville_zone', 'reference', 'sro_code', 'element_type', 'element_id',
         'element_code', 'priorite', 'statut', 'cause', 'titre', 'description',
         'diagnostic', 'travaux_effectues', 'latitude', 'longitude',
         'cree_par_compte_id', 'prestataire_compte_id', 'technicien_compte_id',

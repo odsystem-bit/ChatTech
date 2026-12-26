@@ -9,7 +9,7 @@ class FtthZone extends TenantModel
     protected $table = 'ftth_zones';
 
     protected $fillable = [
-        'entreprise_id', 'type', 'code', 'nom', 'parent_code',
+        'entreprise_id', 'ville_zone', 'type', 'code', 'nom', 'parent_code',
         'nb_el_zone', 'valide', 'latitude', 'longitude',
         'geometrie_json', 'source', 'meta_json',
     ];

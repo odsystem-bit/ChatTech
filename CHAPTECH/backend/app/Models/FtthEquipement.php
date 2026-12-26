@@ -9,7 +9,7 @@ class FtthEquipement extends TenantModel
     protected $table = 'ftth_equipements';
 
     protected $fillable = [
-        'entreprise_id', 'type', 'code', 'sro_code', 'trunk',
+        'entreprise_id', 'ville_zone', 'type', 'code', 'sro_code', 'trunk',
         'capacite', 'ports_total', 'ports_utilises', 'cable_code',
         'fibre_range', 'pole_id', 'zi_code', 'latitude', 'longitude',
         'statut', 'rot_image_path', 'photos_json', 'attributes_json',

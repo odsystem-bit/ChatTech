@@ -226,6 +226,8 @@ Route::prefix('v1')->group(function () {
             Route::patch('equipements/{id}', [\App\Http\Controllers\Api\V1\FtthController::class, 'updateEquipement']);
             Route::post('cables', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeCable']);
             Route::post('routing', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeRouting']);
+            Route::post('villes', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeVilleZone']);
+            Route::post('studio/auto-routing', [\App\Http\Controllers\Api\V1\FtthController::class, 'autoGenererRouting']);
             Route::get('stock-tampon', [\App\Http\Controllers\Api\V1\FtthController::class, 'stockTampon']);
             Route::get('export/cables-csv', [\App\Http\Controllers\Api\V1\FtthController::class, 'exportCablesCsv']);
 

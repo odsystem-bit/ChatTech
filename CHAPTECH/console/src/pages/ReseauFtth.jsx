@@ -57,7 +57,11 @@ export default function ReseauFtth() {
   const [carteData, setCarteData] = useState({ cables: [], equipements: [], poteaux: [], zis: [], joints: [], tickets_actifs: [] });
   const [tickets, setTickets] = useState([]);
   const [stockTampon, setStockTampon] = useState({ periode_mois: new Date().toISOString().slice(0, 7), lignes: [] });
+  const [villeFiltre, setVilleFiltre] = useState('');
   const [sroFiltre, setSroFiltre] = useState('');
+  const [simulationCoupure, setSimulationCoupure] = useState(null);
+  const [villeImport, setVilleImport] = useState('Matoto');
+  const [nouvelleVilleNom, setNouvelleVilleNom] = useState('');
   const [recherche, setRecherche] = useState('');
   const [avecPoteaux, setAvecPoteaux] = useState(false);
   const [avecZi, setAvecZi] = useState(false);
@@ -114,12 +118,14 @@ export default function ReseauFtth() {
   const mapRef = useRef(null);
   const layerGroupRef = useRef(null);
 
-  async function chargerTout() {
+  async function chargerTout(villeOverride) {
+    const v = villeOverride !== undefined ? villeOverride : villeFiltre;
     setCharge(true);
     setErreur(null);
     try {
+      const qv = v ? `?ville_zone=${encodeURIComponent(v)}` : '';
       const [d, t, st] = await Promise.all([
-        api.get('/ftth/dashboard'),
+        api.get(`/ftth/dashboard${qv}`),
         api.get('/ftth/tickets'),
         api.get('/ftth/stock-tampon'),
       ]);
@@ -144,6 +150,7 @@ export default function ReseauFtth() {
   async function chargerCarte() {
     try {
       const params = new URLSearchParams();
+      if (villeFiltre) params.set('ville_zone', villeFiltre);
       if (sroFiltre) params.set('sro', sroFiltre);
       if (recherche) params.set('q', recherche);
       if (avecPoteaux) params.set('avec_poteaux', '1');
@@ -152,6 +159,36 @@ export default function ReseauFtth() {
       setCarteData(res || { cables: [], equipements: [], poteaux: [], zis: [], joints: [], tickets_actifs: [] });
     } catch (e) {
       setErreur(e.message);
+    }
+  }
+
+  async function simulerCoupureCable(codeCable) {
+    if (!codeCable) return;
+    setErreur(null);
+    try {
+      const entId = dash?.entreprise_id || compte?.entreprise_id || 1;
+      const r = await fetch(`/sig-api/sig/simuler-coupure?entreprise_id=${entId}&code_cable=${encodeURIComponent(codeCable)}`);
+      if (!r.ok) throw new Error('Moteur Python SIG indisponible.');
+      const data = await r.json();
+      setSimulationCoupure(data);
+    } catch (e) {
+      setErreur(e.message);
+    }
+  }
+
+  async function creerNouvelleVille(e) {
+    e.preventDefault();
+    if (!nouvelleVilleNom.trim()) return;
+    try {
+      await api.post('/ftth/villes', { nom: nouvelleVilleNom.trim() });
+      const created = nouvelleVilleNom.trim();
+      setNouvelleVilleNom('');
+      setVilleFiltre(created);
+      setVilleImport(created);
+      setMessage(`Nouvelle ville "${created}" créée. Vous pouvez importer un .gpkg ou créer vos éléments de zéro.`);
+      chargerTout(created);
+    } catch (err) {
+      setErreur(err.message);
     }
   }
 
@@ -172,8 +209,9 @@ export default function ReseauFtth() {
   }, []);
 
   useEffect(() => {
+    chargerTout(villeFiltre);
     chargerCarte();
-  }, [sroFiltre, avecPoteaux, avecZi]);
+  }, [villeFiltre, sroFiltre, avecPoteaux, avecZi]);
 
   // Initialisation et mise à jour de la carte Leaflet
   useEffect(() => {
@@ -220,7 +258,8 @@ export default function ReseauFtth() {
               Marqueurs : ${c.marqueur_debut || '?'} -> ${c.marqueur_fin || '?'}<br/>
               Statut : ${c.statut}<br/>
               <b>Joints posés : ${c.nb_joints}</b> | Pannes : ${c.nb_pannes}<br/>
-              <button onclick="window.__chaptechNewTicket && window.__chaptechNewTicket('cable','${c.code_cable}','${c.sro_code || ''}',${pts[0][0]},${pts[0][1]})" style="margin-top:6px;padding:4px 8px;background:#DC2626;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;">Ticket panne</button>
+              <button onclick="window.__chaptechSimCoupure && window.__chaptechSimCoupure('${c.code_cable}')" style="margin-top:6px;padding:4px 8px;background:#F59E0B;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:bold;">Simuler coupure</button>
+              <button onclick="window.__chaptechNewTicket && window.__chaptechNewTicket('cable','${c.code_cable}','${c.sro_code || ''}',${pts[0][0]},${pts[0][1]})" style="margin-top:6px;margin-left:4px;padding:4px 8px;background:#DC2626;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;">Ticket panne</button>
             </div>`
           );
           pts.forEach((p) => { if (Array.isArray(p) && p.length === 2) bounds.push(p); });
@@ -229,13 +268,21 @@ export default function ReseauFtth() {
     });
 
     // 3. Equipements (SPC, PBO, PBI, Points difficulté)
+    const impactSet = new Set([
+      ...(simulationCoupure?.spc_impactes || []),
+      ...(simulationCoupure?.pbo_impactes || []),
+    ]);
     (carteData.equipements || []).forEach((eq) => {
       if (!eq.latitude || !eq.longitude) return;
       const latlng = [Number(eq.latitude), Number(eq.longitude)];
       bounds.push(latlng);
+      const estImpacte = impactSet.has(eq.code);
       let color = '#10B981';
       let radius = 6;
-      if (eq.type === 'spc') {
+      if (estImpacte) {
+        color = '#EF4444';
+        radius = 10;
+      } else if (eq.type === 'spc') {
         color = '#4F46E5';
         radius = 8;
       } else if (eq.type === 'pbo' || eq.type === 'pbi') {
@@ -295,6 +342,7 @@ export default function ReseauFtth() {
     }
 
     window.__chaptechOpenPlan = (code) => ouvrirPlanBoite(code);
+    window.__chaptechSimCoupure = (codeCable) => simulerCoupureCable(codeCable);
     window.__chaptechNewTicket = (type, code, sro, lat, lng) => {
       setFormTicket((prev) => ({
         ...prev,
@@ -307,7 +355,7 @@ export default function ReseauFtth() {
       }));
       setModalTicket(true);
     };
-  }, [onglet, carteData]);
+  }, [onglet, carteData, simulationCoupure]);
 
   // Nettoyer l'instance Leaflet quand on quitte l'onglet carte
   useEffect(() => {
@@ -457,11 +505,16 @@ export default function ReseauFtth() {
         const res = await api.post('/ftth/import/rot-images', fd);
         setMessage(res.message || 'Images RoT importées.');
       } else if (type === 'gpkg') {
+        const entId = dash?.entreprise_id || compte?.entreprise_id || 1;
+        fd.append('entreprise_id', String(entId));
+        fd.append('ville_zone', villeImport || villeFiltre || 'Matoto');
         fd.append('fichier', files[0]);
-        if (inclurePoteauxImport) fd.append('inclure_poteaux', '1');
-        const res = await api.post('/ftth/import/gpkg', fd);
+        if (inclurePoteauxImport) fd.append('inclure_poteaux', 'true');
+        const r = await fetch('/sig-api/sig/import-gpkg', { method: 'POST', body: fd });
+        const res = await r.json();
+        if (!r.ok) throw new Error(res.detail || 'Erreur import Python QGIS.');
         const s = res.stats || {};
-        setMessage(`GeoPackage importé : ${s.cables || 0} câbles, ${s.spc || 0} SPC, ${s.pbo || 0} PBO, ${s.zi || 0} ZI, ${s.poteaux || 0} poteaux.`);
+        setMessage(`Import Python (${s.ville_zone}) : ${s.cables || 0} câbles, ${s.spc || 0} SPC, ${s.pbo || 0} PBO, ${s.zi || 0} ZI, ${s.poteaux || 0} poteaux.`);
       } else if (type === 'xlsx') {
         fd.append('fichier', files[0]);
         const res = await api.post('/ftth/import/routing-xlsx', fd);
@@ -529,6 +582,44 @@ export default function ReseauFtth() {
         </div>
       )}
 
+      {/* Barre Multi-Villes (Matoto, Sonfonia, + Nouvelle Ville) */}
+      <div className="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs font-bold text-slate-500 mr-1">Ville / Zone :</span>
+          <button
+            type="button"
+            onClick={() => { setVilleFiltre(''); setSroFiltre(''); setSimulationCoupure(null); }}
+            className={`px-3 py-1 rounded-full text-xs font-bold border ${villeFiltre === '' ? 'bg-[#142D4E] text-white border-[#142D4E]' : 'bg-slate-50 text-slate-600 border-slate-200'}`}
+          >
+            Toutes les villes
+          </button>
+          {(dash?.villes_zones || []).map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => { setVilleFiltre(v); setVilleImport(v); setSroFiltre(''); setSimulationCoupure(null); }}
+              className={`px-3 py-1 rounded-full text-xs font-bold border ${villeFiltre === v ? 'bg-[#0284C7] text-white border-[#0284C7]' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}`}
+            >
+              {v}
+            </button>
+          ))}
+        </div>
+        {peutGererGfo && (
+          <form onSubmit={creerNouvelleVille} className="flex items-center gap-1.5">
+            <input
+              type="text"
+              placeholder="Nouvelle ville (ex. Coyah)..."
+              value={nouvelleVilleNom}
+              onChange={(e) => setNouvelleVilleNom(e.target.value)}
+              className="border border-slate-300 rounded-lg px-2.5 py-1 text-xs w-44"
+            />
+            <button type="submit" className="px-2.5 py-1 rounded-lg bg-[#142D4E] text-white text-xs font-bold">
+              + Créer ville
+            </button>
+          </form>
+        )}
+      </div>
+
       {/* KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
         <div className="bg-white rounded-xl border border-slate-200 p-3.5">
@@ -564,6 +655,7 @@ export default function ReseauFtth() {
           { id: 'plan', label: 'Boîtier 3D & Soudures' },
           { id: 'tickets', label: `Tickets Maintenance (${tickets.length})` },
           { id: 'stock', label: 'Stock Tampon' },
+          { id: 'direction', label: 'Direction & SLA' },
           { id: 'alertes', label: `Alertes & Import (${totalAlertes})` },
         ].map((tab) => (
           <button
@@ -610,6 +702,31 @@ export default function ReseauFtth() {
               Zones ZI
             </label>
           </div>
+
+          {simulationCoupure && (
+            <div className="bg-rose-950 text-white p-4 rounded-xl border border-rose-500 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-sm font-extrabold text-rose-200">
+                  SIMULATION DE COUPURE OPTIQUE : {simulationCoupure.code_cable}
+                </div>
+                <div className="text-xs">
+                  <b>{simulationCoupure.nb_spc_impactes}</b> boîtier(s) SPC coupés | <b>{simulationCoupure.nb_pbo_impactes}</b> PBO impactés | Jusqu'à <b>{simulationCoupure.estimation_abonnes_max}</b> abonnés | OLT : {(simulationCoupure.olts_sources || []).slice(0, 4).join(', ') || '-'}
+                </div>
+                {(simulationCoupure.fibres_secours || []).length > 0 && (
+                  <div className="text-[11px] text-amber-300">
+                    Brins de secours libres repérés : {simulationCoupure.fibres_secours.slice(0, 3).join(' | ')}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSimulationCoupure(null)}
+                className="px-3 py-1.5 rounded-lg bg-white text-rose-900 text-xs font-bold"
+              >
+                Fermer simulation
+              </button>
+            </div>
+          )}
 
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
             <div ref={mapContainerRef} style={{ height: '540px', width: '100%' }} />
@@ -1001,6 +1118,77 @@ export default function ReseauFtth() {
         </div>
       )}
 
+      {/* ONGLET DIRECTION & SLA (LOT 6D) */}
+      {onglet === 'direction' && (
+        <div className="space-y-4">
+          <div className="flex justify-between items-center bg-white p-4 rounded-xl border border-slate-200">
+            <div>
+              <h3 className="font-bold text-[#142D4E]">Tableau de bord Direction GFO {villeFiltre ? `(${villeFiltre})` : '(Global)'}</h3>
+              <p className="text-xs text-slate-500">Avancement déploiement, métrage câble et performance SLA des prestataires.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="px-4 py-2 rounded-lg bg-[#142D4E] text-white text-xs font-bold"
+            >
+              Imprimer Rapport Direction (PDF)
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+              <h4 className="font-bold text-sm text-[#142D4E]">Avancement des câbles par statut</h4>
+              {(dash?.direction?.avancement_cables || []).map((row) => {
+                const totalC = Math.max(1, Number(stats.cables) || 1);
+                const pct = Math.round((Number(row.total) / totalC) * 100);
+                return (
+                  <div key={row.statut || 'inconnu'} className="space-y-1">
+                    <div className="flex justify-between text-xs font-semibold">
+                      <span>{row.statut || 'Non défini'} ({row.total} câbles)</span>
+                      <span>{(Number(row.longueur_totale_m || 0) / 1000).toFixed(2)} km ({pct}%)</span>
+                    </div>
+                    <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                      <div className="h-full bg-[#0284C7]" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+              <h4 className="font-bold text-sm text-[#142D4E]">Performance & Garanties par Prestataire</h4>
+              {(dash?.direction?.performance_prestataires || []).length === 0 ? (
+                <p className="text-xs text-slate-400">Aucun ticket assigné à un prestataire sur cette zone pour le moment.</p>
+              ) : (
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 border-b">
+                    <tr>
+                      <th className="p-2 text-left">Prestataire</th>
+                      <th className="p-2 text-right">Tickets</th>
+                      <th className="p-2 text-right">Clôturés</th>
+                      <th className="p-2 text-right">Sous garantie</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {(dash?.direction?.performance_prestataires || []).map((p) => {
+                      const nom = (dash?.prestataires || []).find((x) => Number(x.id) === Number(p.prestataire_compte_id))?.nom || `#${p.prestataire_compte_id}`;
+                      return (
+                        <tr key={p.prestataire_compte_id}>
+                          <td className="p-2 font-semibold">{nom}</td>
+                          <td className="p-2 text-right">{p.total_tickets}</td>
+                          <td className="p-2 text-right text-emerald-700 font-bold">{p.clotures}</td>
+                          <td className="p-2 text-right text-rose-600 font-bold">{p.reprises_garantie}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ONGLET 5 : ALERTES PRÉDICTIVES, IMPORT GFO & PARAMÈTRES */}
       {onglet === 'alertes' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -1068,11 +1256,20 @@ export default function ReseauFtth() {
                 <h3 className="font-bold text-[#142D4E]">Importateur Réseau GFO (QGIS / Excel / RoT)</h3>
 
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2">
-                  <div className="text-sm font-semibold">1. GeoPackage QGIS (.gpkg)</div>
-                  <label className="flex items-center gap-2 text-xs text-slate-600">
-                    <input type="checkbox" checked={inclurePoteauxImport} onChange={(e) => setInclurePoteauxImport(e.target.checked)} />
-                    Inclure la couche Poteaux (peut contenir 10 000+ poteaux)
-                  </label>
+                  <div className="text-sm font-semibold">1. Import Python Universel GeoPackage QGIS (.gpkg)</div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Nom de la ville (ex. Sonfonia, Matoto)"
+                      value={villeImport}
+                      onChange={(e) => setVilleImport(e.target.value)}
+                      className="border border-slate-300 rounded-lg px-2.5 py-1 text-xs w-48 bg-white"
+                    />
+                    <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                      <input type="checkbox" checked={inclurePoteauxImport} onChange={(e) => setInclurePoteauxImport(e.target.checked)} />
+                      Inclure les poteaux
+                    </label>
+                  </div>
                   <input
                     type="file"
                     accept=".gpkg"
@@ -1106,16 +1303,26 @@ export default function ReseauFtth() {
                 </div>
 
                 {importEnCours && <div className="text-xs font-semibold text-[#0284C7]">Importation en cours, merci de patienter...</div>}
-                <div className="pt-2 border-t border-slate-200 flex justify-between items-center">
+                <div className="pt-2 border-t border-slate-200 flex flex-wrap justify-between items-center gap-2">
                   <span className="text-xs text-slate-500">Export bureau d'études GFO :</span>
-                  <a
-                    href="/api/v1/ftth/export/cables-csv"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
-                  >
-                    Exporter Câbles (CSV)
-                  </a>
+                  <div className="flex gap-2">
+                    <a
+                      href={`/sig-api/sig/export-gpkg?entreprise_id=${dash?.entreprise_id || compte?.entreprise_id || 1}${villeFiltre ? `&ville_zone=${encodeURIComponent(villeFiltre)}` : ''}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3 py-1.5 rounded-lg bg-[#142D4E] text-white text-xs font-semibold hover:bg-[#1e3a5f]"
+                    >
+                      Exporter QGIS (.gpkg)
+                    </a>
+                    <a
+                      href="/api/v1/ftth/export/cables-csv"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200"
+                    >
+                      Exporter Câbles (CSV)
+                    </a>
+                  </div>
                 </div>
               </div>
 
