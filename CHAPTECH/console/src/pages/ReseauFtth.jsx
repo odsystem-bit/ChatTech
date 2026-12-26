@@ -46,6 +46,8 @@ const STATUT_BADGE = {
   rejete: 'bg-rose-100 text-rose-800',
 };
 
+const toArr = (v) => (Array.isArray(v) ? v : []);
+
 export default function ReseauFtth() {
   const { compte } = useAuth();
   const role = compte?.role || '';
@@ -1027,7 +1029,7 @@ export default function ReseauFtth() {
             >
               Toutes
             </button>
-            {(dash?.villes_zones || []).map((v) => (
+            {toArr(dash?.villes_zones).map((v) => (
               <button
                 key={v}
                 type="button"
@@ -1168,7 +1170,7 @@ export default function ReseauFtth() {
               className="border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
             >
               <option value="">Tous les SRO</option>
-              {(dash?.sros || []).map((s) => <option key={s} value={s}>{s}</option>)}
+              {toArr(dash?.sros).map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
             <input
               type="text"
@@ -1619,7 +1621,7 @@ export default function ReseauFtth() {
                         className="border rounded px-2 py-1 text-xs"
                       >
                         <option value="">Affecter technicien...</option>
-                        {(dash?.techniciens || []).map((tc) => (
+                        {toArr(dash?.techniciens).map((tc) => (
                           <option key={tc.id} value={tc.id}>{tc.nom}</option>
                         ))}
                       </select>
@@ -1713,7 +1715,7 @@ export default function ReseauFtth() {
                 className="border rounded-lg px-3 py-2 text-sm"
               >
                 <option value="">Choisir prestataire...</option>
-                {(dash?.prestataires || []).map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
+                {toArr(dash?.prestataires).map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
               </select>
               <input required placeholder="Code article" value={formDotation.article_code} onChange={(e) => setFormDotation({ ...formDotation, article_code: e.target.value })} className="border rounded-lg px-3 py-2 text-sm" />
               <input required placeholder="Désignation matériel" value={formDotation.article_nom} onChange={(e) => setFormDotation({ ...formDotation, article_nom: e.target.value })} className="border rounded-lg px-3 py-2 text-sm md:col-span-2" />
@@ -1736,7 +1738,7 @@ export default function ReseauFtth() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {(stockTampon.lignes || []).map((l) => (
+                {toArr(stockTampon?.lignes).map((l) => (
                   <tr key={l.id}>
                     <td className="p-3 font-semibold">{l.prestataire?.nom || `#${l.prestataire_compte_id}`}</td>
                     <td className="p-3">{l.article_nom} <span className="text-xs text-slate-400">({l.article_code})</span></td>
@@ -1776,7 +1778,7 @@ export default function ReseauFtth() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
               <h4 className="font-bold text-sm text-[#142D4E]">Avancement des câbles par statut</h4>
-              {(dash?.direction?.avancement_cables || []).map((row) => {
+              {toArr(dash?.direction?.avancement_cables).map((row) => {
                 const totalC = Math.max(1, Number(stats.cables) || 1);
                 const pct = Math.round((Number(row.total) / totalC) * 100);
                 return (
@@ -1808,7 +1810,7 @@ export default function ReseauFtth() {
                     </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {(dash?.direction?.performance_prestataires || []).map((p) => {
+                    {toArr(dash?.direction?.performance_prestataires).map((p) => {
                       const nom = (dash?.prestataires || []).find((x) => Number(x.id) === Number(p.prestataire_compte_id))?.nom || `#${p.prestataire_compte_id}`;
                       return (
                         <tr key={p.prestataire_compte_id}>
@@ -1838,7 +1840,7 @@ export default function ReseauFtth() {
                 <p className="text-xs text-slate-500">Aucun câble ne dépasse le seuil de joints.</p>
               ) : (
                 <ul className="space-y-2 text-xs">
-                  {alertes.multi_joints.map((c) => (
+                  {toArr(alertes?.multi_joints).map((c) => (
                     <li key={c.id} className="p-2 rounded bg-orange-50 flex justify-between">
                       <span><b>{c.code_cable}</b> (SRO {c.sro_code || '-'})</span>
                       <span className="font-bold text-orange-700">{c.nb_joints} joints : remplacer tronçon</span>
@@ -1854,13 +1856,13 @@ export default function ReseauFtth() {
                 <p className="text-xs text-slate-500">Aucune zone en récidive critique détectée.</p>
               ) : (
                 <ul className="space-y-2 text-xs">
-                  {(alertes.pannes_cables || []).map((c) => (
+                  {toArr(alertes?.pannes_cables).map((c) => (
                     <li key={`c-${c.id}`} className="p-2 rounded bg-rose-50 flex justify-between">
                       <span>Câble <b>{c.code_cable}</b></span>
                       <span className="font-bold text-rose-700">{c.nb_pannes} pannes : traiter cause racine</span>
                     </li>
                   ))}
-                  {(alertes.pannes_equipements || []).map((eq) => (
+                  {toArr(alertes?.pannes_equipements).map((eq) => (
                     <li key={`e-${eq.id}`} className="p-2 rounded bg-rose-50 flex justify-between">
                       <span>{eq.type.toUpperCase()} <b>{eq.code}</b></span>
                       <span className="font-bold text-rose-700">{eq.nb_pannes} pannes</span>
@@ -1876,7 +1878,7 @@ export default function ReseauFtth() {
                 <p className="text-xs text-slate-500">Aucun PBO saturé détecté.</p>
               ) : (
                 <ul className="space-y-2 text-xs">
-                  {alertes.pbo_satures.map((p) => (
+                  {toArr(alertes?.pbo_satures).map((p) => (
                     <li key={p.id} className="p-2 rounded bg-sky-50 flex justify-between">
                       <span><b>{p.code}</b> ({p.ports_utilises}/{p.ports_total} ports)</span>
                       <span className="font-semibold text-sky-700">Densification requise</span>
@@ -2058,7 +2060,7 @@ export default function ReseauFtth() {
             <div className="grid grid-cols-2 gap-3">
               <select value={formTicket.prestataire_compte_id} onChange={(e) => setFormTicket({ ...formTicket, prestataire_compte_id: e.target.value })} className="border rounded-lg px-3 py-2 text-sm">
                 <option value="">Assigner un prestataire...</option>
-                {(dash?.prestataires || []).map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
+                {toArr(dash?.prestataires).map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
               </select>
               <input placeholder="SRO (ex. CKYMTT01)" value={formTicket.sro_code} onChange={(e) => setFormTicket({ ...formTicket, sro_code: e.target.value })} className="border rounded-lg px-3 py-2 text-sm" />
             </div>

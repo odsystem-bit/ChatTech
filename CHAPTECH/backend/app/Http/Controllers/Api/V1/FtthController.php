@@ -163,21 +163,21 @@ class FtthController extends Controller
 
             return [
                 'entreprise_id' => Tenant::entrepriseId(),
-                'parametres' => $params,
+                'parametres' => $params ? $params->toArray() : null,
                 'stats' => $stats,
-                'villes_zones' => $villesZones,
-                'sros' => $sros,
-                'prestataires' => $prestataires,
-                'techniciens' => $techniciens,
+                'villes_zones' => $villesZones->values()->all(),
+                'sros' => $sros->values()->all(),
+                'prestataires' => $prestataires->values()->toArray(),
+                'techniciens' => $techniciens->values()->toArray(),
                 'direction' => [
-                    'avancement_cables' => $avancementCables,
-                    'performance_prestataires' => $perfPrestataires,
+                    'avancement_cables' => $avancementCables->values()->toArray(),
+                    'performance_prestataires' => $perfPrestataires->values()->toArray(),
                 ],
                 'alertes' => [
-                    'multi_joints' => $alertesMultiJoints,
-                    'pannes_cables' => $alertesPannesCables,
-                    'pannes_equipements' => $alertesPannesEquipements,
-                    'pbo_satures' => $pboSatures,
+                    'multi_joints' => $alertesMultiJoints->values()->toArray(),
+                    'pannes_cables' => $alertesPannesCables->values()->toArray(),
+                    'pannes_equipements' => $alertesPannesEquipements->values()->toArray(),
+                    'pbo_satures' => $pboSatures->values()->toArray(),
                 ],
                 'couleurs_fibres' => self::COULEURS_FIBRES,
             ];
@@ -275,12 +275,12 @@ class FtthController extends Controller
                 ->get(['id', 'reference', 'sro_code', 'element_type', 'element_code', 'statut', 'priorite', 'latitude', 'longitude', 'prestataire_compte_id', 'technicien_compte_id']);
 
             return [
-                'cables' => $cables,
-                'equipements' => $equipements,
-                'poteaux' => $poteaux,
-                'zis' => $zis,
-                'joints' => $joints,
-                'tickets_actifs' => $ticketsActifs,
+                'cables' => $cables->values()->toArray(),
+                'equipements' => $equipements->values()->toArray(),
+                'poteaux' => is_array($poteaux) ? $poteaux : $poteaux->values()->toArray(),
+                'zis' => is_array($zis) ? $zis : $zis->values()->toArray(),
+                'joints' => $joints->values()->toArray(),
+                'tickets_actifs' => $ticketsActifs->values()->toArray(),
             ];
         });
 
