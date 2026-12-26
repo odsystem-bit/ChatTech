@@ -16,18 +16,138 @@ const EIA_COLORS = [
 ];
 
 function colorAt(n) {
-  const idx = ((Math.max(1, Number(n) || 1) - 1) % 12);
+  const idx = (Math.max(1, Number(n) || 1) - 1) % 12;
   return EIA_COLORS[idx];
 }
 
+function detectWebGlSupport() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2') || c.getContext('webgl');
+    return Boolean(gl);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Inspecteur technique interactif (100% vectoriel SVG, 0 WebGL, 0 plantage) :
- * Affiche dynamiquement le schéma physique et interactif de l'élément sélectionné sur la carte :
- * - Boîtier SPC / Joint (cassettes 1..12, épissures, continuité optique OLT -> PBO, utilisation brin)
- * - Boîtier PBO / PBI (bornier optique 8 ou 16 ports SC/APC cliquables)
- * - Câble optique (coupe radiale des tubes colorés selon capacité, métrage, joints, simulation coupure)
- * - Poteau (élévation graduée avec hauteurs poteau / électrique / télécom et équipements portés)
+ * Visionneuse 3D Blender Studio + PBR glTF/GLB sécurisée (zéro crash WebGL) :
+ * - Affiche instantanément le rendu photoréaliste Blender Cycles (64 samples, AgX)
+ * - Permet d'ouvrir / fermer le boîtier (SPC & PBO) en 1 clic
+ * - Active sur demande la rotation orbitale 360° du fichier .glb Blender si le GPU du navigateur le supporte
  */
+function BlenderHardwareStage({
+  glbOpen,
+  glbClosed,
+  posterOpen,
+  posterClosed,
+  hasOpenToggle = false,
+  defaultOpen = true,
+  defaultOrbit3d = '38deg 58deg 105%',
+  heightClass = 'h-56',
+  caption,
+  callouts = [],
+}) {
+  const [boitierOuvert, setBoitierOuvert] = useState(defaultOpen);
+  const [mode3dActif, setMode3dActif] = useState(false);
+  const [webglDispo, setWebglDispo] = useState(false);
+
+  useEffect(() => {
+    setWebglDispo(detectWebGlSupport());
+  }, []);
+
+  useEffect(() => {
+    setBoitierOuvert(defaultOpen);
+  }, [glbOpen, defaultOpen]);
+
+  const currentPoster = hasOpenToggle ? (boitierOuvert ? posterOpen : posterClosed) : posterOpen;
+  const currentGlb = hasOpenToggle ? (boitierOuvert ? glbOpen : glbClosed) : glbOpen;
+
+  return (
+    <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-[#14181F] select-none">
+      {/* Barre supérieure de contrôle 3D */}
+      <div className="absolute top-2.5 left-2.5 right-2.5 z-10 flex flex-wrap items-center justify-between gap-1.5 pointer-events-none">
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          {hasOpenToggle && (
+            <div className="inline-flex rounded-lg bg-slate-950/85 backdrop-blur-xs p-0.5 border border-slate-700/80 shadow-md">
+              <button
+                type="button"
+                onClick={() => setBoitierOuvert(true)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                  boitierOuvert ? 'bg-[#0284C7] text-white' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Boîtier ouvert
+              </button>
+              <button
+                type="button"
+                onClick={() => setBoitierOuvert(false)}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition cursor-pointer ${
+                  !boitierOuvert ? 'bg-[#0284C7] text-white' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                Boîtier fermé
+              </button>
+            </div>
+          )}
+        </div>
+
+        {webglDispo && currentGlb && (
+          <button
+            type="button"
+            onClick={() => setMode3dActif((v) => !v)}
+            className={`pointer-events-auto px-2.5 py-1 rounded-lg text-[11px] font-bold border backdrop-blur-xs shadow-md transition cursor-pointer ${
+              mode3dActif
+                ? 'bg-sky-500 text-slate-950 border-sky-300'
+                : 'bg-slate-950/80 text-slate-200 border-slate-700 hover:border-sky-400 hover:text-white'
+            }`}
+          >
+            {mode3dActif ? 'Vue Studio HD' : ' Manipuler en 3D 360°'}
+          </button>
+        )}
+      </div>
+
+      {/* Scène 3D : soit glTF/GLB interactif, soit rendu raytracé Blender Cycles HD */}
+      <div className={`relative w-full ${heightClass} flex items-center justify-center bg-gradient-to-b from-[#1B2028] to-[#0F1318]`}>
+        {mode3dActif && webglDispo ? (
+          <model-viewer
+            src={currentGlb}
+            poster={currentPoster}
+            camera-controls
+            touch-action="pan-y"
+            camera-orbit={defaultOrbit3d}
+            shadow-intensity="1.1"
+            exposure="1.08"
+            interaction-prompt="none"
+            style={{ width: '100%', height: '100%', backgroundColor: 'transparent' }}
+          />
+        ) : (
+          <img
+            src={currentPoster}
+            alt={caption || 'Modèle 3D équipement télécom'}
+            className="w-full h-full object-cover object-center transition-opacity duration-200"
+          />
+        )}
+
+        {/* Repères techniques superposés en vue Studio */}
+        {!mode3dActif && callouts.length > 0 && (
+          <div className="absolute bottom-2.5 left-2.5 right-2.5 flex flex-wrap items-center gap-1.5 pointer-events-none">
+            {callouts.map((c, idx) => (
+              <span
+                key={idx}
+                className="px-2 py-0.5 rounded-md bg-slate-950/80 backdrop-blur-xs border border-slate-700/80 text-[10.5px] font-semibold text-slate-200 shadow-sm"
+              >
+                {c}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function InspecteurElementReseau({
   selection,
   planData,
@@ -60,7 +180,6 @@ export default function InspecteurElementReseau({
     [planData]
   );
 
-  // Nombre de tubes selon capacité boîte ou câble
   const nbTubes = useMemo(() => {
     const cap = Number(data?.capacite || planData?.equipement?.capacite || 144);
     if (routing.length > 0) {
@@ -70,7 +189,6 @@ export default function InspecteurElementReseau({
     return Math.min(12, Math.max(1, Math.ceil(cap / 12)));
   }, [data?.capacite, planData?.equipement?.capacite, routing]);
 
-  // 12 brins de la cassette (tube) sélectionnée
   const brinsDuTube = useMemo(() => {
     const list = [];
     for (let pos = 1; pos <= 12; pos++) {
@@ -127,7 +245,7 @@ export default function InspecteurElementReseau({
   const brinSel = brinsDuTube.find((b) => b.num === fibreActive) || brinsDuTube[0];
 
   // ============================================================================
-  // RENDU 1 : CÂBLE OPTIQUE (Coupe radiale + métrage + joints + coupure)
+  // 1. CÂBLE OPTIQUE (Écorché 3D Blender + Sélecteur de Tubes EIA/TIA-598)
   // ============================================================================
   if (kind === 'cable') {
     const cap = Math.max(1, Number(data.capacite) || 12);
@@ -148,79 +266,75 @@ export default function InspecteurElementReseau({
             </div>
           </div>
           {onFermer && (
-            <button onClick={onFermer} className="text-slate-300 hover:text-white text-lg font-bold leading-none px-1">&times;</button>
+            <button onClick={onFermer} className="text-slate-300 hover:text-white text-lg font-bold leading-none px-1 cursor-pointer">&times;</button>
           )}
         </div>
 
-        <div className="p-4 space-y-4">
-          {/* Schéma technique : Coupe radiale du câble optique */}
-          <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 flex flex-col sm:flex-row items-center gap-4">
-            <svg viewBox="0 0 180 180" className="w-36 h-36 shrink-0">
-              {/* Gaine extérieure PEHD */}
-              <circle cx="90" cy="90" r="82" fill="#0F172A" stroke="#334155" strokeWidth="4" />
-              <circle cx="90" cy="90" r="68" fill="#1E293B" stroke="#475569" strokeWidth="1.5" strokeDasharray="4 3" />
-              {/* Porteur central FRP */}
-              <circle cx="90" cy="90" r="16" fill="#CBD5E1" stroke="#64748B" strokeWidth="2" />
-              <text x="90" y="94" textAnchor="middle" fontSize="9" fontWeight="800" fill="#0F172A">FRP</text>
-              {/* Tubes lâches colorés EIA/TIA-598 */}
+        <div className="p-3.5 space-y-3.5">
+          {/* Modèle 3D Blender écorché du câble optique */}
+          <BlenderHardwareStage
+            glbOpen="/models/telecom/cable_cutaway.glb"
+            posterOpen="/models/telecom/cable_cutaway.webp"
+            hasOpenToggle={false}
+            defaultOrbit3d="42deg 65deg 105%"
+            heightClass="h-52"
+            caption={`Câble optique ${data.code_cable}`}
+            callouts={[
+              `Gaine PEHD · ${cap} FO`,
+              'Armure acier & Kevlar',
+              `${tubesCount} tube(s) lâche(s) + jonc FRP`,
+            ]}
+          />
+
+          {/* Sélecteur interactif des tubes du câble */}
+          <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-bold text-slate-700">Tubes optiques du câble ({tubesCount})</span>
+              <span className="font-bold text-[#0284C7]">
+                Tube {tubeActif} ({tubeInfo.nom}) : Brins {(tubeActif - 1) * 12 + 1} à {Math.min(cap, tubeActif * 12)}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
               {Array.from({ length: tubesCount }).map((_, idx) => {
                 const tNum = idx + 1;
                 const c = colorAt(tNum);
-                const angle = (idx / tubesCount) * Math.PI * 2 - Math.PI / 2;
-                const rOrbit = tubesCount === 1 ? 0 : 44;
-                const cx = 90 + Math.cos(angle) * rOrbit;
-                const cy = 90 + Math.sin(angle) * rOrbit;
                 const isAct = tubeActif === tNum;
                 return (
-                  <g key={tNum} onClick={() => setTubeActif(tNum)} className="cursor-pointer">
-                    <circle
-                      cx={cx}
-                      cy={cy}
-                      r={tubesCount > 8 ? 11 : 13}
-                      fill={c.hex}
-                      stroke={isAct ? '#FACC15' : c.border}
-                      strokeWidth={isAct ? 3.5 : 1.5}
-                    />
-                    <text x={cx} y={cy + 3.5} textAnchor="middle" fontSize="9" fontWeight="800" fill={c.fg}>
-                      T{tNum}
-                    </text>
-                  </g>
+                  <button
+                    key={tNum}
+                    type="button"
+                    onClick={() => setTubeActif(tNum)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold transition cursor-pointer ${
+                      isAct ? 'bg-[#142D4E] text-white border-[#0284C7]' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full border" style={{ backgroundColor: c.hex, borderColor: c.border }} />
+                    T{tNum}
+                  </button>
                 );
               })}
-            </svg>
+            </div>
 
-            <div className="flex-1 space-y-2 text-xs w-full">
-              <div className="font-bold text-slate-800">
-                Coupe du câble ({cap} brins · cliquez sur un tube)
+            <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <div className="text-[10px] text-slate-500 uppercase">Longueur réelle</div>
+                <div className="font-extrabold text-sm text-[#142D4E]">{data.longueur_m || 0} m</div>
               </div>
-              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border border-slate-200 bg-white">
-                <span className="w-3.5 h-3.5 rounded-full border" style={{ backgroundColor: tubeInfo.hex, borderColor: tubeInfo.border }} />
-                <span className="font-bold text-slate-800">
-                  Tube {tubeActif} ({tubeInfo.nom}) : Brins {(tubeActif - 1) * 12 + 1} à {Math.min(cap, tubeActif * 12)}
-                </span>
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <div className="text-[10px] text-slate-500 uppercase">Statut réseau</div>
+                <div className="font-extrabold text-sm text-emerald-700">{data.statut || 'Installé'}</div>
               </div>
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <div className="bg-white p-2 rounded-lg border border-slate-200">
-                  <div className="text-[10px] text-slate-500 uppercase">Longueur</div>
-                  <div className="font-extrabold text-sm text-[#142D4E]">{data.longueur_m || 0} m</div>
-                </div>
-                <div className="bg-white p-2 rounded-lg border border-slate-200">
-                  <div className="text-[10px] text-slate-500 uppercase">Statut</div>
-                  <div className="font-extrabold text-sm text-emerald-700">{data.statut || 'Installé'}</div>
-                </div>
-                <div className="bg-white p-2 rounded-lg border border-slate-200">
-                  <div className="text-[10px] text-slate-500 uppercase">Marqueurs</div>
-                  <div className="font-mono font-bold text-slate-700">{data.marqueur_debut || '?'} -&gt; {data.marqueur_fin || '?'}</div>
-                </div>
-                <div className="bg-white p-2 rounded-lg border border-slate-200">
-                  <div className="text-[10px] text-slate-500 uppercase">Joints / Pannes</div>
-                  <div className="font-extrabold text-sm text-orange-600">{data.nb_joints || 0} joint(s) · {data.nb_pannes || 0} panne(s)</div>
-                </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <div className="text-[10px] text-slate-500 uppercase">Marqueurs métrés</div>
+                <div className="font-mono font-bold text-slate-700">{data.marqueur_debut || '?'} -&gt; {data.marqueur_fin || '?'}</div>
+              </div>
+              <div className="bg-white p-2 rounded-lg border border-slate-200">
+                <div className="text-[10px] text-slate-500 uppercase">Joints / Pannes</div>
+                <div className="font-extrabold text-sm text-orange-600">{data.nb_joints || 0} joint(s) · {data.nb_pannes || 0} panne(s)</div>
               </div>
             </div>
           </div>
 
-          {/* Joints existants sur ce câble */}
           {jointsDuCable.length > 0 && (
             <div className="space-y-1.5">
               <div className="text-xs font-bold text-slate-700">Joints posés sur ce câble ({jointsDuCable.length})</div>
@@ -236,13 +350,12 @@ export default function InspecteurElementReseau({
             </div>
           )}
 
-          {/* Actions interactives */}
-          <div className="flex flex-wrap gap-2 pt-1">
+          <div className="flex flex-wrap gap-2">
             {onSimulerCoupure && (
               <button
                 type="button"
                 onClick={() => onSimulerCoupure(data.code_cable)}
-                className="flex-1 px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold"
+                className="flex-1 px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
               >
                 Simuler coupure sur la carte
               </button>
@@ -251,7 +364,7 @@ export default function InspecteurElementReseau({
               <button
                 type="button"
                 onClick={() => onCreerTicket('cable', data)}
-                className="flex-1 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                className="flex-1 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
               >
                 Créer ticket panne
               </button>
@@ -263,7 +376,7 @@ export default function InspecteurElementReseau({
   }
 
   // ============================================================================
-  // RENDU 2 : POTEAU TÉLÉCOM / ÉLECTRIQUE (Élévation graduée + boîtiers portés)
+  // 2. POTEAU / SUPPORT AÉRIEN (Modèle 3D Blender + Cotes & Boîtiers portés)
   // ============================================================================
   if (kind === 'poteau') {
     const rawAttrs = data.attributes_json;
@@ -295,81 +408,56 @@ export default function InspecteurElementReseau({
       return false;
     });
 
-    const yFromMeter = (m) => {
-      const ratio = Math.min(1, Math.max(0, m / Math.max(hPot, 10)));
-      return 185 - ratio * 150;
-    };
-
     return (
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
         <div className="bg-[#142D4E] text-white px-4 py-3 flex items-start justify-between gap-2">
           <div>
             <div className="text-[11px] uppercase tracking-wider text-sky-300 font-bold">
-              Support / Poteau · {attrs.materiaux || 'Béton'}
+              Support Aérien / Poteau · {attrs.materiaux || 'Béton'}
             </div>
             <div className="text-base font-extrabold">{data.code}</div>
             <div className="text-xs text-slate-300">
-              État : {data.statut || 'Bon'} · Utilisation : {attrs.utilisation || 'Télécom / BT'}
+              État : {data.statut || 'OK'} · Réseau : {attrs.utilisation || 'MT / Télécom'}
             </div>
           </div>
           {onFermer && (
-            <button onClick={onFermer} className="text-slate-300 hover:text-white text-lg font-bold leading-none px-1">&times;</button>
+            <button onClick={onFermer} className="text-slate-300 hover:text-white text-lg font-bold leading-none px-1 cursor-pointer">&times;</button>
           )}
         </div>
 
-        <div className="p-4 space-y-4">
-          <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 flex items-center gap-4">
-            {/* Élévation technique SVG du poteau */}
-            <svg viewBox="0 0 210 205" className="w-44 h-44 shrink-0">
-              {/* Sol */}
-              <line x1="15" y1="186" x2="175" y2="186" stroke="#64748B" strokeWidth="3" />
-              <rect x="15" y="186" width="160" height="12" fill="#E2E8F0" />
-              {/* Fût du poteau */}
-              <polygon
-                points={`83,${yFromMeter(hPot)} 97,${yFromMeter(hPot)} 101,186 79,186`}
-                fill={String(attrs.materiaux || '').toLowerCase().includes('bois') ? '#92400E' : '#94A3B8'}
-                stroke="#475569"
-                strokeWidth="1.5"
-              />
-              {/* Cote hauteur totale */}
-              <line x1="40" y1={yFromMeter(hPot)} x2="78" y2={yFromMeter(hPot)} stroke="#0F172A" strokeWidth="1" strokeDasharray="3 2" />
-              <text x="36" y={yFromMeter(hPot) + 4} textAnchor="end" fontSize="9.5" fontWeight="800" fill="#0F172A">{hPot}m</text>
+        <div className="p-3.5 space-y-3.5">
+          {/* Vue 3D Blender du poteau équipé (armement MT + ancrage ADSS + lovage + PBO) */}
+          <BlenderHardwareStage
+            glbOpen="/models/telecom/pole_assembly.glb"
+            posterOpen="/models/telecom/pole_assembly.webp"
+            hasOpenToggle={false}
+            defaultOrbit3d="28deg 74deg 108%"
+            heightClass="h-60"
+            caption={`Support ${data.code}`}
+            callouts={[
+              `Hauteur : ${hPot} m (${attrs.materiaux || 'Béton'})`,
+              hElec > 0 ? `Armement Élec : ${hElec} m` : 'Support Télécom dédié',
+              `Ancrage Fibre : ${hTel} m`,
+            ]}
+          />
 
-              {/* Niveau Électrique */}
-              {hElec > 0 && (
-                <g>
-                  <line x1="68" y1={yFromMeter(hElec)} x2="142" y2={yFromMeter(hElec)} stroke="#DC2626" strokeWidth="2" />
-                  <circle cx="72" cy={yFromMeter(hElec)} r="3" fill="#DC2626" />
-                  <circle cx="108" cy={yFromMeter(hElec)} r="3" fill="#DC2626" />
-                  <text x="146" y={yFromMeter(hElec) + 3} fontSize="8.5" fontWeight="800" fill="#DC2626">Élec {hElec}m</text>
-                </g>
-              )}
-
-              {/* Niveau Télécom + Boîtier */}
-              <g>
-                <line x1="65" y1={yFromMeter(hTel)} x2="138" y2={yFromMeter(hTel)} stroke="#0284C7" strokeWidth="2" />
-                <rect x="98" y={yFromMeter(hTel) - 7} width="14" height="18" rx="2" fill="#142D4E" stroke="#38BDF8" strokeWidth="1.2" />
-                <text x="142" y={yFromMeter(hTel) + 3} fontSize="8.5" fontWeight="800" fill="#0284C7">Tél {hTel}m</text>
-              </g>
-            </svg>
-
-            <div className="flex-1 grid grid-cols-1 gap-2 text-xs">
-              <div className="bg-white p-2.5 rounded-lg border border-slate-200">
-                <div className="text-[10px] text-slate-500 uppercase">Matériau / Usage</div>
-                <div className="font-bold text-slate-800">{attrs.materiaux || 'Béton'} · {attrs.utilisation || 'Standard'}</div>
-              </div>
-              <div className="bg-white p-2.5 rounded-lg border border-slate-200">
-                <div className="text-[10px] text-slate-500 uppercase">Hauteurs relevées</div>
-                <div className="font-bold text-slate-800">Poteau : {hPot} m · Élec : {hElec || '-'} m · Télécom : {hTel} m</div>
-              </div>
-              <div className="bg-white p-2.5 rounded-lg border border-slate-200">
-                <div className="text-[10px] text-slate-500 uppercase">Coordonnées GPS</div>
-                <div className="font-mono text-[11px] text-slate-700">{data.latitude}, {data.longitude}</div>
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+              <div className="text-[10px] text-slate-500 uppercase">Matériau</div>
+              <div className="font-extrabold text-slate-800">{attrs.materiaux || 'Béton'} · {attrs.utilisation || 'BT/MT'}</div>
+            </div>
+            <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+              <div className="text-[10px] text-slate-500 uppercase">Cotes relevées</div>
+              <div className="font-extrabold text-slate-800">{hPot}m / {hTel}m Tél</div>
+            </div>
+            <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+              <div className="text-[10px] text-slate-500 uppercase">GPS</div>
+              <div className="font-mono text-[10.5px] font-bold text-slate-700 truncate">
+                {Number(data.latitude).toFixed(5)}, {Number(data.longitude).toFixed(5)}
               </div>
             </div>
           </div>
 
-          {/* Équipements montés sur ce poteau */}
           <div className="space-y-1.5">
             <div className="text-xs font-bold text-slate-700">
               Boîtiers installés sur ce poteau ({boitiersPortes.length})
@@ -384,10 +472,10 @@ export default function InspecteurElementReseau({
                   key={eq.id}
                   type="button"
                   onClick={() => onSelectElement && onSelectElement({ kind: eq.type === 'spc' ? 'spc' : 'pbo', data: eq })}
-                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-bold text-[#142D4E]"
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-bold text-[#142D4E] cursor-pointer"
                 >
                   <span>{(eq.type || 'BOÎTIER').toUpperCase()} : {eq.code}</span>
-                  <span className="text-[#0284C7]">Ouvrir boîtier -&gt;</span>
+                  <span className="text-[#0284C7]">Ouvrir ce boîtier -&gt;</span>
                 </button>
               ))
             )}
@@ -397,7 +485,7 @@ export default function InspecteurElementReseau({
             <button
               type="button"
               onClick={() => onCreerTicket('poteau', data)}
-              className="w-full px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+              className="w-full px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
             >
               Signaler poteau endommagé
             </button>
@@ -408,7 +496,7 @@ export default function InspecteurElementReseau({
   }
 
   // ============================================================================
-  // RENDU 3 : BOÎTIER ABONNÉS PBO / PBI (Bornier optique 8 ou 16 ports SC/APC)
+  // 3. BOÎTIER PBO / PBI (Modèle 3D Blender Ouvert/Fermé + Ports SC/APC)
   // ============================================================================
   if (kind === 'pbo') {
     const eq = planData?.equipement || data;
@@ -422,7 +510,7 @@ export default function InspecteurElementReseau({
         <div className="bg-[#142D4E] text-white px-4 py-3 flex items-start justify-between gap-2">
           <div>
             <div className="text-[11px] uppercase tracking-wider text-sky-300 font-bold">
-              Boîtier de Distribution Optique · {(eq?.type || 'PBO').toUpperCase()}
+              Boîtier Abonnés FTTH · {(eq?.type || 'PBO').toUpperCase()}
             </div>
             <div className="text-base font-extrabold">{eq?.code}</div>
             <div className="text-xs text-slate-300">
@@ -430,26 +518,37 @@ export default function InspecteurElementReseau({
             </div>
           </div>
           {onFermer && (
-            <button onClick={onFermer} className="text-slate-300 hover:text-white text-lg font-bold leading-none px-1">&times;</button>
+            <button onClick={onFermer} className="text-slate-300 hover:text-white text-lg font-bold leading-none px-1 cursor-pointer">&times;</button>
           )}
         </div>
 
-        <div className="p-4 space-y-4">
-          {/* Jauge capacité */}
-          <div className="flex items-center justify-between text-xs bg-slate-50 px-3 py-2 rounded-lg border border-slate-200">
-            <span className="font-bold text-slate-700">Occupation bornier SC/APC :</span>
-            <span className={`font-extrabold ${portsLibres === 0 ? 'text-rose-600' : 'text-emerald-700'}`}>
-              {portsUtilises} occupé(s) / {portsTotal} ({portsLibres} libre{portsLibres > 1 ? 's' : ''})
-            </span>
-          </div>
+        <div className="p-3.5 space-y-3.5">
+          {/* Modèle 3D Blender du PBO avec porte articulée Ouvert / Fermé */}
+          <BlenderHardwareStage
+            glbOpen="/models/telecom/pbo_open.glb"
+            glbClosed="/models/telecom/pbo_closed.glb"
+            posterOpen="/models/telecom/pbo_open.webp"
+            posterClosed="/models/telecom/pbo_closed.webp"
+            hasOpenToggle={true}
+            defaultOpen={true}
+            defaultOrbit3d="26deg 76deg 105%"
+            heightClass="h-56"
+            caption={`Boîtier PBO ${eq?.code}`}
+            callouts={[
+              `Bornier ${portsTotal} ports SC/APC`,
+              `${portsUtilises} branché(s) · ${portsLibres} libre(s)`,
+            ]}
+          />
 
-          {/* Schéma interactif des connecteurs optiques P1..Pn */}
-          <div className="bg-slate-900 rounded-xl p-3.5 border border-slate-700 space-y-2.5">
+          {/* Grille interactive des connecteurs SC/APC */}
+          <div className="bg-slate-900 rounded-xl p-3 border border-slate-800 space-y-2.5">
             <div className="flex items-center justify-between text-[11px] text-slate-300">
-              <span className="font-bold uppercase tracking-wider text-sky-400">Plateau Connecteurs Abonnés</span>
-              <span>Cliquez sur un port</span>
+              <span className="font-bold uppercase tracking-wider text-emerald-400">
+                Connecteurs Optiques SC/APC ({portsUtilises}/{portsTotal})
+              </span>
+              <span>Sélectionnez un port</span>
             </div>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-4 gap-1.5">
               {Array.from({ length: portsTotal }).map((_, i) => {
                 const pNum = i + 1;
                 const occupe = pNum <= portsUtilises;
@@ -459,15 +558,15 @@ export default function InspecteurElementReseau({
                     key={pNum}
                     type="button"
                     onClick={() => setPortActif(pNum)}
-                    className={`rounded-lg p-2 border text-center transition cursor-pointer ${
+                    className={`rounded-lg p-1.5 border text-center transition cursor-pointer ${
                       occupe
                         ? 'bg-rose-950/90 border-rose-500 text-rose-100'
                         : 'bg-emerald-950/80 border-emerald-500 text-emerald-100'
-                    } ${isSel ? 'ring-2 ring-yellow-400 scale-[1.03]' : ''}`}
+                    } ${isSel ? 'ring-2 ring-yellow-400 scale-[1.02]' : ''}`}
                   >
-                    <div className="text-[10px] font-bold opacity-80">PORT {pNum}</div>
-                    <div className={`mt-1 mx-auto w-4 h-2.5 rounded-xs ${occupe ? 'bg-rose-500' : 'bg-emerald-400'}`} />
-                    <div className="mt-1 text-[10px] font-extrabold">{occupe ? 'Occupé' : 'Libre'}</div>
+                    <div className="text-[9.5px] font-bold opacity-80">PORT {pNum}</div>
+                    <div className={`mt-0.5 mx-auto w-3.5 h-2 rounded-xs ${occupe ? 'bg-rose-500' : 'bg-emerald-400'}`} />
+                    <div className="mt-0.5 text-[9.5px] font-extrabold">{occupe ? 'Occupé' : 'Libre'}</div>
                   </button>
                 );
               })}
@@ -476,14 +575,14 @@ export default function InspecteurElementReseau({
             {onMajPortsPbo && eq?.id && (
               <div className="pt-2 border-t border-slate-800 flex items-center justify-between gap-2">
                 <span className="text-xs text-slate-200 font-semibold">
-                  Port {portActif} : {portActif <= portsUtilises ? 'Client raccordé' : 'Disponible'}
+                  Port {portActif} : {portActif <= portsUtilises ? 'Client actif' : 'Disponible'}
                 </span>
                 <div className="flex gap-1.5">
                   <button
                     type="button"
                     onClick={() => onMajPortsPbo(eq, Math.min(portsTotal, portsUtilises + 1))}
                     disabled={portsUtilises >= portsTotal}
-                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[11px] font-bold"
+                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
                   >
                     + Brancher client
                   </button>
@@ -491,7 +590,7 @@ export default function InspecteurElementReseau({
                     type="button"
                     onClick={() => onMajPortsPbo(eq, Math.max(0, portsUtilises - 1))}
                     disabled={portsUtilises <= 0}
-                    className="px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-white text-[11px] font-bold"
+                    className="px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
                   >
                     - Libérer port
                   </button>
@@ -500,7 +599,6 @@ export default function InspecteurElementReseau({
             )}
           </div>
 
-          {/* Infos support & alimentation */}
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200">
               <div className="text-[10px] text-slate-500 uppercase">Poteau support</div>
@@ -510,9 +608,9 @@ export default function InspecteurElementReseau({
                   <button
                     type="button"
                     onClick={() => onSelectElement({ kind: 'poteau', data: poteauPorteur })}
-                    className="text-[#0284C7] underline text-[11px]"
+                    className="text-[#0284C7] underline text-[11px] cursor-pointer"
                   >
-                    Inspecter
+                    Voir poteau
                   </button>
                 )}
               </div>
@@ -523,24 +621,22 @@ export default function InspecteurElementReseau({
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {onCreerTicket && (
-              <button
-                type="button"
-                onClick={() => onCreerTicket('pbo', eq)}
-                className="flex-1 px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
-              >
-                Signaler panne / Densification
-              </button>
-            )}
-          </div>
+          {onCreerTicket && (
+            <button
+              type="button"
+              onClick={() => onCreerTicket('pbo', eq)}
+              className="w-full px-3 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+            >
+              Signaler panne / Densification
+            </button>
+          )}
         </div>
       </div>
     );
   }
 
   // ============================================================================
-  // RENDU 4 : BOÎTIER D'ÉPISSURAGE SPC / JOINT (Cassettes 1..12 + Brins EIA-598)
+  // 4. BOÎTIER SPC / JOINT IP68 (Modèle 3D Blender Ouvert/Fermé + Cassettes EIA)
   // ============================================================================
   const eqSpc = planData?.equipement || data;
   const codeSpc = planData?.code || eqSpc?.code || eqSpc?.code_joint || 'Boîtier';
@@ -552,29 +648,47 @@ export default function InspecteurElementReseau({
       <div className="bg-[#142D4E] text-white px-4 py-3 flex items-start justify-between gap-2">
         <div>
           <div className="text-[11px] uppercase tracking-wider text-sky-300 font-bold">
-            {kind === 'joint' ? 'Manchon / Joint de Réparation' : `Boîtier d'Épissurage SPC · ${eqSpc?.capacite || 144} FO`}
+            {kind === 'joint' ? 'Manchon / Joint IP68 de Réparation' : `Boîtier d'Épissurage SPC · ${eqSpc?.capacite || 144} FO`}
           </div>
           <div className="text-base font-extrabold">{codeSpc}</div>
           <div className="text-xs text-slate-300">
-            SRO : {eqSpc?.sro_code || '-'} · Poteau : {eqSpc?.pole_id || '-'} · {routing.length} liaison(s) optique(s)
+            SRO : {eqSpc?.sro_code || '-'} · Poteau : {eqSpc?.pole_id || '-'} · {routing.length} épissure(s)
           </div>
         </div>
         {onFermer && (
-          <button onClick={onFermer} className="text-slate-300 hover:text-white text-lg font-bold leading-none px-1">&times;</button>
+          <button onClick={onFermer} className="text-slate-300 hover:text-white text-lg font-bold leading-none px-1 cursor-pointer">&times;</button>
         )}
       </div>
 
       <div className="p-3.5 space-y-3">
+        {/* Modèle 3D Blender du Boîtier IP68 avec couvercle articulé Ouvert / Fermé */}
+        <BlenderHardwareStage
+          glbOpen="/models/telecom/spc_open.glb"
+          glbClosed="/models/telecom/spc_closed.glb"
+          posterOpen="/models/telecom/spc_open.webp"
+          posterClosed="/models/telecom/spc_closed.webp"
+          hasOpenToggle={true}
+          defaultOpen={true}
+          defaultOrbit3d="36deg 56deg 105%"
+          heightClass="h-52"
+          caption={`Boîtier IP68 ${codeSpc}`}
+          callouts={[
+            `Boîtier IP68 · ${nbTubes} cassettes`,
+            `Cassette T${tubeActif} (${ct.nom})`,
+            `Brin F${brinSel?.num || 1} (${cf.nom})`,
+          ]}
+        />
+
         {chargementPlan && (
           <div className="text-xs text-sky-700 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2 font-semibold">
             Chargement des cassettes et soudures de {codeSpc}...
           </div>
         )}
 
-        {/* Sélecteur physique des Tubes / Cassettes */}
+        {/* Sélecteur des Tubes / Cassettes */}
         <div>
           <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 mb-1.5">
-            <span>1. Sélectionnez la Cassette (Tube 1 à {nbTubes})</span>
+            <span>Cassette d'épissurage (Tube 1 à {nbTubes})</span>
             <span className="text-[#0284C7]">Tube {tubeActif} : {ct.nom}</span>
           </div>
           <div className="grid grid-cols-6 gap-1.5">
@@ -605,15 +719,15 @@ export default function InspecteurElementReseau({
           </div>
         </div>
 
-        {/* Schéma interactif de la Cassette d'Épissurage (12 brins) */}
-        <div className="bg-slate-900 rounded-xl p-3 border border-slate-800 space-y-1.5">
-          <div className="flex items-center justify-between text-[10.5px] text-slate-400 pb-1 border-b border-slate-800">
+        {/* Peigne des 12 brins de la cassette active */}
+        <div className="bg-slate-900 rounded-xl p-2.5 border border-slate-800 space-y-1">
+          <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1 border-b border-slate-800">
             <span className="font-bold text-sky-400">ENTRÉE CÂBLE</span>
-            <span className="font-bold text-slate-300">ÉPISSURE CASSETTE T{tubeActif}</span>
+            <span className="font-bold text-slate-300">SMOUV CASSETTE T{tubeActif}</span>
             <span className="font-bold text-emerald-400">SORTIE / PBO</span>
           </div>
 
-          <div className="space-y-1 max-h-[300px] overflow-y-auto pr-0.5">
+          <div className="space-y-1 max-h-[215px] overflow-y-auto pr-0.5">
             {brinsDuTube.map((b) => {
               const cb = colorAt(b.pos);
               const isSel = brinSel?.num === b.num;
@@ -634,7 +748,6 @@ export default function InspecteurElementReseau({
                     isSel ? 'bg-[#142D4E] ring-1.5 ring-sky-400' : 'bg-slate-800/75 hover:bg-slate-800'
                   }`}
                 >
-                  {/* Brin entrant */}
                   <div className="col-span-4 flex items-center gap-1.5 min-w-0">
                     <span
                       className="px-1.5 py-0.5 rounded text-[10px] font-extrabold shrink-0 border"
@@ -642,10 +755,9 @@ export default function InspecteurElementReseau({
                     >
                       F{b.num}
                     </span>
-                    <span className="truncate text-slate-200 font-mono text-[10.5px]">{b.cableIn}</span>
+                    <span className="truncate text-slate-200 font-mono text-[10px]">{b.cableIn}</span>
                   </div>
 
-                  {/* Fil optique + Manchon d'épissure central */}
                   <div className="col-span-4 flex items-center justify-center relative">
                     <div className="w-full h-[2.5px] rounded" style={{ backgroundColor: cb.hex }} />
                     <span className={`absolute px-2 py-0.5 rounded-full text-[9.5px] font-extrabold ${badgeCls}`}>
@@ -653,7 +765,6 @@ export default function InspecteurElementReseau({
                     </span>
                   </div>
 
-                  {/* Sortie / PBO */}
                   <div className="col-span-4 text-right min-w-0">
                     <div className="truncate font-bold text-sky-300">{b.cible}</div>
                   </div>
@@ -663,7 +774,7 @@ export default function InspecteurElementReseau({
           </div>
         </div>
 
-        {/* Détail complet et actions sur le brin sélectionné */}
+        {/* Détail et actions sur le brin sélectionné */}
         {brinSel && (
           <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 space-y-2 text-xs">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -688,12 +799,12 @@ export default function InspecteurElementReseau({
               </div>
             )}
 
-            <div className="flex flex-wrap gap-2 pt-1">
+            <div className="flex flex-wrap gap-2 pt-0.5">
               {onUtiliserBrin && (
                 <button
                   type="button"
                   onClick={() => onUtiliserBrin(codeSpc, eqSpc?.sro_code, brinSel)}
-                  className="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold"
+                  className="px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold cursor-pointer"
                 >
                   Affecter ce brin à un joint
                 </button>
@@ -702,7 +813,7 @@ export default function InspecteurElementReseau({
                 <button
                   type="button"
                   onClick={() => onCreerTicket('spc', eqSpc)}
-                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
                 >
                   Ticket panne
                 </button>
@@ -711,7 +822,7 @@ export default function InspecteurElementReseau({
                 <button
                   type="button"
                   onClick={() => onOuvrirPlanComplet(codeSpc)}
-                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold"
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
                 >
                   Table complète
                 </button>
