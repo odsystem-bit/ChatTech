@@ -265,16 +265,26 @@ async def import_gpkg_universal(
                 elif is_spc or is_pbo or is_pole:
                     eq_type = "spc" if is_spc else ("poteau" if is_pole else "pbo")
                     rows_data = []
+                    v_pref = "".join(ch for ch in ville_zone.upper() if ch.isalnum())[:3] or "VIL"
+                    l_pref = "".join(ch for ch in tname.upper() if ch.isalnum())[-3:] or "POL"
                     for idx, r in gdf.iterrows():
                         code = str(pick(r, ["Name", "Nom", "name", "ID", "id", "fid"], "")).strip()
                         if not code:
                             continue
+                        if is_pole:
+                            try:
+                                num_id = int(float(code))
+                                code = f"PT-{v_pref}-{l_pref}-{num_id}"
+                            except Exception:
+                                pass
                         lat, lng = geom_centroid(r.geometry)
                         if lat is None or lng is None:
                             lat_v = pick(r, ["Latitude", "latitude", "Y"])
                             lng_v = pick(r, ["Longitude", "longitude", "X"])
                             lat = float(lat_v) if lat_v is not None else None
                             lng = float(lng_v) if lng_v is not None else None
+                        if is_pole and (lat is None or lng is None or not (-90.0 <= lat <= 90.0 and -180.0 <= lng <= 180.0)):
+                            continue
 
                         raw_t = str(pick(r, ["TYPE", "Type", "type"], eq_type)).lower()
                         final_type = "pbi" if (is_pbo and raw_t == "pbi") else eq_type
@@ -282,12 +292,22 @@ async def import_gpkg_universal(
                         ports_tot = capa if (is_pbo and capa in (4, 8, 12, 16, 24)) else (8 if is_pbo else 0)
                         attrs = {}
                         if is_pole:
+                            def _sv(val):
+                                if val is None:
+                                    return None
+                                s = str(val).strip()
+                                if s in ("", "nan", "None", "NaN"):
+                                    return None
+                                try:
+                                    return round(float(val), 2)
+                                except Exception:
+                                    return s
                             attrs = {
-                                "utilisation": pick(r, ["Utilisatio", "Utilisation"]),
-                                "materiaux": pick(r, ["Materiaux"]),
-                                "hauteur_poteau": pick(r, ["Hauteur_Po", "Hauteur_Poteaux"]),
-                                "hauteur_electrique": pick(r, ["Hauteur_El", "Hauteur_Electrique"]),
-                                "hauteur_telecom": pick(r, ["Hauteur_Te", "Hauteur_Telecom"]),
+                                "utilisation": _sv(pick(r, ["Utilisatio", "Utilisation"])),
+                                "materiaux": _sv(pick(r, ["Materiaux"])),
+                                "hauteur_poteau": _sv(pick(r, ["Hauteur_Po", "Hauteur_Poteaux"])),
+                                "hauteur_electrique": _sv(pick(r, ["Hauteur_El", "Hauteur_Electrique"])),
+                                "hauteur_telecom": _sv(pick(r, ["Hauteur_Te", "Hauteur_Telecom"])),
                             }
                         rows_data.append((
                             entreprise_id, ville_zone, final_type, code[:140],
@@ -313,7 +333,7 @@ async def import_gpkg_universal(
                                   ville_zone=VALUES(ville_zone), sro_code=VALUES(sro_code), trunk=VALUES(trunk),
                                   capacite=VALUES(capacite), ports_total=VALUES(ports_total), cable_code=VALUES(cable_code),
                                   fibre_range=VALUES(fibre_range), latitude=VALUES(latitude), longitude=VALUES(longitude),
-                                  statut=VALUES(statut), updated_at=VALUES(updated_at)
+                                  statut=VALUES(statut), attributes_json=VALUES(attributes_json), updated_at=VALUES(updated_at)
                                 """,
                                 rows_data[i:i + 500],
                             )

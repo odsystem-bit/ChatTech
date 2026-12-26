@@ -114,7 +114,7 @@ export default function ReseauFtth() {
   });
 
   const [importEnCours, setImportEnCours] = useState(false);
-  const [inclurePoteauxImport, setInclurePoteauxImport] = useState(false);
+  const [inclurePoteauxImport, setInclurePoteauxImport] = useState(true);
   const [formParams, setFormParams] = useState({
     seuil_alerte_joints: 3, seuil_alerte_pannes: 5, garantie_jours_defaut: 60, mode_materiel_defaut: 'stock_tampon',
   });

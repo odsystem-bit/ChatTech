@@ -203,15 +203,28 @@ class FtthController extends Controller
             ->limit(2500)
             ->get();
 
-        $poteaux = $avecPoteaux
-            ? FtthEquipement::where('type', 'poteau')
+        $poteaux = [];
+        if ($avecPoteaux) {
+            $ptQuery = FtthEquipement::where('type', 'poteau')
                 ->when($ville !== '', fn ($qr) => $qr->where('ville_zone', $ville))
                 ->when($q !== '', fn ($qr) => $qr->where('code', 'like', "%{$q}%"))
                 ->whereNotNull('latitude')
-                ->whereNotNull('longitude')
-                ->limit(800)
-                ->get(['id', 'code', 'latitude', 'longitude', 'statut', 'attributes_json'])
-            : [];
+                ->whereNotNull('longitude');
+
+            $eqCoords = $equipements->filter(fn ($e) => !empty($e->latitude) && !empty($e->longitude));
+            if ($q === '' && $eqCoords->isNotEmpty()) {
+                $minLat = (float) $eqCoords->min('latitude') - 0.004;
+                $maxLat = (float) $eqCoords->max('latitude') + 0.004;
+                $minLng = (float) $eqCoords->min('longitude') - 0.004;
+                $maxLng = (float) $eqCoords->max('longitude') + 0.004;
+                $ptQuery->whereBetween('latitude', [$minLat, $maxLat])
+                    ->whereBetween('longitude', [$minLng, $maxLng]);
+            }
+
+            $poteaux = $ptQuery
+                ->limit(1500)
+                ->get(['id', 'code', 'ville_zone', 'pole_id', 'latitude', 'longitude', 'statut', 'attributes_json']);
+        }
 
         $zis = $avecZi
             ? FtthZone::where('type', 'zi')
