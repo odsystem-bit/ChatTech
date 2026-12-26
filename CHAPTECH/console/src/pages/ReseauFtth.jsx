@@ -69,6 +69,7 @@ export default function ReseauFtth() {
   const [avecEquipesLive, setAvecEquipesLive] = useState(false);
   const [equipesLive, setEquipesLive] = useState([]);
   const [fondSatellite, setFondSatellite] = useState(false);
+  const [pleinEcranCarte, setPleinEcranCarte] = useState(false);
 
   // Studio Réseau (dessin direct sur la carte sans QGIS)
   const [studioActif, setStudioActif] = useState(false);
@@ -927,135 +928,170 @@ export default function ReseauFtth() {
   const alertes = dash?.alertes || {};
   const totalAlertes = (alertes.multi_joints?.length || 0) + (alertes.pannes_cables?.length || 0) + (alertes.pannes_equipements?.length || 0) + (alertes.pbo_satures?.length || 0);
 
+  // Recalculer la taille Leaflet lors du basculement Plein Écran ou changement de barre Studio
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try { mapRef.current?.invalidateSize(); } catch {}
+    }, 120);
+    return () => clearTimeout(t);
+  }, [pleinEcranCarte, studioActif, simulationCoupure]);
+
   return (
-    <div className="space-y-5">
-      {/* En-tête */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-[#142D4E]">Réseau FTTH & Maintenance</h1>
-          <p className="text-sm text-slate-500">SIG optique, plans de boîte EIA/TIA-598, tickets GFO / Prestataires, joints et alertes prédictives.</p>
+    <div className={pleinEcranCarte && onglet === 'carte' ? 'fixed inset-0 z-[900] bg-slate-100 p-2 flex flex-col gap-2 overflow-hidden' : onglet === 'carte' ? 'flex flex-col gap-2 h-[calc(100vh-20px)] min-h-[680px]' : 'space-y-4'}>
+      {/* BANDEAU CENTRE DE CONTRÔLE COMPACT */}
+      <div className="bg-white px-3 py-2 rounded-xl border border-slate-200 shadow-xs flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 pr-2 border-r border-slate-200">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+            <h1 className="text-sm sm:text-base font-extrabold text-[#142D4E] tracking-tight">
+              Centre de Contrôle Réseau FTTH
+            </h1>
+          </div>
+
+          {/* Sélecteur Multi-Villes intégré */}
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => { setVilleFiltre(''); setSroFiltre(''); setSimulationCoupure(null); }}
+              className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${villeFiltre === '' ? 'bg-[#142D4E] text-white border-[#142D4E]' : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'}`}
+            >
+              Toutes
+            </button>
+            {(dash?.villes_zones || []).map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => { setVilleFiltre(v); setVilleImport(v); setSroFiltre(''); setSimulationCoupure(null); }}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border cursor-pointer ${villeFiltre === v ? 'bg-[#0284C7] text-white border-[#0284C7]' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}`}
+              >
+                {v}
+              </button>
+            ))}
+            {peutGererGfo && (
+              <form onSubmit={creerNouvelleVille} className="inline-flex items-center gap-1 ml-1">
+                <input
+                  type="text"
+                  placeholder="+ Nouvelle ville..."
+                  value={nouvelleVilleNom}
+                  onChange={(e) => setNouvelleVilleNom(e.target.value)}
+                  className="border border-slate-300 rounded-full px-2.5 py-0.5 text-[11px] w-32 bg-slate-50 focus:bg-white"
+                />
+                {nouvelleVilleNom.trim() && (
+                  <button type="submit" className="px-2 py-0.5 rounded-full bg-[#142D4E] text-white text-[11px] font-bold cursor-pointer">
+                    Créer
+                  </button>
+                )}
+              </form>
+            )}
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+
+        {/* KPIs compacts en ligne + Actions rapides */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="hidden xl:flex items-center gap-1.5 text-[11px] font-bold pr-2 border-r border-slate-200">
+            <span className="px-2 py-0.5 rounded bg-slate-100 text-[#142D4E]">{stats.cables ?? 0} Câbles</span>
+            <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">{stats.spc ?? 0} SPC</span>
+            <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700">{stats.pbo ?? 0} PBO</span>
+            <span className="px-2 py-0.5 rounded bg-orange-50 text-orange-700">{stats.joints ?? 0} Joint(s)</span>
+            <span className="px-2 py-0.5 rounded bg-rose-50 text-rose-700">{stats.tickets_ouverts ?? 0} Ticket(s)</span>
+          </div>
           <button
             onClick={() => setModalElement(true)}
-            className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50"
+            className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
           >
-            + Ajouter élément terrain
+            + Élément
           </button>
           <button
             onClick={() => setModalTicket(true)}
-            className="px-4 py-2 rounded-lg bg-[#0284C7] text-white text-sm font-semibold hover:bg-[#0369A1]"
+            className="px-3 py-1.5 rounded-lg bg-[#0284C7] text-white text-xs font-bold hover:bg-[#0369A1] cursor-pointer"
           >
-            + Nouveau ticket panne
+            + Nouveau ticket
           </button>
+          {onglet === 'carte' && (
+            <button
+              type="button"
+              onClick={() => setPleinEcranCarte((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                pleinEcranCarte ? 'bg-slate-800 text-white border-slate-800' : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+              }`}
+            >
+              {pleinEcranCarte ? 'Quitter plein écran' : 'Plein écran'}
+            </button>
+          )}
         </div>
       </div>
 
       {message && (
-        <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex justify-between items-center">
+        <div className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex justify-between items-center shrink-0">
           <span>{message}</span>
-          <button onClick={() => setMessage(null)} className="text-emerald-600 font-bold ml-4">x</button>
+          <button onClick={() => setMessage(null)} className="text-emerald-600 font-bold ml-4 cursor-pointer">x</button>
         </div>
       )}
       {erreur && (
-        <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-sm flex justify-between items-center">
+        <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex justify-between items-center shrink-0">
           <span>{erreur}</span>
-          <button onClick={() => setErreur(null)} className="text-rose-600 font-bold ml-4">x</button>
+          <button onClick={() => setErreur(null)} className="text-rose-600 font-bold ml-4 cursor-pointer">x</button>
         </div>
       )}
 
-      {/* Barre Multi-Villes (Matoto, Sonfonia, + Nouvelle Ville) */}
-      <div className="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-xs font-bold text-slate-500 mr-1">Ville / Zone :</span>
-          <button
-            type="button"
-            onClick={() => { setVilleFiltre(''); setSroFiltre(''); setSimulationCoupure(null); }}
-            className={`px-3 py-1 rounded-full text-xs font-bold border ${villeFiltre === '' ? 'bg-[#142D4E] text-white border-[#142D4E]' : 'bg-slate-50 text-slate-600 border-slate-200'}`}
-          >
-            Toutes les villes
-          </button>
-          {(dash?.villes_zones || []).map((v) => (
+      {/* Onglets compacts */}
+      <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { id: 'carte', label: 'Carte SIG & Réseau' },
+            { id: 'plan', label: 'Schéma Boîtier & Soudures' },
+            { id: 'tickets', label: `Tickets (${tickets.length})` },
+            { id: 'stock', label: 'Stock Tampon' },
+            { id: 'direction', label: 'Direction & SLA' },
+            { id: 'alertes', label: `Alertes & Import (${totalAlertes})` },
+          ].map((tab) => (
             <button
-              key={v}
-              type="button"
-              onClick={() => { setVilleFiltre(v); setVilleImport(v); setSroFiltre(''); setSimulationCoupure(null); }}
-              className={`px-3 py-1 rounded-full text-xs font-bold border ${villeFiltre === v ? 'bg-[#0284C7] text-white border-[#0284C7]' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}`}
+              key={tab.id}
+              onClick={() => { setOnglet(tab.id); if (tab.id !== 'carte') setPleinEcranCarte(false); }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                onglet === tab.id ? 'bg-[#142D4E] text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+              }`}
             >
-              {v}
+              {tab.label}
             </button>
           ))}
         </div>
-        {peutGererGfo && (
-          <form onSubmit={creerNouvelleVille} className="flex items-center gap-1.5">
-            <input
-              type="text"
-              placeholder="Nouvelle ville (ex. Coyah)..."
-              value={nouvelleVilleNom}
-              onChange={(e) => setNouvelleVilleNom(e.target.value)}
-              className="border border-slate-300 rounded-lg px-2.5 py-1 text-xs w-44"
-            />
-            <button type="submit" className="px-2.5 py-1 rounded-lg bg-[#142D4E] text-white text-xs font-bold">
-              + Créer ville
-            </button>
-          </form>
-        )}
       </div>
 
-      {/* KPIs */}
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-        <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-          <div className="text-xs text-slate-500">Câbles</div>
-          <div className="text-2xl font-bold text-[#142D4E]">{stats.cables ?? 0}</div>
+      {/* KPIs détaillés affichés uniquement sur les onglets hors-carte */}
+      {onglet !== 'carte' && (
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+          <div className="bg-white rounded-xl border border-slate-200 p-3">
+            <div className="text-xs text-slate-500">Câbles</div>
+            <div className="text-xl font-bold text-[#142D4E]">{stats.cables ?? 0}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-3">
+            <div className="text-xs text-slate-500">Boîtes SPC</div>
+            <div className="text-xl font-bold text-indigo-700">{stats.spc ?? 0}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-3">
+            <div className="text-xs text-slate-500">PBO / PBI</div>
+            <div className="text-xl font-bold text-sky-700">{stats.pbo ?? 0}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-3">
+            <div className="text-xs text-slate-500">Joints posés</div>
+            <div className="text-xl font-bold text-orange-600">{stats.joints ?? 0}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-3">
+            <div className="text-xs text-slate-500">Tickets ouverts</div>
+            <div className="text-xl font-bold text-rose-600">{stats.tickets_ouverts ?? 0}</div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-3">
+            <div className="text-xs text-slate-500">Alertes réseau</div>
+            <div className="text-xl font-bold text-amber-600">{totalAlertes}</div>
+          </div>
         </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-          <div className="text-xs text-slate-500">Boîtes SPC</div>
-          <div className="text-2xl font-bold text-indigo-700">{stats.spc ?? 0}</div>
-        </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-          <div className="text-xs text-slate-500">PBO / PBI</div>
-          <div className="text-2xl font-bold text-sky-700">{stats.pbo ?? 0}</div>
-        </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-          <div className="text-xs text-slate-500">Joints posés</div>
-          <div className="text-2xl font-bold text-orange-600">{stats.joints ?? 0}</div>
-        </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-          <div className="text-xs text-slate-500">Tickets ouverts</div>
-          <div className="text-2xl font-bold text-rose-600">{stats.tickets_ouverts ?? 0}</div>
-        </div>
-        <div className="bg-white rounded-xl border border-slate-200 p-3.5">
-          <div className="text-xs text-slate-500">Alertes réseau</div>
-          <div className="text-2xl font-bold text-amber-600">{totalAlertes}</div>
-        </div>
-      </div>
+      )}
 
-      {/* Onglets */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
-        {[
-          { id: 'carte', label: 'Carte SIG & Réseau' },
-          { id: 'plan', label: 'Schéma Boîtier & Soudures' },
-          { id: 'tickets', label: `Tickets Maintenance (${tickets.length})` },
-          { id: 'stock', label: 'Stock Tampon' },
-          { id: 'direction', label: 'Direction & SLA' },
-          { id: 'alertes', label: `Alertes & Import (${totalAlertes})` },
-        ].map((tab) => (
-          <button
-            key={tab.id}
-            onClick={() => setOnglet(tab.id)}
-            className={`px-4 py-2 rounded-lg text-sm font-semibold transition ${
-              onglet === tab.id ? 'bg-[#142D4E] text-white' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* ONGLET 1 : CARTE SIG */}
+      {/* ONGLET 1 : CARTE SIG CENTRE DE CONTRÔLE PLEINE PAGE */}
       {onglet === 'carte' && (
-        <div className="space-y-3">
-          <div className="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap items-center gap-3">
+        <div className="flex-1 min-h-0 flex flex-col gap-2">
+          <div className="bg-white px-3 py-2 rounded-xl border border-slate-200 flex flex-wrap items-center gap-2 shrink-0">
             <select
               value={sroFiltre}
               onChange={(e) => setSroFiltre(e.target.value)}
@@ -1247,25 +1283,27 @@ export default function ReseauFtth() {
             </div>
           )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            <div className={`${selectionCarte ? 'lg:col-span-7' : 'lg:col-span-12'} bg-white rounded-xl border border-slate-200 overflow-hidden`}>
-              <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs text-slate-600">
-                <span>Cliquez sur un <b>câble</b>, un <b>boîtier SPC/PBO</b>, un <b>joint</b> ou un <b>poteau</b> sur la carte pour inspecter son schéma interactif.</span>
-                {selectionCarte && (
-                  <button
-                    type="button"
-                    onClick={() => selectionnerSurCarte(null)}
-                    className="text-[#0284C7] font-bold hover:underline shrink-0 ml-2"
-                  >
-                    Plein écran carte
-                  </button>
-                )}
-              </div>
-              <div ref={mapContainerRef} style={{ height: '540px', width: '100%' }} />
+          {/* CONTENEUR CARTE CENTRE DE CONTRÔLE PLEINE PAGE (isolation: isolate -> zéro superposition Leaflet!) */}
+          <div className="relative flex-1 min-h-[540px] rounded-xl border border-slate-300 bg-slate-200 overflow-hidden shadow-sm">
+            {/* Carte Leaflet isolée dans z-0 pour ne JAMAIS passer au-dessus des tiroirs, menus ou modales */}
+            <div className="w-full h-full relative z-0 isolate">
+              <div ref={mapContainerRef} className="w-full h-full" />
             </div>
 
+            {/* Légende flottante compacte en bas à gauche */}
+            <div className="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-700 bg-white/95 backdrop-blur-xs px-3 py-1.5 rounded-lg border border-slate-200 shadow-md pointer-events-none">
+              <span className="flex items-center gap-1"><span className="w-3 h-1 bg-[#0284C7] inline-block" /> TRUNK</span>
+              <span className="flex items-center gap-1"><span className="w-3 h-1 bg-[#10B981] inline-block" /> Dist.</span>
+              <span className="flex items-center gap-1"><span className="w-3 h-1 bg-[#DC2626] inline-block" /> Multi-Joints</span>
+              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#4F46E5] inline-block" /> SPC</span>
+              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#0EA5E9] inline-block" /> PBO</span>
+              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#DC2626] inline-block" /> Saturé</span>
+              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#F97316] inline-block" /> Joint</span>
+            </div>
+
+            {/* Tiroir latéral 3D interactif superposé proprement à droite (sans rétrécir ni faire sauter la carte) */}
             {selectionCarte && (
-              <div className="lg:col-span-5">
+              <div className="absolute top-2.5 right-2.5 bottom-2.5 w-[calc(100%-20px)] sm:w-[445px] z-20 overflow-y-auto rounded-xl shadow-2xl">
                 <InspecteurElementReseau
                   selection={selectionCarte}
                   planData={planCarte}
@@ -1283,16 +1321,6 @@ export default function ReseauFtth() {
                 />
               </div>
             )}
-          </div>
-
-          <div className="flex flex-wrap gap-4 text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-200">
-            <span className="flex items-center gap-1.5"><span className="w-3 h-1 bg-[#0284C7] inline-block" /> Câble TRUNK</span>
-            <span className="flex items-center gap-1.5"><span className="w-3 h-1 bg-[#10B981] inline-block" /> Câble Distribution</span>
-            <span className="flex items-center gap-1.5"><span className="w-3 h-1 bg-[#DC2626] inline-block" /> Câble Multi-Joints</span>
-            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#4F46E5] inline-block" /> SPC</span>
-            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#0EA5E9] inline-block" /> PBO libre</span>
-            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#DC2626] inline-block" /> PBO saturé</span>
-            <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-[#F97316] inline-block" /> Joint posé</span>
           </div>
         </div>
       )}

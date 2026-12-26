@@ -491,7 +491,7 @@ export default function Layout() {
       </aside>
 
       {/* 4. Contenu Principal avec paddings adaptatifs */}
-      <main className={`flex-1 min-h-0 overflow-y-auto ${estPleinEcran ? 'p-0 overflow-hidden' : location.pathname === '/messagerie' ? 'p-2 sm:p-4 lg:p-5 overflow-hidden bg-slate-50' : 'p-3 sm:p-5 lg:p-8 bg-slate-50'}`}>
+      <main className={`flex-1 min-h-0 overflow-y-auto ${estPleinEcran ? 'p-0 overflow-hidden' : location.pathname === '/reseau-ftth' ? 'p-2 sm:p-2.5 bg-slate-100' : location.pathname === '/messagerie' ? 'p-2 sm:p-4 lg:p-5 overflow-hidden bg-slate-50' : 'p-3 sm:p-5 lg:p-8 bg-slate-50'}`}>
         {enInspectionSuperAdmin && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D2E3FC] bg-[#E8F0FE] px-4 py-2.5 text-xs text-[#1967D2]">
             <span>
