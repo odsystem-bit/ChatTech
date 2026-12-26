@@ -1121,27 +1121,39 @@ class FtthController extends Controller
             ];
         }
 
-        // 2. Positions récentes des techniciens depuis les interventions terrain (si présentes)
-        if (\Illuminate\Support\Facades\Schema::hasTable('interventions')) {
-            $intvs = DB::table('interventions')
-                ->where('entreprise_id', $entrepriseId)
-                ->whereNotNull('latitude')
-                ->whereNotNull('longitude')
-                ->orderByDesc('updated_at')
-                ->limit(25)
-                ->get(['id', 'client_nom', 'statut', 'latitude', 'longitude', 'updated_at']);
-            foreach ($intvs as $iv) {
-                $positions[] = [
-                    'id' => 'iv-' . $iv->id,
-                    'nom' => 'Équipe Terrain #' . $iv->id,
-                    'statut' => $iv->statut ?? 'en_cours',
-                    'mission' => $iv->client_nom ?: 'Intervention terrain',
-                    'latitude' => (float) $iv->latitude,
-                    'longitude' => (float) $iv->longitude,
-                    'maj_le' => (string) $iv->updated_at,
-                    'source' => 'terrain',
-                ];
+        // 2. Positions récentes des techniciens depuis les interventions terrain (si colonnes GPS présentes)
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasTable('interventions')) {
+                $latCol = \Illuminate\Support\Facades\Schema::hasColumn('interventions', 'latitude')
+                    ? 'latitude'
+                    : (\Illuminate\Support\Facades\Schema::hasColumn('interventions', 'gps_lat') ? 'gps_lat' : null);
+                $lngCol = \Illuminate\Support\Facades\Schema::hasColumn('interventions', 'longitude')
+                    ? 'longitude'
+                    : (\Illuminate\Support\Facades\Schema::hasColumn('interventions', 'gps_lng') ? 'gps_lng' : null);
+                if ($latCol && $lngCol) {
+                    $intvs = DB::table('interventions')
+                        ->where('entreprise_id', $entrepriseId)
+                        ->whereNotNull($latCol)
+                        ->whereNotNull($lngCol)
+                        ->orderByDesc('updated_at')
+                        ->limit(25)
+                        ->get(['id', 'client_nom', 'statut', $latCol . ' as lat', $lngCol . ' as lng', 'updated_at']);
+                    foreach ($intvs as $iv) {
+                        $positions[] = [
+                            'id' => 'iv-' . $iv->id,
+                            'nom' => 'Équipe Terrain #' . $iv->id,
+                            'statut' => $iv->statut ?? 'en_cours',
+                            'mission' => $iv->client_nom ?: 'Intervention terrain',
+                            'latitude' => (float) $iv->lat,
+                            'longitude' => (float) $iv->lng,
+                            'maj_le' => (string) $iv->updated_at,
+                            'source' => 'terrain',
+                        ];
+                    }
+                }
             }
+        } catch (\Throwable $e) {
+            // Repli silencieux si schéma différent
         }
 
         return response()->json(['equipes' => $positions]);

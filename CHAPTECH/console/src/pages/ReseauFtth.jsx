@@ -1908,7 +1908,7 @@ export default function ReseauFtth() {
 
       {/* MODAL NOUVEAU TICKET */}
       {modalTicket && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/50 z-[1200] flex items-center justify-center p-4">
           <form onSubmit={creerTicket} className="bg-white rounded-xl max-w-lg w-full p-5 space-y-3">
             <h3 className="text-lg font-bold text-[#142D4E]">Nouveau Ticket de Maintenance Réseau</h3>
             <div className="grid grid-cols-2 gap-3">
@@ -1974,7 +1974,7 @@ export default function ReseauFtth() {
 
       {/* MODAL AJOUT JOINT */}
       {modalJoint && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/50 z-[1200] flex items-center justify-center p-4">
           <form onSubmit={enregistrerJoint} className="bg-white rounded-xl max-w-md w-full p-5 space-y-3">
             <h3 className="text-lg font-bold text-[#142D4E]">Déclarer un Joint de réparation ({modalJoint.reference})</h3>
             <input required placeholder="ID Câble (ex. CKYMTT01-144FO-02)" value={formJoint.code_cable} onChange={(e) => setFormJoint({ ...formJoint, code_cable: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" />
@@ -1995,7 +1995,7 @@ export default function ReseauFtth() {
 
       {/* MODAL DÉTAILS TICKET (DIAGNOSTIC, PHOTOS, MATÉRIEL & RÉQUISITION) */}
       {modalDetailTicket && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/50 z-[1200] flex items-center justify-center p-4">
           <div className="bg-white rounded-xl max-w-xl w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center">
               <h3 className="text-lg font-bold text-[#142D4E]">Fiche Ticket {modalDetailTicket.reference}</h3>
@@ -2166,7 +2166,7 @@ export default function ReseauFtth() {
 
       {/* MODAL AJOUT ÉLÉMENT TERRAIN (SANS QGIS) */}
       {modalElement && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 bg-black/50 z-[1200] flex items-center justify-center p-4">
           <form onSubmit={creerElementTerrain} className="bg-white rounded-xl max-w-lg w-full p-5 space-y-3">
             <h3 className="text-lg font-bold text-[#142D4E]">Ajouter un élément réseau directement</h3>
             <div className="grid grid-cols-2 gap-3">
