@@ -1,0 +1,91 @@
+services:
+  chaptech-db:
+    image: mysql:8.0
+    container_name: chaptech-db
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${CHAPTECH_DB_DATABASE:-chaptech}
+      MYSQL_USER: ${CHAPTECH_DB_USER:-chaptech}
+      MYSQL_PASSWORD: ${CHAPTECH_DB_PASSWORD:-ChapTechVps2026!}
+      MYSQL_ROOT_PASSWORD: ${CHAPTECH_DB_ROOT_PASSWORD:-ChapTechRoot2026!}
+    volumes:
+      - chaptech_mysql_data:/var/lib/mysql
+    networks:
+      - chaptech_net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${CHAPTECH_DB_ROOT_PASSWORD:-ChapTechRoot2026!}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  chaptech-redis:
+    image: redis:7-alpine
+    container_name: chaptech-redis
+    restart: unless-stopped
+    networks:
+      - chaptech_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  chaptech-api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: chaptech-api
+    restart: unless-stopped
+    working_dir: /var/www/html
+    volumes:
+      - /opt/chaptech/backend:/var/www/html
+    depends_on:
+      chaptech-db:
+        condition: service_healthy
+      chaptech-redis:
+        condition: service_healthy
+    networks:
+      - chaptech_net
+
+  chaptech-web:
+    image: nginx:1.27-alpine
+    container_name: chaptech-web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8100:80"
+    volumes:
+      - /opt/chaptech/console_dist:/var/www/console:ro
+      - /opt/chaptech/backend:/var/www/html:ro
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - chaptech-api
+      - chaptech-sig
+    networks:
+      - chaptech_net
+
+  chaptech-sig:
+    build:
+      context: ./sig
+      dockerfile: Dockerfile
+    container_name: chaptech-sig
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8101:8101"
+    environment:
+      DB_HOST: chaptech-db
+      DB_PORT: 3306
+      DB_NAME: ${CHAPTECH_DB_DATABASE:-chaptech}
+      DB_USER: ${CHAPTECH_DB_USER:-chaptech}
+      DB_PASSWORD: ${CHAPTECH_DB_PASSWORD:-ChapTechVps2026!}
+    depends_on:
+      chaptech-db:
+        condition: service_healthy
+    networks:
+      - chaptech_net
+
+volumes:
+  chaptech_mysql_data:
+
+networks:
+  chaptech_net:
+    driver: bridge
