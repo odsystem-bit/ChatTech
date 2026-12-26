@@ -1,10 +1,25 @@
-import { createContext, useContext, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { api, authStore } from './api.js';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [compte, setCompte] = useState(authStore.compte);
+
+  // Synchronise automatiquement les modules_actifs et le profil depuis /auth/me au chargement
+  useEffect(() => {
+    let actif = true;
+    if (!authStore.token || !compte || compte.role === 'super_admin') return;
+    api.get('/auth/me')
+      .then((fresh) => {
+        if (!actif || !fresh || !fresh.role) return;
+        const merged = { ...compte, ...fresh };
+        authStore.save(authStore.token, merged);
+        setCompte(merged);
+      })
+      .catch(() => {});
+    return () => { actif = false; };
+  }, [compte?.id]);
 
   const valeur = useMemo(() => ({
     compte,

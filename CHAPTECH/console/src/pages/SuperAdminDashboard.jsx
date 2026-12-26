@@ -35,6 +35,7 @@ export default function SuperAdminDashboard() {
   const [toast, setToast] = useState(null);
 
   // Modales Organisation (Création / Édition)
+  const [modulesOverrides, setModulesOverrides] = useState({});
   const [modalCreation, setModalCreation] = useState(false);
   const [creationForm, setCreationForm] = useState({
     nom: '',
@@ -43,6 +44,7 @@ export default function SuperAdminDashboard() {
     admin_identifiant: '',
     admin_nom: '',
     admin_password: '',
+    modules_actifs: { raccordement: true, reseau_ftth: false, rh: false, comptabilite: false },
   });
   const [creationEnvoi, setCreationEnvoi] = useState(false);
 
@@ -54,6 +56,7 @@ export default function SuperAdminDashboard() {
     limite_equipes: 5,
     epi_obligatoire: false,
     admin_password: '',
+    modules_actifs: { raccordement: true, reseau_ftth: false, rh: false, comptabilite: false },
   });
   const [editEntEnvoi, setEditEntEnvoi] = useState(false);
 
@@ -168,10 +171,22 @@ export default function SuperAdminDashboard() {
     }
   }
 
+  function getModulesEnt(ent) {
+    const base = ent?.modules_actifs || {};
+    const ov = modulesOverrides[ent?.id] || {};
+    const merged = { ...base, ...ov };
+    return {
+      raccordement: merged.raccordement !== false,
+      reseau_ftth: Boolean(merged.reseau_ftth),
+      rh: Boolean(merged.rh),
+      comptabilite: Boolean(merged.comptabilite),
+    };
+  }
+
   async function ouvrirConsoleEntreprise(ent) {
     try {
-      await impersonateEntreprise(ent.id);
-      const mods = ent.modules_actifs || {};
+      const impCompte = await impersonateEntreprise(ent.id);
+      const mods = impCompte?.modules_actifs || getModulesEnt(ent);
       const cible = (mods.raccordement === false && mods.reseau_ftth) ? '/reseau-ftth' : '/supervision';
       navigate(cible, { replace: true });
     } catch (err) {
@@ -183,12 +198,7 @@ export default function SuperAdminDashboard() {
     e.preventDefault();
     setCreationEnvoi(true);
     try {
-      const profil = creationForm.profil_dashboard || 'raccordement';
-      const modulesActifs = profil === 'gfo'
-        ? { raccordement: false, reseau_ftth: true, rh: false, comptabilite: false }
-        : profil === 'mixte'
-          ? { raccordement: true, reseau_ftth: true, rh: false, comptabilite: false }
-          : { raccordement: true, reseau_ftth: false, rh: false, comptabilite: false };
+      const modulesActifs = creationForm.modules_actifs || { raccordement: true, reseau_ftth: false, rh: false, comptabilite: false };
       await api.post('/entreprises', {
         ...creationForm,
         limite_equipes: Number(creationForm.limite_equipes),
@@ -202,7 +212,7 @@ export default function SuperAdminDashboard() {
         admin_identifiant: '',
         admin_nom: '',
         admin_password: '',
-        profil_dashboard: 'raccordement',
+        modules_actifs: { raccordement: true, reseau_ftth: false, rh: false, comptabilite: false },
       });
       entreprises.recharger();
       sante.recharger();
@@ -222,6 +232,7 @@ export default function SuperAdminDashboard() {
       limite_equipes: Number(ent.limite_equipes || 5),
       epi_obligatoire: Boolean(ent.epi_obligatoire),
       admin_password: '',
+      modules_actifs: getModulesEnt(ent),
     });
     setModalEditEnt(ent);
   }
@@ -237,15 +248,17 @@ export default function SuperAdminDashboard() {
         fin_abonnement: editEntForm.fin_abonnement || null,
         limite_equipes: Number(editEntForm.limite_equipes),
         epi_obligatoire: editEntForm.epi_obligatoire,
+        modules_actifs: editEntForm.modules_actifs,
       };
       if (editEntForm.admin_password.trim()) {
         payload.admin_password = editEntForm.admin_password.trim();
       }
       await api.put(`/entreprises/${modalEditEnt.id}`, payload);
+      setModulesOverrides((prev) => ({ ...prev, [modalEditEnt.id]: editEntForm.modules_actifs }));
       setModalEditEnt(null);
       entreprises.recharger();
       sante.recharger();
-      notifier('Paramètres de l\'organisation mis à jour.');
+      notifier('Paramètres et modules de l\'organisation mis à jour.');
     } catch (err) {
       alert(err?.corps?.errors ? Object.values(err.corps.errors).flat().join(' ') : (err?.message || 'Modification impossible.'));
     } finally {
@@ -287,15 +300,21 @@ export default function SuperAdminDashboard() {
   };
 
   async function toggleModuleEnt(ent, modKey) {
+    const currentMods = getModulesEnt(ent);
+    const nextVal = !currentMods[modKey];
+    const nextMods = { ...currentMods, [modKey]: nextVal };
+    setModulesOverrides((prev) => ({ ...prev, [ent.id]: nextMods }));
     try {
-      const cur = modKey === 'raccordement'
-        ? ent.modules_actifs?.raccordement !== false
-        : Boolean(ent.modules_actifs?.[modKey]);
-      await api.patch(`/entreprises/${ent.id}/modules`, {
-        modules_actifs: { [modKey]: !cur },
+      const res = await api.patch(`/entreprises/${ent.id}/modules`, {
+        modules_actifs: nextMods,
       });
+      if (res?.entreprise?.modules_actifs) {
+        setModulesOverrides((prev) => ({ ...prev, [ent.id]: res.entreprise.modules_actifs }));
+      }
       entreprises.recharger();
+      notifier(`Module mis à jour pour ${ent.nom}.`);
     } catch (err) {
+      setModulesOverrides((prev) => ({ ...prev, [ent.id]: currentMods }));
       alert(err?.message || 'Impossible de modifier ce module.');
     }
   }
@@ -566,9 +585,8 @@ export default function SuperAdminDashboard() {
                             { k: 'rh', label: 'RH' },
                             { k: 'comptabilite', label: 'Compta' },
                           ].map((m) => {
-                            const actif = m.k === 'raccordement'
-                              ? ent.modules_actifs?.raccordement !== false
-                              : Boolean(ent.modules_actifs?.[m.k]);
+                            const mods = getModulesEnt(ent);
+                            const actif = Boolean(mods[m.k]);
                             return (
                               <button
                                 key={m.k}
@@ -1007,12 +1025,41 @@ export default function SuperAdminDashboard() {
                 <input required value={creationForm.admin_nom} onChange={(e) => setCreationForm({ ...creationForm, admin_nom: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
               </div>
               <div className="sm:col-span-2">
-                <label className="block font-semibold text-[#3C4043] mb-1">Type de tableau de bord *</label>
-                <select value={creationForm.profil_dashboard || 'raccordement'} onChange={(e) => setCreationForm({ ...creationForm, profil_dashboard: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]">
-                  <option value="raccordement">Raccordement FTTH (Abonnés)</option>
-                  <option value="gfo">GFO Maintenance Réseau (Détaché, sans raccordement)</option>
-                  <option value="mixte">Complet (Raccordement + Réseau GFO)</option>
-                </select>
+                <label className="block font-semibold text-[#3C4043] mb-1.5">Modules activés pour cette organisation *</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    { k: 'raccordement', titre: 'Raccordement FTTH', desc: 'Dossiers, Dispatching, FAT, EPI, Stock' },
+                    { k: 'reseau_ftth', titre: 'GFO Maintenance Réseau', desc: 'Carte SIG, SPC/PBO, Poteaux, Câbles, Joints' },
+                    { k: 'rh', titre: 'Ressources Humaines', desc: 'Contrats, Congés, Paie' },
+                    { k: 'comptabilite', titre: 'Comptabilité & Finance', desc: 'Factures, Projets, Impôts, CNSS' },
+                  ].map((m) => {
+                    const checked = Boolean(creationForm.modules_actifs?.[m.k]);
+                    return (
+                      <label
+                        key={m.k}
+                        className={`flex items-start gap-2.5 rounded-xl border p-2.5 cursor-pointer transition ${
+                          checked ? 'border-[#0284C7] bg-sky-50/70' : 'border-[#DADCE0] bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 accent-[#0284C7]"
+                          checked={checked}
+                          onChange={(e) =>
+                            setCreationForm({
+                              ...creationForm,
+                              modules_actifs: { ...(creationForm.modules_actifs || {}), [m.k]: e.target.checked },
+                            })
+                          }
+                        />
+                        <div>
+                          <div className="font-bold text-xs text-[#202124]">{m.titre}</div>
+                          <div className="text-[11px] text-[#5F6368]">{m.desc}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
               <div className="sm:col-span-2">
                 <label className="block font-semibold text-[#3C4043] mb-1">Admin · Mot de passe initial *</label>
@@ -1062,6 +1109,43 @@ export default function SuperAdminDashboard() {
               <div className="flex items-center gap-2 pt-5">
                 <input id="epi_ob" type="checkbox" checked={editEntForm.epi_obligatoire} onChange={(e) => setEditEntForm({ ...editEntForm, epi_obligatoire: e.target.checked })} />
                 <label htmlFor="epi_ob" className="font-semibold text-[#3C4043]">EPI matin obligatoire</label>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold text-[#3C4043] mb-1.5">Modules activés pour cette organisation</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[
+                    { k: 'raccordement', titre: 'Raccordement FTTH', desc: 'Dossiers, Dispatching, FAT, EPI, Stock' },
+                    { k: 'reseau_ftth', titre: 'GFO Maintenance Réseau', desc: 'Carte SIG, SPC/PBO, Poteaux, Câbles, Joints' },
+                    { k: 'rh', titre: 'Ressources Humaines', desc: 'Contrats, Congés, Paie' },
+                    { k: 'comptabilite', titre: 'Comptabilité & Finance', desc: 'Factures, Projets, Impôts, CNSS' },
+                  ].map((m) => {
+                    const checked = Boolean(editEntForm.modules_actifs?.[m.k]);
+                    return (
+                      <label
+                        key={m.k}
+                        className={`flex items-start gap-2.5 rounded-xl border p-2.5 cursor-pointer transition ${
+                          checked ? 'border-[#0284C7] bg-sky-50/70' : 'border-[#DADCE0] bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 accent-[#0284C7]"
+                          checked={checked}
+                          onChange={(e) =>
+                            setEditEntForm({
+                              ...editEntForm,
+                              modules_actifs: { ...(editEntForm.modules_actifs || {}), [m.k]: e.target.checked },
+                            })
+                          }
+                        />
+                        <div>
+                          <div className="font-bold text-xs text-[#202124]">{m.titre}</div>
+                          <div className="text-[11px] text-[#5F6368]">{m.desc}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
               <div className="sm:col-span-2">
                 <label className="block font-semibold text-[#3C4043] mb-1">Nouveau code / mot de passe Administrateur (optionnel)</label>

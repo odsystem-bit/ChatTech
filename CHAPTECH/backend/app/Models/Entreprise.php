@@ -22,10 +22,10 @@ class Entreprise extends Model
 
     public function hasModule(string $module): bool
     {
-        if ($module === 'raccordement') {
-            return true;
-        }
         $mods = is_array($this->modules_actifs) ? $this->modules_actifs : [];
+        if ($module === 'raccordement') {
+            return ($mods['raccordement'] ?? true) !== false;
+        }
         return !empty($mods[$module]);
     }
 

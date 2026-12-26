@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
-import Vue3dBoitier from '../components/Vue3dBoitier.jsx';
+import InspecteurElementReseau from '../components/InspecteurElementReseau.jsx';
 
 const COULEURS_FIBRES = {
   1: { nom: 'Bleu', hex: '#2563EB', texte: '#FFFFFF' },
@@ -69,7 +69,12 @@ export default function ReseauFtth() {
   const [message, setMessage] = useState(null);
   const [erreur, setErreur] = useState(null);
 
-  // Plan de boîte 3D
+  // Sélection interactive directe sur la carte (SPC, PBO, Câble, Poteau, Joint)
+  const [selectionCarte, setSelectionCarte] = useState(null);
+  const [planCarte, setPlanCarte] = useState(null);
+  const [chargementPlanCarte, setChargementPlanCarte] = useState(false);
+
+  // Plan de boîte détaillé
   const [codeBoite, setCodeBoite] = useState('CKYMTT01-SPC144-01');
   const [planBoite, setPlanBoite] = useState(null);
   const [voirTableauTechnique, setVoirTableauTechnique] = useState(false);
@@ -117,6 +122,90 @@ export default function ReseauFtth() {
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
   const layerGroupRef = useRef(null);
+  const lastFitKeyRef = useRef('');
+
+  async function selectionnerSurCarte(sel) {
+    setSelectionCarte(sel);
+    setTimeout(() => {
+      try { mapRef.current?.invalidateSize(); } catch {}
+    }, 80);
+    if (!sel) {
+      setPlanCarte(null);
+      return;
+    }
+    if (sel.kind === 'spc' || sel.kind === 'pbo' || sel.kind === 'joint') {
+      const code = sel.data?.code || sel.data?.code_joint;
+      if (!code) return;
+      setChargementPlanCarte(true);
+      try {
+        const res = await api.get(`/ftth/plan-boite/${encodeURIComponent(code)}`);
+        setPlanCarte(res);
+      } catch {
+        setPlanCarte({ code, equipement: sel.data, routing: [] });
+      } finally {
+        setChargementPlanCarte(false);
+      }
+    } else {
+      setPlanCarte(null);
+    }
+  }
+
+  async function affecterBrinJoint(objetCode, sroCode, brin, depuisCarte = true) {
+    try {
+      await api.post('/ftth/routing', {
+        sro_code: sroCode || sroFiltre || 'CKYMTT01',
+        cable_entrant: brin?.raw?.cable_entrant || brin?.cableIn || 'CKYMTT01-144FO-01',
+        tube_entrant: brin.tube,
+        fibre_entrant: brin.num,
+        action: 'Joint',
+        objet_nom: objetCode,
+        cable_sortant: `JOINT-${objetCode}`,
+        tube_sortant: brin.tube,
+        fibre_sortant: brin.pos,
+        pbo_destination: 'Réparation / Joint actif',
+      });
+      setMessage(`Brin F${brin.num} (Tube ${brin.tube}) affecté au joint sur ${objetCode}.`);
+      if (depuisCarte) {
+        const res = await api.get(`/ftth/plan-boite/${encodeURIComponent(objetCode)}`);
+        setPlanCarte(res);
+      } else {
+        ouvrirPlanBoite(objetCode);
+      }
+    } catch (err) {
+      setErreur(err.message);
+    }
+  }
+
+  async function majPortsPboDirect(eq, nbPorts, depuisCarte = true) {
+    try {
+      await api.patch(`/ftth/equipements/${eq.id}`, { ports_utilises: nbPorts });
+      setMessage(`PBO ${eq.code} mis à jour : ${nbPorts}/${eq.ports_total || 8} ports occupés.`);
+      if (depuisCarte) {
+        const res = await api.get(`/ftth/plan-boite/${encodeURIComponent(eq.code)}`);
+        setPlanCarte(res);
+      } else {
+        ouvrirPlanBoite(eq.code);
+      }
+      chargerCarte();
+    } catch (err) {
+      setErreur(err.message);
+    }
+  }
+
+  function ouvrirModalTicketDepuisElement(kindElem, item) {
+    const typeClean = kindElem === 'pbi' ? 'pbo' : (kindElem === 'joint' ? 'spc' : kindElem);
+    const codeElem = item?.code || item?.code_cable || item?.code_joint || '';
+    setFormTicket((prev) => ({
+      ...prev,
+      element_type: ['cable', 'spc', 'pbo', 'poteau'].includes(typeClean) ? typeClean : 'autre',
+      element_code: codeElem,
+      sro_code: item?.sro_code || sroFiltre || '',
+      latitude: item?.latitude ? String(item.latitude) : '',
+      longitude: item?.longitude ? String(item.longitude) : '',
+      titre: `Intervention ${typeClean.toUpperCase()} ${codeElem}`,
+    }));
+    setModalTicket(true);
+  }
 
   async function chargerTout(villeOverride) {
     const v = villeOverride !== undefined ? villeOverride : villeFiltre;
@@ -243,31 +332,29 @@ export default function ReseauFtth() {
       } catch {}
     });
 
-    // 2. Câbles
+    // 2. Câbles (clic direct -> ouvre le schéma de coupe et détails du câble)
     (carteData.cables || []).forEach((c) => {
       try {
         const pts = c.geometrie_json ? JSON.parse(c.geometrie_json) : null;
         if (Array.isArray(pts) && pts.length > 1) {
           const isTrunk = (c.fonction || '').toUpperCase() === 'TRUNK';
-          const color = c.nb_joints >= (formParams.seuil_alerte_joints || 3) ? '#DC2626' : (isTrunk ? '#0284C7' : '#10B981');
-          const line = L.polyline(pts, { color, weight: isTrunk ? 4 : 2.5, opacity: 0.9 }).addTo(group);
-          line.bindPopup(
-            `<div style="min-width:200px">
-              <b>${c.code_cable}</b><br/>
-              ${c.fonction} ${c.capacite}FO | ${c.longueur_m || 0} m<br/>
-              Marqueurs : ${c.marqueur_debut || '?'} -> ${c.marqueur_fin || '?'}<br/>
-              Statut : ${c.statut}<br/>
-              <b>Joints posés : ${c.nb_joints}</b> | Pannes : ${c.nb_pannes}<br/>
-              <button onclick="window.__chaptechSimCoupure && window.__chaptechSimCoupure('${c.code_cable}')" style="margin-top:6px;padding:4px 8px;background:#F59E0B;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;font-weight:bold;">Simuler coupure</button>
-              <button onclick="window.__chaptechNewTicket && window.__chaptechNewTicket('cable','${c.code_cable}','${c.sro_code || ''}',${pts[0][0]},${pts[0][1]})" style="margin-top:6px;margin-left:4px;padding:4px 8px;background:#DC2626;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;">Ticket panne</button>
-            </div>`
-          );
+          const isSelected = selectionCarte?.kind === 'cable' && selectionCarte?.data?.code_cable === c.code_cable;
+          const color = isSelected
+            ? '#FACC15'
+            : (c.nb_joints >= (formParams.seuil_alerte_joints || 3) ? '#DC2626' : (isTrunk ? '#0284C7' : '#10B981'));
+          const line = L.polyline(pts, {
+            color,
+            weight: isSelected ? 6 : (isTrunk ? 4 : 2.5),
+            opacity: 0.95,
+          }).addTo(group);
+          line.bindTooltip(`${c.code_cable} (${c.capacite}FO)`, { sticky: true });
+          line.on('click', () => selectionnerSurCarte({ kind: 'cable', data: c }));
           pts.forEach((p) => { if (Array.isArray(p) && p.length === 2) bounds.push(p); });
         }
       } catch {}
     });
 
-    // 3. Equipements (SPC, PBO, PBI, Points difficulté)
+    // 3. Equipements (SPC, PBO, PBI, Points difficulté -> clic direct ouvre le boîtier interactif)
     const impactSet = new Set([
       ...(simulationCoupure?.spc_impactes || []),
       ...(simulationCoupure?.pbo_impactes || []),
@@ -277,85 +364,71 @@ export default function ReseauFtth() {
       const latlng = [Number(eq.latitude), Number(eq.longitude)];
       bounds.push(latlng);
       const estImpacte = impactSet.has(eq.code);
+      const isSelected = selectionCarte?.data?.code === eq.code;
       let color = '#10B981';
-      let radius = 6;
+      let radius = 6.5;
       if (estImpacte) {
         color = '#EF4444';
         radius = 10;
       } else if (eq.type === 'spc') {
         color = '#4F46E5';
-        radius = 8;
+        radius = 8.5;
       } else if (eq.type === 'pbo' || eq.type === 'pbi') {
         const sature = eq.ports_total > 0 && eq.ports_utilises >= eq.ports_total;
         color = sature ? '#DC2626' : '#0EA5E9';
-        radius = 6;
+        radius = 6.5;
       } else if (eq.type === 'point_difficulte') {
         color = '#F59E0B';
         radius = 7;
       }
 
       const marker = L.circleMarker(latlng, {
-        radius,
-        color: '#FFFFFF',
-        weight: 2,
+        radius: isSelected ? radius + 3 : radius,
+        color: isSelected ? '#FACC15' : '#FFFFFF',
+        weight: isSelected ? 3 : 2,
         fillColor: color,
         fillOpacity: 0.95,
       }).addTo(group);
 
-      const extra = eq.type === 'spc'
-        ? `Capacité : ${eq.capacite}FO | Poteau : ${eq.pole_id || '-'}`
-        : `Câble : ${eq.cable_code || '-'} | Fibre : ${eq.fibre_range || '-'} | Ports : ${eq.ports_utilises}/${eq.ports_total}`;
-
-      marker.bindPopup(
-        `<div style="min-width:210px">
-          <b>${eq.type.toUpperCase()} : ${eq.code}</b><br/>
-          SRO : ${eq.sro_code || '-'} | ${eq.statut}<br/>
-          ${extra}<br/>
-          <button onclick="window.__chaptechOpenPlan && window.__chaptechOpenPlan('${eq.code}')" style="margin-top:6px;padding:4px 8px;background:#142D4E;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;">Plan de boîte</button>
-          <button onclick="window.__chaptechNewTicket && window.__chaptechNewTicket('${eq.type}','${eq.code}','${eq.sro_code || ''}',${eq.latitude},${eq.longitude})" style="margin-top:6px;margin-left:4px;padding:4px 8px;background:#DC2626;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:12px;">Ticket panne</button>
-        </div>`
-      );
+      marker.bindTooltip(`${eq.type.toUpperCase()} : ${eq.code}`);
+      marker.on('click', () => {
+        const kind = eq.type === 'spc' ? 'spc' : (eq.type === 'pbo' || eq.type === 'pbi' ? 'pbo' : 'spc');
+        selectionnerSurCarte({ kind, data: eq });
+      });
     });
 
-    // 4. Poteaux (si activé)
+    // 4. Poteaux (si activé -> clic direct ouvre l'élévation technique du poteau)
     (carteData.poteaux || []).forEach((pt) => {
       if (!pt.latitude || !pt.longitude) return;
-      const a = pt.attributes_json || {};
-      L.circleMarker([Number(pt.latitude), Number(pt.longitude)], {
-        radius: 3.5, color: '#475569', weight: 1, fillColor: '#94A3B8', fillOpacity: 0.8,
-      }).bindPopup(
-        `<b>Poteau ${pt.code}</b><br/>État : ${pt.statut || '-'}<br/>Matériau : ${a.materiaux || '-'} | Util : ${a.utilisation || '-'}<br/>Hauteurs : P=${a.hauteur_poteau || '-'}m / Élec=${a.hauteur_electrique || '-'}m / Tél=${a.hauteur_telecom || '-'}m`
-      ).addTo(group);
+      const isSelected = selectionCarte?.kind === 'poteau' && selectionCarte?.data?.code === pt.code;
+      const m = L.circleMarker([Number(pt.latitude), Number(pt.longitude)], {
+        radius: isSelected ? 7 : 4.5,
+        color: isSelected ? '#FACC15' : '#334155',
+        weight: isSelected ? 2.5 : 1.2,
+        fillColor: '#94A3B8',
+        fillOpacity: 0.9,
+      }).addTo(group);
+      m.bindTooltip(`Poteau ${pt.code}`);
+      m.on('click', () => selectionnerSurCarte({ kind: 'poteau', data: pt }));
     });
 
-    // 5. Joints de réparation
+    // 5. Joints de réparation (clic direct -> ouvre le joint)
     (carteData.joints || []).forEach((j) => {
       if (!j.latitude || !j.longitude) return;
       bounds.push([Number(j.latitude), Number(j.longitude)]);
-      L.circleMarker([Number(j.latitude), Number(j.longitude)], {
-        radius: 8, color: '#FFFFFF', weight: 2, fillColor: '#F97316', fillOpacity: 1,
-      }).bindPopup(`<b>JOINT ${j.code_joint}</b><br/>Câble : ${j.code_cable}<br/>Cause : ${j.cause || '-'}<br/>Garantie jusqu'au : ${j.garantie_jusqu_au || '-'}`).addTo(group);
+      const m = L.circleMarker([Number(j.latitude), Number(j.longitude)], {
+        radius: 8.5, color: '#FFFFFF', weight: 2, fillColor: '#F97316', fillOpacity: 1,
+      }).addTo(group);
+      m.bindTooltip(`Joint ${j.code_joint}`);
+      m.on('click', () => selectionnerSurCarte({ kind: 'joint', data: j }));
     });
 
-    if (bounds.length > 0) {
+    const fitKey = `${villeFiltre}|${sroFiltre}|${(carteData.cables || []).length}|${(carteData.equipements || []).length}`;
+    if (bounds.length > 0 && lastFitKeyRef.current !== fitKey) {
+      lastFitKeyRef.current = fitKey;
       mapRef.current.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
     }
-
-    window.__chaptechOpenPlan = (code) => ouvrirPlanBoite(code);
-    window.__chaptechSimCoupure = (codeCable) => simulerCoupureCable(codeCable);
-    window.__chaptechNewTicket = (type, code, sro, lat, lng) => {
-      setFormTicket((prev) => ({
-        ...prev,
-        element_type: type === 'pbi' ? 'pbo' : type,
-        element_code: code,
-        sro_code: sro,
-        latitude: String(lat || ''),
-        longitude: String(lng || ''),
-        titre: `Intervention ${type.toUpperCase()} ${code}`,
-      }));
-      setModalTicket(true);
-    };
-  }, [onglet, carteData, simulationCoupure]);
+  }, [onglet, carteData, simulationCoupure, selectionCarte]);
 
   // Nettoyer l'instance Leaflet quand on quitte l'onglet carte
   useEffect(() => {
@@ -652,7 +725,7 @@ export default function ReseauFtth() {
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
         {[
           { id: 'carte', label: 'Carte SIG & Réseau' },
-          { id: 'plan', label: 'Boîtier 3D & Soudures' },
+          { id: 'plan', label: 'Schéma Boîtier & Soudures' },
           { id: 'tickets', label: `Tickets Maintenance (${tickets.length})` },
           { id: 'stock', label: 'Stock Tampon' },
           { id: 'direction', label: 'Direction & SLA' },
@@ -728,8 +801,41 @@ export default function ReseauFtth() {
             </div>
           )}
 
-          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-            <div ref={mapContainerRef} style={{ height: '540px', width: '100%' }} />
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className={`${selectionCarte ? 'lg:col-span-7' : 'lg:col-span-12'} bg-white rounded-xl border border-slate-200 overflow-hidden`}>
+              <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-xs text-slate-600">
+                <span>Cliquez sur un <b>câble</b>, un <b>boîtier SPC/PBO</b>, un <b>joint</b> ou un <b>poteau</b> sur la carte pour inspecter son schéma interactif.</span>
+                {selectionCarte && (
+                  <button
+                    type="button"
+                    onClick={() => selectionnerSurCarte(null)}
+                    className="text-[#0284C7] font-bold hover:underline shrink-0 ml-2"
+                  >
+                    Plein écran carte
+                  </button>
+                )}
+              </div>
+              <div ref={mapContainerRef} style={{ height: '540px', width: '100%' }} />
+            </div>
+
+            {selectionCarte && (
+              <div className="lg:col-span-5">
+                <InspecteurElementReseau
+                  selection={selectionCarte}
+                  planData={planCarte}
+                  chargementPlan={chargementPlanCarte}
+                  equipementsCarte={[...(carteData.equipements || []), ...(carteData.poteaux || [])]}
+                  jointsCarte={carteData.joints || []}
+                  onFermer={() => selectionnerSurCarte(null)}
+                  onSelectElement={(nextSel) => selectionnerSurCarte(nextSel)}
+                  onUtiliserBrin={(codeObj, sroObj, brin) => affecterBrinJoint(codeObj, sroObj, brin, true)}
+                  onMajPortsPbo={(eq, nb) => majPortsPboDirect(eq, nb, true)}
+                  onSimulerCoupure={(codeCable) => simulerCoupureCable(codeCable)}
+                  onCreerTicket={(k, item) => ouvrirModalTicketDepuisElement(k, item)}
+                  onOuvrirPlanComplet={(codeObj) => ouvrirPlanBoite(codeObj)}
+                />
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-4 text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-200">
@@ -773,50 +879,18 @@ export default function ReseauFtth() {
 
           {planBoite ? (
             <div className="space-y-4">
-              <Vue3dBoitier
+              <InspecteurElementReseau
+                selection={{
+                  kind: planBoite?.equipement?.type === 'pbo' || planBoite?.equipement?.type === 'pbi' ? 'pbo' : 'spc',
+                  data: planBoite?.equipement || { code: planBoite.code, capacite: 144 },
+                }}
                 planData={planBoite}
-                onUtiliserBrin={async (fibre) => {
-                  try {
-                    await api.post('/ftth/routing', {
-                      sro_code: planBoite?.equipement?.sro_code || 'CKYMTT01',
-                      cable_entrant: fibre?.raw?.cable_entrant || 'CKYMTT01-144FO-01',
-                      tube_entrant: fibre.tube,
-                      fibre_entrant: fibre.num,
-                      action: 'Joint',
-                      objet_nom: planBoite.code,
-                      cable_sortant: `JOINT-${planBoite.code}`,
-                      tube_sortant: fibre.tube,
-                      fibre_sortant: fibre.pos,
-                      pbo_destination: 'Réparation / Joint actif',
-                    });
-                    setMessage(`Fil F${fibre.num} (Tube ${fibre.tube}) réservé et enregistré dans le joint ${planBoite.code}.`);
-                    ouvrirPlanBoite(planBoite.code);
-                  } catch (err) {
-                    setErreur(err.message);
-                  }
-                }}
-                onMajPortsPbo={async (eq, nbPorts) => {
-                  try {
-                    await api.patch(`/ftth/equipements/${eq.id}`, { ports_utilises: nbPorts });
-                    setMessage(`PBO ${eq.code} mis à jour : ${nbPorts}/${eq.ports_total || 8} ports occupés.`);
-                    ouvrirPlanBoite(eq.code);
-                    chargerCarte();
-                  } catch (err) {
-                    setErreur(err.message);
-                  }
-                }}
-                onCreerTicket={(eq) => {
-                  setFormTicket((prev) => ({
-                    ...prev,
-                    element_type: eq?.type === 'pbi' ? 'pbo' : (eq?.type || 'spc'),
-                    element_code: eq?.code || planBoite.code,
-                    sro_code: eq?.sro_code || '',
-                    latitude: eq?.latitude ? String(eq.latitude) : '',
-                    longitude: eq?.longitude ? String(eq.longitude) : '',
-                    titre: `Panne sur ${eq?.code || planBoite.code}`,
-                  }));
-                  setModalTicket(true);
-                }}
+                chargementPlan={false}
+                equipementsCarte={[...(carteData.equipements || []), ...(carteData.poteaux || [])]}
+                jointsCarte={carteData.joints || []}
+                onUtiliserBrin={(codeObj, sroObj, brin) => affecterBrinJoint(codeObj, sroObj, brin, false)}
+                onMajPortsPbo={(eq, nb) => majPortsPboDirect(eq, nb, false)}
+                onCreerTicket={(k, item) => ouvrirModalTicketDepuisElement(k, item)}
               />
 
               <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-xl border border-slate-200">

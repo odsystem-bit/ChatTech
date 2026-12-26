@@ -111,10 +111,25 @@ class EntreprisesController extends Controller
             'limite_equipes' => 'sometimes|integer|min:1',
             'epi_obligatoire' => 'sometimes|boolean',
             'admin_password' => 'nullable|string|min:4',
+            'modules_actifs' => 'sometimes|array',
+            'modules_actifs.raccordement' => 'nullable|boolean',
+            'modules_actifs.rh' => 'nullable|boolean',
+            'modules_actifs.comptabilite' => 'nullable|boolean',
+            'modules_actifs.reseau_ftth' => 'nullable|boolean',
         ]);
 
         $adminPassword = $data['admin_password'] ?? null;
         unset($data['admin_password']);
+
+        if (isset($data['modules_actifs']) && is_array($data['modules_actifs'])) {
+            $current = is_array($entreprise->modules_actifs) ? $entreprise->modules_actifs : [];
+            $data['modules_actifs'] = array_merge([
+                'raccordement' => true,
+                'rh' => false,
+                'comptabilite' => false,
+                'reseau_ftth' => false,
+            ], $current, $data['modules_actifs']);
+        }
 
         $entreprise->update($data);
 

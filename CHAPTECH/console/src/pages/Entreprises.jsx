@@ -6,9 +6,11 @@ const ETATS = ['essai', 'actif', 'lecture_seule', 'suspendu'];
 
 export default function Entreprises() {
   const entreprises = useCharge(() => api.get('/entreprises'));
+  const [modulesOverrides, setModulesOverrides] = useState({});
   const [form, setForm] = useState({
     nom: '', admin_identifiant: '', admin_nom: '', admin_password: '',
-    etat_abonnement: 'actif', limite_equipes: 10, profil_dashboard: 'raccordement',
+    etat_abonnement: 'actif', limite_equipes: 10,
+    modules_actifs: { raccordement: true, reseau_ftth: false, rh: false, comptabilite: false },
   });
   const [erreur, setErreur] = useState(null);
   const [envoi, setEnvoi] = useState(false);
@@ -18,19 +20,15 @@ export default function Entreprises() {
     setErreur(null);
     setEnvoi(true);
     try {
-      const modulesActifs = form.profil_dashboard === 'gfo'
-        ? { raccordement: false, reseau_ftth: true, rh: false, comptabilite: false }
-        : form.profil_dashboard === 'mixte'
-          ? { raccordement: true, reseau_ftth: true, rh: false, comptabilite: false }
-          : { raccordement: true, reseau_ftth: false, rh: false, comptabilite: false };
       await api.post('/entreprises', {
         ...form,
         limite_equipes: Number(form.limite_equipes),
-        modules_actifs: modulesActifs,
+        modules_actifs: form.modules_actifs,
       });
       setForm({
         nom: '', admin_identifiant: '', admin_nom: '', admin_password: '',
-        etat_abonnement: 'actif', limite_equipes: 10, profil_dashboard: 'raccordement',
+        etat_abonnement: 'actif', limite_equipes: 10,
+        modules_actifs: { raccordement: true, reseau_ftth: false, rh: false, comptabilite: false },
       });
       entreprises.recharger();
     } catch (err) {
@@ -42,14 +40,33 @@ export default function Entreprises() {
     }
   }
 
+  function getModulesEnt(ent) {
+    const base = ent?.modules_actifs || {};
+    const ov = modulesOverrides[ent?.id] || {};
+    const merged = { ...base, ...ov };
+    return {
+      raccordement: merged.raccordement !== false,
+      reseau_ftth: Boolean(merged.reseau_ftth),
+      rh: Boolean(merged.rh),
+      comptabilite: Boolean(merged.comptabilite),
+    };
+  }
+
   async function toggleModule(ent, modKey) {
-    const cur = modKey === 'raccordement'
-      ? ent.modules_actifs?.raccordement !== false
-      : Boolean(ent.modules_actifs?.[modKey]);
-    await api.patch(`/entreprises/${ent.id}/modules`, {
-      modules_actifs: { [modKey]: !cur },
-    });
-    entreprises.recharger();
+    const cur = getModulesEnt(ent);
+    const nextMods = { ...cur, [modKey]: !cur[modKey] };
+    setModulesOverrides((prev) => ({ ...prev, [ent.id]: nextMods }));
+    try {
+      const res = await api.patch(`/entreprises/${ent.id}/modules`, {
+        modules_actifs: nextMods,
+      });
+      if (res?.entreprise?.modules_actifs) {
+        setModulesOverrides((prev) => ({ ...prev, [ent.id]: res.entreprise.modules_actifs }));
+      }
+      entreprises.recharger();
+    } catch {
+      setModulesOverrides((prev) => ({ ...prev, [ent.id]: cur }));
+    }
   }
 
   async function supprimer(ent) {
@@ -85,13 +102,41 @@ export default function Entreprises() {
         <Champ label="Admin · mot de passe *" type="password" required minLength={4}
           value={form.admin_password}
           onChange={(e) => setForm({ ...form, admin_password: e.target.value })} />
-        <Select label="Tableau de bord *" value={form.profil_dashboard}
-          onChange={(e) => setForm({ ...form, profil_dashboard: e.target.value })}>
-          <option value="raccordement">Raccordement FTTH (Abonnés)</option>
-          <option value="gfo">GFO Maintenance Réseau (Détaché)</option>
-          <option value="mixte">Complet (Raccordement + Réseau GFO)</option>
-        </Select>
-        <div className="col-span-2 flex items-end pt-2">
+        <div className="col-span-3 space-y-1.5 pt-1">
+          <span className="block text-xs font-semibold uppercase tracking-wider text-slate-600">Modules activés *</span>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            {[
+              { k: 'raccordement', label: 'Raccordement FTTH' },
+              { k: 'reseau_ftth', label: 'GFO Maintenance Réseau' },
+              { k: 'rh', label: 'Ressources Humaines' },
+              { k: 'comptabilite', label: 'Comptabilité & Finance' },
+            ].map((m) => {
+              const checked = Boolean(form.modules_actifs?.[m.k]);
+              return (
+                <label
+                  key={m.k}
+                  className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-bold cursor-pointer ${
+                    checked ? 'border-[#0284C7] bg-sky-50 text-[#142D4E]' : 'border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    className="accent-[#0284C7]"
+                    checked={checked}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        modules_actifs: { ...(form.modules_actifs || {}), [m.k]: e.target.checked },
+                      })
+                    }
+                  />
+                  <span>{m.label}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+        <div className="col-span-3 flex items-end pt-2">
           <Bouton type="submit" disabled={envoi}>Créer l'entreprise + administrateur</Bouton>
         </div>
         {erreur && <p className="col-span-3 text-sm font-medium text-rose-600">{erreur}</p>}
@@ -123,7 +168,7 @@ export default function Entreprises() {
               cle: 'modules_actifs',
               label: 'Modules SaaS',
               rendu: (e) => {
-                const mods = e.modules_actifs || {};
+                const mods = getModulesEnt(e);
                 const items = [
                   { k: 'raccordement', label: 'Raccordement' },
                   { k: 'reseau_ftth', label: 'GFO Réseau' },
@@ -133,9 +178,7 @@ export default function Entreprises() {
                 return (
                   <div className="flex flex-wrap gap-1">
                     {items.map((m) => {
-                      const actif = m.k === 'raccordement'
-                        ? mods.raccordement !== false
-                        : Boolean(mods[m.k]);
+                      const actif = Boolean(mods[m.k]);
                       return (
                         <button
                           key={m.k}

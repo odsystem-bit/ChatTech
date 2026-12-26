@@ -27,7 +27,7 @@ import SuperAdminDashboard from './pages/SuperAdminDashboard.jsx';
 import Supervision from './pages/Supervision.jsx';
 import Villes from './pages/Villes.jsx';
 
-function Protege({ roles, children }) {
+function Protege({ roles, moduleRequis, children }) {
   const { connecte, compte } = useAuth();
   const location = useLocation();
 
@@ -36,6 +36,15 @@ function Protege({ roles, children }) {
   }
   if (roles && !roles.includes(compte.role)) {
     return <Navigate to="/" replace />;
+  }
+  if (moduleRequis && compte.role !== 'super_admin') {
+    const mods = compte.modules_actifs || compte.entreprise?.modules_actifs || {};
+    if (moduleRequis === 'raccordement' && mods.raccordement === false) {
+      return <Navigate to={mods.reseau_ftth ? '/reseau-ftth' : '/messagerie'} replace />;
+    }
+    if (moduleRequis !== 'raccordement' && !mods[moduleRequis]) {
+      return <Navigate to="/" replace />;
+    }
   }
   return children;
 }
@@ -80,7 +89,7 @@ export default function App() {
         <Route element={<Protege><Layout /></Protege>}>
           <Route path="/" element={<Accueil />} />
           <Route path="/supervision" element={
-            <Protege roles={['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin']}><Supervision /></Protege>
+            <Protege roles={['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin']} moduleRequis="raccordement"><Supervision /></Protege>
           } />
           <Route path="/dossiers" element={
             <Protege roles={['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin']}><Dossiers /></Protege>
