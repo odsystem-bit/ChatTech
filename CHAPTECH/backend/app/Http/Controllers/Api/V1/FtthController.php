@@ -706,6 +706,11 @@ class FtthController extends Controller
         }
 
         if ($nouveauStatut === 'cloture' && $ancienStatut !== 'cloture') {
+            if ($ticket->cause === 'densification' && empty($ticket->photo_jarretierage_sro)) {
+                return response()->json([
+                    'message' => 'La photo obligatoire du jarretiérage au SRO doit être jointe avant de clôturer un ticket de densification PBO.',
+                ], 422);
+            }
             $jours = (int) ($data['garantie_jours'] ?? $ticket->garantie_jours ?? 60);
             $data['cloture_at'] = now();
             $data['valide_par_compte_id'] = $compte?->id;

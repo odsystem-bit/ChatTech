@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 import InspecteurElementReseau from '../components/InspecteurElementReseau.jsx';
@@ -50,11 +51,28 @@ const toArr = (v) => (Array.isArray(v) ? v : []);
 
 export default function ReseauFtth() {
   const { compte } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const role = compte?.role || '';
   const peutGererGfo = ['super_admin', 'admin', 'gfo', 'logistique'].includes(role);
   const estPrestataire = role === 'prestataire';
 
-  const [onglet, setOnglet] = useState(estPrestataire ? 'tickets' : 'carte');
+  const validTabs = ['carte', 'plan', 'tickets', 'stock', 'direction', 'alertes'];
+  const tabUrl = searchParams.get('tab');
+  const [onglet, setOngletState] = useState(
+    validTabs.includes(tabUrl) ? tabUrl : (estPrestataire ? 'tickets' : 'carte')
+  );
+
+  function setOnglet(nextTab) {
+    setOngletState(nextTab);
+    setSearchParams({ tab: nextTab }, { replace: true });
+  }
+
+  useEffect(() => {
+    const t = searchParams.get('tab');
+    if (t && validTabs.includes(t) && t !== onglet) {
+      setOngletState(t);
+    }
+  }, [searchParams]);
   const [dash, setDash] = useState(null);
   const [carteData, setCarteData] = useState({ cables: [], equipements: [], poteaux: [], zis: [], joints: [], tickets_actifs: [] });
   const [tickets, setTickets] = useState([]);

@@ -60,9 +60,14 @@ const NAV_SUPER_ADMIN = [
 
 const NAV_SECTIONS = [
   {
-    titre: 'Réseau GFO',
+    titre: 'Centre de Contrôle GFO',
     items: [
-      { vers: '/reseau-ftth', label: 'Tableau de bord GFO', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
+      { vers: '/reseau-ftth?tab=carte', label: 'Carte SIG & 3D', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
+      { vers: '/reseau-ftth?tab=plan', label: 'Boîtiers & Soudures', roles: ['admin', 'gfo', 'prestataire', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
+      { vers: '/reseau-ftth?tab=tickets', label: 'Tickets Maintenance', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
+      { vers: '/reseau-ftth?tab=stock', label: 'Stock Tampon', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'super_admin'], module: 'reseau_ftth' },
+      { vers: '/reseau-ftth?tab=direction', label: 'Direction & SLA', roles: ['admin', 'gfo', 'super_admin'], module: 'reseau_ftth' },
+      { vers: '/reseau-ftth?tab=alertes', label: 'Alertes & Import QGIS', roles: ['admin', 'gfo', 'logistique', 'super_admin'], module: 'reseau_ftth' },
     ],
   },
   {
@@ -437,13 +442,16 @@ export default function Layout() {
                 <NavLink
                   key={l.vers}
                   to={l.vers}
-                  className={({ isActive }) =>
-                    `flex items-center justify-between rounded-lg px-3 py-2 text-xs transition-all ${
-                      isActive
+                  className={({ isActive }) => {
+                    const actif = l.vers.includes('?')
+                      ? (location.pathname + (location.search || '?tab=carte')) === l.vers
+                      : isActive;
+                    return `flex items-center justify-between rounded-lg px-3 py-2 text-xs transition-all ${
+                      actif
                         ? 'bg-[#142D4E] text-white font-bold shadow-2xs'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
-                    }`
-                  }
+                    }`;
+                  }}
                 >
                   <span className="truncate">{l.label}</span>
                   {l.vers === '/messagerie' && unreadChat > 0 && (

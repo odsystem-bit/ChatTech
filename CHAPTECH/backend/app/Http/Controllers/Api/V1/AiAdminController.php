@@ -575,6 +575,21 @@ class AiAdminController extends Controller
                     ],
                 ],
             ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'tracer_reseau_gfo',
+                    'description' => 'Interroge en temps réel le réseau optique FTTH / GFO : trace la chaîne optique complète d\'un PBO/SPC jusqu\'à l\'OLT (SRO, Splitter, câble, tube, fibre), liste les câbles multi-joints ou à pannes récurrentes, ou le bilan des garanties par prestataire.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'code_element' => ['type' => 'string', 'description' => 'Code exact ou partiel d\'un PBO, SPC ou Câble (ex: CKYMTT01-044, CKYMTT01-SPC144-13)'],
+                            'ville_zone' => ['type' => 'string', 'description' => 'Nom de la ville/zone optionnel (ex: Matoto, Sonfonia)'],
+                            'mode' => ['type' => 'string', 'description' => 'trace_optique (défaut), alertes_cables, ou garanties_prestataires'],
+                        ],
+                    ],
+                ],
+            ],
         ];
     }
 
@@ -583,6 +598,66 @@ class AiAdminController extends Controller
      */
     private function executeCopilotTool(string $name, array $args): array
     {
+        if ($name === 'tracer_reseau_gfo') {
+            $mode = strtolower(trim((string) ($args['mode'] ?? 'trace_optique')));
+            $code = trim((string) ($args['code_element'] ?? ''));
+            $ville = trim((string) ($args['ville_zone'] ?? ''));
+
+            if ($mode === 'alertes_cables') {
+                $params = \App\Models\FtthParametre::first();
+                $seuilJ = $params?->seuil_alerte_joints ?? 3;
+                $seuilP = $params?->seuil_alerte_pannes ?? 5;
+                $multiJoints = \App\Models\FtthCable::query()
+                    ->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville))
+                    ->where('nb_joints', '>=', max(1, $seuilJ - 1))
+                    ->orderByDesc('nb_joints')
+                    ->limit(20)
+                    ->get(['code_cable', 'ville_zone', 'sro_code', 'capacite', 'longueur_m', 'nb_joints', 'nb_pannes'])
+                    ->toArray();
+                $multiPannes = \App\Models\FtthCable::query()
+                    ->when($ville !== '', fn ($q) => $q->where('ville_zone', $ville))
+                    ->where('nb_pannes', '>=', max(1, $seuilP - 1))
+                    ->orderByDesc('nb_pannes')
+                    ->limit(20)
+                    ->get(['code_cable', 'ville_zone', 'sro_code', 'nb_pannes', 'nb_joints'])
+                    ->toArray();
+                return ['seuil_joints' => $seuilJ, 'seuil_pannes' => $seuilP, 'cables_joints' => $multiJoints, 'cables_pannes' => $multiPannes];
+            }
+
+            if ($mode === 'garanties_prestataires') {
+                $rows = \App\Models\FtthTicketMaintenance::with('prestataire:id,nom')
+                    ->whereNotNull('prestataire_compte_id')
+                    ->get(['prestataire_compte_id', 'statut', 'est_sous_garantie', 'reference', 'element_code']);
+                $grouped = [];
+                foreach ($rows as $r) {
+                    $pNom = $r->prestataire?->nom ?: ('Prestataire #' . $r->prestataire_compte_id);
+                    if (!isset($grouped[$pNom])) {
+                        $grouped[$pNom] = ['prestataire' => $pNom, 'total_tickets' => 0, 'clotures' => 0, 'reprises_sous_garantie' => 0];
+                    }
+                    $grouped[$pNom]['total_tickets']++;
+                    if ($r->statut === 'cloture') $grouped[$pNom]['clotures']++;
+                    if ($r->est_sous_garantie) $grouped[$pNom]['reprises_sous_garantie']++;
+                }
+                return ['bilan_prestataires' => array_values($grouped)];
+            }
+
+            if ($code === '') {
+                return ['erreur' => 'Précisez un code PBO, SPC ou Câble (ex: CKYMTT01-044).'];
+            }
+            $eq = \App\Models\FtthEquipement::where('code', 'like', "%{$code}%")->first();
+            $routes = \App\Models\FtthRoutingFibre::where('pbo_destination', 'like', "%{$code}%")
+                ->orWhere('objet_nom', 'like', "%{$code}%")
+                ->orWhere('cable_entrant', 'like', "%{$code}%")
+                ->orderBy('ordre_saut')
+                ->limit(20)
+                ->get(['ville_zone', 'sro_code', 'olt_name', 'olt_carte', 'olt_port', 'splitter_name', 'splitter_output', 'cable_entrant', 'tube_entrant', 'fibre_entrant', 'action', 'objet_nom', 'cable_sortant', 'pbo_destination'])
+                ->toArray();
+            return [
+                'element' => $eq ? $eq->only(['type', 'code', 'ville_zone', 'sro_code', 'cable_code', 'fibre_range', 'pole_id', 'ports_utilises', 'ports_total', 'statut']) : null,
+                'routes_optiques' => $routes,
+            ];
+        }
+
         if ($name === 'consulter_personnel_et_equipes') {
             $inclureInactifs = !empty($args['inclure_inactifs']);
             $roleFiltre = strtolower(trim((string) ($args['role'] ?? '')));
