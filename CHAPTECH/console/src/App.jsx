@@ -18,6 +18,7 @@ import Fiches from './pages/Fiches.jsx';
 import Login from './pages/Login.jsx';
 import Messagerie from './pages/Messagerie.jsx';
 import PlateformeLogin from './pages/PlateformeLogin.jsx';
+import PortailAbonne from './pages/PortailAbonne.jsx';
 import Poteaux from './pages/Poteaux.jsx';
 import ReseauFtth from './pages/ReseauFtth.jsx';
 import Rh from './pages/Rh.jsx';
@@ -82,6 +83,7 @@ export default function App() {
     <AuthProvider>
       <Routes>
         <Route path="/login" element={<Login />} />
+        <Route path="/abonne" element={<PortailAbonne />} />
         <Route path="/localisation/:token" element={<LocalisationClient />} />
         <Route path="/plateforme" element={<PlateformeLogin />} />
         <Route path="/plateforme/login" element={<PlateformeLogin />} />

@@ -590,6 +590,41 @@ class AiAdminController extends Controller
                     ],
                 ],
             ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'simuler_coupure_gfo',
+                    'description' => 'Simule en temps réel la coupure d\'un câble optique GFO (via moteur graphe Python) : renvoie le nombre de SPC, PBO et abonnés impactés, les OLT sources et les brins de secours libres.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'code_cable' => ['type' => 'string', 'description' => 'Code exact du câble (ex: CKYMTT01-144FO-02)'],
+                        ],
+                        'required' => ['code_cable'],
+                    ],
+                ],
+            ],
+            [
+                'type' => 'function',
+                'function' => [
+                    'name' => 'preparer_ticket_gfo',
+                    'description' => 'Prépare en toute sécurité (avec carte de confirmation humaine avant création) un ticket de maintenance réseau GFO sur un câble, SPC, PBO ou poteau, avec brin de soudure (tube/fibre) et assignation prestataire.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'element_type' => ['type' => 'string', 'description' => 'cable, spc, pbo, poteau ou autre'],
+                            'element_code' => ['type' => 'string', 'description' => 'Code de l\'élément (ex: CKYMTT01-SPC144-13)'],
+                            'cause' => ['type' => 'string', 'description' => 'cable_coupe, cable_brule, cable_vandalise, pbo_sature, poteau_endommage, defaut_soudure, densification, autre'],
+                            'priorite' => ['type' => 'string', 'description' => 'critique, haute ou normale'],
+                            'tube_assigne' => ['type' => 'integer', 'description' => 'Numéro du tube de soudure (1..24)'],
+                            'fibre_assignee' => ['type' => 'integer', 'description' => 'Numéro du brin / fibre à souder (1..288)'],
+                            'prestataire_nom' => ['type' => 'string', 'description' => 'Nom du prestataire à assigner'],
+                            'titre' => ['type' => 'string', 'description' => 'Titre court du ticket'],
+                        ],
+                        'required' => ['element_code'],
+                    ],
+                ],
+            ],
         ];
     }
 
@@ -598,6 +633,84 @@ class AiAdminController extends Controller
      */
     private function executeCopilotTool(string $name, array $args): array
     {
+        if ($name === 'simuler_coupure_gfo') {
+            $codeCable = trim((string) ($args['code_cable'] ?? ''));
+            if ($codeCable === '') {
+                return ['erreur' => 'Précisez le code du câble (ex: CKYMTT01-144FO-02).'];
+            }
+            $entId = Tenant::entrepriseId() ?: 1;
+            try {
+                $r = Http::timeout(15)->get('http://chaptech-sig:8101/sig/simuler-coupure', [
+                    'entreprise_id' => $entId,
+                    'code_cable' => $codeCable,
+                ]);
+                if ($r->successful()) {
+                    return $r->json() ?: ['erreur' => 'Réponse vide du moteur SIG.'];
+                }
+            } catch (\Throwable $e) {
+                return ['erreur' => 'Moteur de simulation Python indisponible : ' . $e->getMessage()];
+            }
+            return ['erreur' => "Impossible de simuler la coupure sur {$codeCable}."];
+        }
+
+        if ($name === 'preparer_ticket_gfo') {
+            $elCode = trim((string) ($args['element_code'] ?? ''));
+            if ($elCode === '') {
+                return ['erreur' => 'Précisez le code de l\'élément (câble, SPC, PBO ou poteau).'];
+            }
+            $elType = strtolower(trim((string) ($args['element_type'] ?? 'spc')));
+            if (!in_array($elType, ['cable', 'spc', 'pbo', 'poteau', 'autre'], true)) {
+                $elType = 'spc';
+            }
+            $cause = trim((string) ($args['cause'] ?? 'defaut_soudure'));
+            if (!in_array($cause, ['cable_brule', 'cable_coupe', 'cable_vandalise', 'pbo_sature', 'poteau_endommage', 'defaut_soudure', 'densification', 'autre'], true)) {
+                $cause = 'defaut_soudure';
+            }
+            $priorite = trim((string) ($args['priorite'] ?? 'haute'));
+            if (!in_array($priorite, ['critique', 'haute', 'normale'], true)) {
+                $priorite = 'haute';
+            }
+            $fibre = !empty($args['fibre_assignee']) ? (int) $args['fibre_assignee'] : null;
+            $tube = !empty($args['tube_assigne']) ? (int) $args['tube_assigne'] : ($fibre ? (int) ceil($fibre / 12) : null);
+
+            $prest = null;
+            if (!empty($args['prestataire_nom'])) {
+                $prest = Compte::where('role', 'prestataire')
+                    ->where('actif', true)
+                    ->where('nom', 'like', '%' . trim((string) $args['prestataire_nom']) . '%')
+                    ->first(['id', 'nom']);
+            }
+            if (!$prest) {
+                $prest = Compte::where('role', 'prestataire')->where('actif', true)->first(['id', 'nom']);
+            }
+
+            $titre = trim((string) ($args['titre'] ?? '')) ?: (
+                $fibre ? "Soudure Tube {$tube} / Brin F{$fibre} sur {$elCode}" : "Intervention {$elType} {$elCode}"
+            );
+
+            $action = [
+                'code' => 'creer_ticket_gfo_chat',
+                'titre' => "Créer Ticket Maintenance GFO : {$elCode}",
+                'resume' => "{$titre}" . ($prest ? " -> Assigné à {$prest->nom}" : '') . ($fibre ? " (Tube {$tube} / Brin F{$fibre})" : ''),
+                'payload' => [
+                    'element_type' => $elType,
+                    'element_code' => $elCode,
+                    'cause' => $cause,
+                    'priorite' => $priorite,
+                    'tube_assigne' => $tube,
+                    'fibre_assignee' => $fibre,
+                    'prestataire_compte_id' => $prest?->id,
+                    'titre' => $titre,
+                ],
+            ];
+            $this->pendingActions[] = $action;
+            return [
+                'statut_preparation' => 'pret_pour_confirmation_humaine',
+                'action_proposee' => $action,
+                'instruction_ia' => 'Présente clairement le résumé du ticket GFO proposé et invite l\'utilisateur à cliquer sur Confirmer pour le créer.',
+            ];
+        }
+
         if ($name === 'tracer_reseau_gfo') {
             $mode = strtolower(trim((string) ($args['mode'] ?? 'trace_optique')));
             $code = trim((string) ($args['code_element'] ?? ''));
@@ -2039,6 +2152,51 @@ PROMPT;
                 'ok' => true,
                 'dossier_id' => $dossier->id,
                 'message' => $msgConfirm,
+            ]);
+        }
+
+        if ($code === 'creer_ticket_gfo_chat') {
+            if (!in_array($compte->role, ['super_admin', 'admin', 'gfo', 'logistique'], true)) {
+                return response()->json(['message' => 'Seuls Admin ou GFO peuvent créer des tickets maintenance.'], 403);
+            }
+            $elCode = trim((string) ($payload['element_code'] ?? ''));
+            if ($elCode === '') {
+                return response()->json(['message' => 'Code élément manquant.'], 422);
+            }
+            $eid = Tenant::entrepriseId();
+            $seq = \App\Models\FtthTicketMaintenance::count() + 1;
+            $ref = sprintf('MNT-%s-%04d', now()->format('Y'), $seq);
+            $eq = \App\Models\FtthEquipement::where('code', $elCode)->first();
+            $cab = !$eq ? \App\Models\FtthCable::where('code_cable', $elCode)->first() : null;
+
+            $ticket = \App\Models\FtthTicketMaintenance::create([
+                'entreprise_id' => $eid,
+                'ville_zone' => $eq?->ville_zone ?: ($cab?->ville_zone ?: 'Matoto'),
+                'reference' => $ref,
+                'sro_code' => $eq?->sro_code ?: $cab?->sro_code,
+                'element_type' => $payload['element_type'] ?? 'spc',
+                'element_code' => $elCode,
+                'tube_assigne' => $payload['tube_assigne'] ?? null,
+                'fibre_assignee' => $payload['fibre_assignee'] ?? null,
+                'brin_valide_gfo' => true,
+                'priorite' => $payload['priorite'] ?? 'haute',
+                'statut' => !empty($payload['prestataire_compte_id']) ? 'assigne' : 'ouvert',
+                'cause' => $payload['cause'] ?? 'defaut_soudure',
+                'titre' => $payload['titre'] ?? "Intervention {$elCode}",
+                'latitude' => $eq?->latitude,
+                'longitude' => $eq?->longitude,
+                'cree_par_compte_id' => $compte->id,
+                'prestataire_compte_id' => $payload['prestataire_compte_id'] ?? null,
+                'mode_materiel' => 'stock_tampon',
+                'garantie_jours' => 60,
+            ]);
+
+            \Illuminate\Support\Facades\Cache::forever("ftth:ver:ent:{$eid}", ((int) \Illuminate\Support\Facades\Cache::get("ftth:ver:ent:{$eid}", 1)) + 1);
+
+            return response()->json([
+                'ok' => true,
+                'ticket_id' => $ticket->id,
+                'message' => "Ticket {$ticket->reference} créé sur {$elCode}" . ($ticket->fibre_assignee ? " (Brin F{$ticket->fibre_assignee})" : '') . '.',
             ]);
         }
 

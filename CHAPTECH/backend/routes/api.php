@@ -49,6 +49,14 @@ Route::prefix('v1')->group(function () {
         Route::post('localisation/{token}', [\App\Http\Controllers\Api\V1\ClientGpsController::class, 'soumettrePublic']);
     });
 
+    // Portail Public Abonné (statut réseau, suivi intervention, signalement panne, assistant client isolé)
+    Route::prefix('public/abonne')->middleware('throttle:30,1')->group(function () {
+        Route::get('statut-reseau', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'statutReseau']);
+        Route::get('suivi', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'suivi']);
+        Route::post('signaler-panne', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'signalerPanne']);
+        Route::post('assistant', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'assistant']);
+    });
+
     // Services IA OpenAI terrain (protégés par limite anti-abus quota)
     Route::middleware('throttle:45,1')->group(function () {
         Route::post('ai/voice-form', [\App\Http\Controllers\Api\V1\AiController::class, 'voiceForm']);
