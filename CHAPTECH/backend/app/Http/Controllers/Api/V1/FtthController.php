@@ -201,6 +201,58 @@ class FtthController extends Controller
 
     public function carte(Request $request)
     {
+        $compte = Tenant::compte();
+        $estExterne = $compte && in_array($compte->role, ['prestataire', 'technicien'], true);
+
+        // Sécurité Prestataire : ne voit JAMAIS tout le réseau GFO, uniquement les éléments assignés à ses tickets !
+        if ($estExterne) {
+            $ticketsQ = FtthTicketMaintenance::with(['prestataire:id,nom', 'technicien:id,nom'])
+                ->whereNotIn('statut', ['cloture', 'rejete']);
+            if ($compte->role === 'prestataire') {
+                $ticketsQ->where('prestataire_compte_id', $compte->id);
+            } else {
+                $ticketsQ->where('technicien_compte_id', $compte->id);
+            }
+            $ticketsActifs = $ticketsQ->orderByDesc('created_at')->limit(100)->get([
+                'id', 'reference', 'sro_code', 'element_type', 'element_code', 'statut', 'priorite',
+                'cause', 'titre', 'tube_assigne', 'fibre_assignee', 'tube_reel', 'fibre_reelle',
+                'port_assigne', 'brin_valide_gfo', 'motif_changement_brin',
+                'latitude', 'longitude', 'distance_otdr_m', 'poteau_proche_code',
+                'prestataire_compte_id', 'technicien_compte_id',
+            ]);
+
+            $codes = $ticketsActifs->pluck('element_code')->filter()->unique()->values()->all();
+            $poteauxCodes = $ticketsActifs->pluck('poteau_proche_code')->filter()->unique()->values()->all();
+
+            $cables = empty($codes) ? collect() : FtthCable::whereIn('code_cable', $codes)->get([
+                'id', 'ville_zone', 'code_cable', 'sro_code', 'trunk', 'fonction', 'capacite',
+                'longueur_m', 'marqueur_debut', 'marqueur_fin', 'statut', 'nb_joints', 'nb_pannes', 'geometrie_json',
+            ]);
+            $equipements = empty($codes) ? collect() : FtthEquipement::whereIn('code', $codes)->get([
+                'id', 'ville_zone', 'type', 'code', 'sro_code', 'trunk', 'capacite', 'ports_total',
+                'ports_utilises', 'cable_code', 'fibre_range', 'pole_id', 'zi_code', 'latitude',
+                'longitude', 'statut', 'nb_pannes', 'rot_image_path', 'attributes_json',
+            ]);
+            $poteaux = empty($poteauxCodes) ? collect() : FtthEquipement::where('type', 'poteau')
+                ->whereIn('code', $poteauxCodes)
+                ->get(['id', 'type', 'code', 'ville_zone', 'pole_id', 'latitude', 'longitude', 'statut', 'attributes_json']);
+            $joints = FtthJoint::with('prestataire:id,nom')
+                ->where('prestataire_compte_id', $compte->id)
+                ->orderByDesc('pose_le')
+                ->limit(50)
+                ->get();
+
+            return response()->json([
+                'cables' => $cables->values()->toArray(),
+                'equipements' => $equipements->values()->toArray(),
+                'poteaux' => $poteaux->values()->toArray(),
+                'zis' => [],
+                'joints' => $joints->values()->toArray(),
+                'tickets_actifs' => $ticketsActifs->values()->toArray(),
+                'mode_restreint_prestataire' => true,
+            ]);
+        }
+
         $ville = trim((string) $request->query('ville_zone', ''));
         $sro = trim((string) $request->query('sro', ''));
         $q = trim((string) $request->query('q', ''));
@@ -307,6 +359,24 @@ class FtthController extends Controller
 
     public function planBoite(string $code)
     {
+        $compte = Tenant::compte();
+        if ($compte && in_array($compte->role, ['prestataire', 'technicien'], true)) {
+            $autorise = FtthTicketMaintenance::where('element_code', $code)
+                ->where(function ($q) use ($compte) {
+                    if ($compte->role === 'prestataire') {
+                        $q->where('prestataire_compte_id', $compte->id);
+                    } else {
+                        $q->where('technicien_compte_id', $compte->id);
+                    }
+                })
+                ->exists();
+            if (!$autorise) {
+                return response()->json([
+                    'message' => 'Accès restreint : vous ne pouvez consulter que les boîtiers et câbles liés à vos tickets assignés.',
+                ], 403);
+            }
+        }
+
         $equipement = FtthEquipement::where('code', $code)->first();
         $cable = !$equipement ? FtthCable::where('code_cable', $code)->first() : null;
 
