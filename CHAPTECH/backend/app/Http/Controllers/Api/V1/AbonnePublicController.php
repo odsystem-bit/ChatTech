@@ -35,30 +35,33 @@ class AbonnePublicController extends Controller
     private function verifierPanneSecteurPourLigne(object $ligne): array
     {
         $gfoEid = $this->resolveGfoEntrepriseId();
-        $q = FtthTicketMaintenance::withoutGlobalScopes()
-            ->where('entreprise_id', $gfoEid)
-            ->whereNotIn('statut', ['cloture', 'rejete'])
-            ->whereIn('priorite', ['critique', 'haute'])
-            ->where(function ($sub) use ($ligne) {
-                $matched = false;
-                if (!empty($ligne->cable_code)) {
-                    $sub->orWhere('element_code', $ligne->cable_code);
-                    $matched = true;
-                }
-                if (!empty($ligne->spc_code)) {
-                    $sub->orWhere('element_code', $ligne->spc_code);
-                    $matched = true;
-                }
-                if (!empty($ligne->pbo_code)) {
-                    $sub->orWhere('element_code', $ligne->pbo_code);
-                    $matched = true;
-                }
-                if (!$matched && !empty($ligne->ville_zone)) {
-                    $sub->where('ville_zone', $ligne->ville_zone);
-                }
-            });
+        $cacheKey = 'abonne:secteur:' . $gfoEid . ':' . md5(($ligne->cable_code ?? '') . '|' . ($ligne->pbo_code ?? '') . '|' . ($ligne->ville_zone ?? ''));
+        $incident = Cache::remember($cacheKey, 15, function () use ($gfoEid, $ligne) {
+            $q = FtthTicketMaintenance::withoutGlobalScopes()
+                ->where('entreprise_id', $gfoEid)
+                ->whereNotIn('statut', ['cloture', 'rejete'])
+                ->whereIn('priorite', ['critique', 'haute'])
+                ->where(function ($sub) use ($ligne) {
+                    $matched = false;
+                    if (!empty($ligne->cable_code)) {
+                        $sub->orWhere('element_code', $ligne->cable_code);
+                        $matched = true;
+                    }
+                    if (!empty($ligne->spc_code)) {
+                        $sub->orWhere('element_code', $ligne->spc_code);
+                        $matched = true;
+                    }
+                    if (!empty($ligne->pbo_code)) {
+                        $sub->orWhere('element_code', $ligne->pbo_code);
+                        $matched = true;
+                    }
+                    if (!$matched && !empty($ligne->ville_zone)) {
+                        $sub->where('ville_zone', $ligne->ville_zone);
+                    }
+                });
 
-        $incident = $q->orderByDesc('created_at')->first(['statut', 'created_at']);
+            return $q->orderByDesc('created_at')->first(['statut', 'created_at']);
+        });
         if ($incident) {
             return [
                 'panne_secteur' => true,
@@ -231,11 +234,11 @@ class AbonnePublicController extends Controller
         if ($apiKey !== '') {
             try {
                 $resp = Http::withToken($apiKey)
-                    ->timeout(25)
+                    ->timeout(8)
                     ->post('https://api.openai.com/v1/chat/completions', [
                         'model' => 'gpt-4o-mini',
-                        'temperature' => 0.4,
-                        'max_tokens' => 320,
+                        'temperature' => 0.3,
+                        'max_tokens' => 180,
                         'messages' => $messages,
                     ]);
                 if ($resp->successful()) {

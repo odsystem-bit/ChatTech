@@ -1,33 +1,35 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth.jsx';
 import Layout from './components/Layout.jsx';
-import Abonnements from './pages/Abonnements.jsx';
-import Articles from './pages/Articles.jsx';
-import Audit from './pages/Audit.jsx';
-import Cartographie from './pages/Cartographie.jsx';
-import Comptes from './pages/Comptes.jsx';
-import Dispatching from './pages/Dispatching.jsx';
-import Dossiers from './pages/Dossiers.jsx';
-import Entreprises from './pages/Entreprises.jsx';
-import Epi from './pages/Epi.jsx';
-import Equipes from './pages/Equipes.jsx';
-import Interventions from './pages/Interventions.jsx';
-import LocalisationClient from './pages/LocalisationClient.jsx';
-import Fats from './pages/Fats.jsx';
-import Fiches from './pages/Fiches.jsx';
 import Login from './pages/Login.jsx';
-import Messagerie from './pages/Messagerie.jsx';
-import PlateformeLogin from './pages/PlateformeLogin.jsx';
 import PortailAbonne from './pages/PortailAbonne.jsx';
-import Poteaux from './pages/Poteaux.jsx';
-import ReseauFtth from './pages/ReseauFtth.jsx';
-import Rh from './pages/Rh.jsx';
-import SavAbonne from './pages/SavAbonne.jsx';
-import Comptabilite from './pages/Comptabilite.jsx';
-import Stock from './pages/Stock.jsx';
-import SuperAdminDashboard from './pages/SuperAdminDashboard.jsx';
-import Supervision from './pages/Supervision.jsx';
-import Villes from './pages/Villes.jsx';
+
+const Abonnements = lazy(() => import('./pages/Abonnements.jsx'));
+const Articles = lazy(() => import('./pages/Articles.jsx'));
+const Audit = lazy(() => import('./pages/Audit.jsx'));
+const Cartographie = lazy(() => import('./pages/Cartographie.jsx'));
+const Comptes = lazy(() => import('./pages/Comptes.jsx'));
+const Dispatching = lazy(() => import('./pages/Dispatching.jsx'));
+const Dossiers = lazy(() => import('./pages/Dossiers.jsx'));
+const Entreprises = lazy(() => import('./pages/Entreprises.jsx'));
+const Epi = lazy(() => import('./pages/Epi.jsx'));
+const Equipes = lazy(() => import('./pages/Equipes.jsx'));
+const Interventions = lazy(() => import('./pages/Interventions.jsx'));
+const LocalisationClient = lazy(() => import('./pages/LocalisationClient.jsx'));
+const Fats = lazy(() => import('./pages/Fats.jsx'));
+const Fiches = lazy(() => import('./pages/Fiches.jsx'));
+const Messagerie = lazy(() => import('./pages/Messagerie.jsx'));
+const PlateformeLogin = lazy(() => import('./pages/PlateformeLogin.jsx'));
+const Poteaux = lazy(() => import('./pages/Poteaux.jsx'));
+const ReseauFtth = lazy(() => import('./pages/ReseauFtth.jsx'));
+const Rh = lazy(() => import('./pages/Rh.jsx'));
+const SavAbonne = lazy(() => import('./pages/SavAbonne.jsx'));
+const Comptabilite = lazy(() => import('./pages/Comptabilite.jsx'));
+const Stock = lazy(() => import('./pages/Stock.jsx'));
+const SuperAdminDashboard = lazy(() => import('./pages/SuperAdminDashboard.jsx'));
+const Supervision = lazy(() => import('./pages/Supervision.jsx'));
+const Villes = lazy(() => import('./pages/Villes.jsx'));
 
 function Protege({ roles, moduleRequis, children }) {
   const { connecte, compte } = useAuth();
@@ -82,6 +84,7 @@ function Accueil() {
 export default function App() {
   return (
     <AuthProvider>
+      <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-sm text-slate-500">Chargement...</div>}>
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/abonne" element={<PortailAbonne />} />
@@ -163,6 +166,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
+      </Suspense>
     </AuthProvider>
   );
 }

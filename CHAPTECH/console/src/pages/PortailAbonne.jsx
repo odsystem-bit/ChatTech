@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 const API_BASE = '/api/v1/public/abonne';
 
@@ -19,6 +19,7 @@ export default function PortailAbonne() {
   const [messages, setMessages] = useState([]);
   const [chatInput, setChatInput] = useState('');
   const [chatEnCours, setChatEnCours] = useState(false);
+  const chatEndRef = useRef(null);
 
   const [symptome, setSymptome] = useState('voyant_los_rouge');
   const [details, setDetails] = useState('');
@@ -27,13 +28,23 @@ export default function PortailAbonne() {
   const [confirmationPanne, setConfirmationPanne] = useState(null);
   const [erreurPanne, setErreurPanne] = useState(null);
 
+  useEffect(() => {
+    const prev = document.title;
+    document.title = 'MOONA Fibre — Assistance Client';
+    return () => { document.title = prev; };
+  }, []);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, chatEnCours]);
+
   async function identifierLigne(e, codeForce = null) {
     if (e) e.preventDefault();
     const num = (codeForce || numeroInput).trim();
     if (!num) return;
     setChargementProfil(true);
     setErreurProfil(null);
-    setConfirmationPanne(null);
+    if (!codeForce) setConfirmationPanne(null);
     try {
       const r = await fetch(`${API_BASE}/identifier`, {
         method: 'POST',
@@ -50,7 +61,7 @@ export default function PortailAbonne() {
             role: 'bot',
             text: data.panne_secteur
               ? `Bonjour ${data.prenom}. ${data.message_reseau} Je reste disponible si vous avez une question.`
-              : `Bonjour ${data.prenom}. Votre ligne ${data.numero_ligne} est bien reconnue. Expliquez-moi votre souci (voyant rouge, coupure, lenteur) et je vous guide tout de suite.`,
+              : `Bonjour ${data.prenom}. Votre ligne ${data.numero_ligne} est bien reconnue. Expliquez-moi votre souci (voyant rouge, coupure, lenteur) et je vous guide immédiatement.`,
           },
         ]);
       }
@@ -83,13 +94,13 @@ export default function PortailAbonne() {
         ...prev,
         {
           role: 'bot',
-          text: data.reponse || 'Je rencontre un souci momentané. Vous pouvez utiliser le formulaire de signalement ci-dessous.',
+          text: data.reponse || 'Je rencontre un souci momentané. Vous pouvez utiliser le formulaire de signalement à droite.',
         },
       ]);
     } catch {
       setMessages((prev) => [
         ...prev,
-        { role: 'bot', text: 'Impossible de joindre le service pour le moment. Veuillez réessayer dans un instant.' },
+        { role: 'bot', text: 'Impossible de joindre l\'assistant pour le moment. Vous pouvez signaler la panne directement via le formulaire.' },
       ]);
     } finally {
       setChatEnCours(false);
@@ -143,16 +154,16 @@ export default function PortailAbonne() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* En-tête strictement MOONA Fibre (zéro lien ou mention interne) */}
-      <header className="bg-[#142D4E] text-white px-4 py-4 shadow-sm">
+    <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100 text-slate-900 flex flex-col">
+      {/* En-tête MOONA Fibre */}
+      <header className="bg-[#142D4E] text-white px-4 py-3.5 shadow-sm">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#0284C7] flex items-center justify-center font-black text-lg tracking-tight shadow-xs">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0284C7] to-sky-400 flex items-center justify-center font-black text-lg shadow-sm">
               M
             </div>
             <div>
-              <h1 className="text-base sm:text-lg font-extrabold tracking-tight">MOONA Fibre</h1>
+              <h1 className="text-base sm:text-lg font-extrabold tracking-tight leading-tight">MOONA Fibre</h1>
               <p className="text-[11px] text-sky-200">Espace Assistance Client 24h/24</p>
             </div>
           </div>
@@ -160,7 +171,7 @@ export default function PortailAbonne() {
             <button
               type="button"
               onClick={changerDeLigne}
-              className="text-xs font-bold px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+              className="text-xs font-bold px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 transition cursor-pointer"
             >
               Changer de ligne
             </button>
@@ -170,21 +181,21 @@ export default function PortailAbonne() {
 
       <main className="max-w-5xl w-full mx-auto px-4 py-6 flex-1">
         {!profil ? (
-          /* ÉTAPE 1 : Identification stricte par Numéro de Ligne */
-          <div className="max-w-md mx-auto mt-8 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
-            <div className="text-center space-y-1.5">
-              <div className="w-12 h-12 mx-auto rounded-2xl bg-sky-50 text-[#0284C7] flex items-center justify-center font-black text-xl">
+          /* ÉTAPE 1 : Identification par Numéro de Ligne */
+          <div className="max-w-md mx-auto mt-6 sm:mt-10 bg-white rounded-3xl border border-slate-200/80 shadow-lg shadow-slate-200/50 p-6 sm:p-8 space-y-6">
+            <div className="text-center space-y-2">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-sky-50 border border-sky-100 text-[#0284C7] flex items-center justify-center font-black text-2xl">
                 M
               </div>
-              <h2 className="text-xl font-extrabold text-[#142D4E]">Accéder à votre assistance</h2>
-              <p className="text-xs text-slate-500">
-                Saisissez le numéro de ligne figurant sur votre contrat MOONA Fibre pour vérifier votre connexion ou signaler une panne.
+              <h2 className="text-xl font-extrabold text-[#142D4E]">Assistance Ligne Fibre</h2>
+              <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
+                Saisissez votre numéro de ligne MOONA Fibre pour vérifier l&apos;état de votre connexion, discuter avec notre assistant ou signaler une panne.
               </p>
             </div>
 
-            <form onSubmit={identifierLigne} className="space-y-3">
+            <form onSubmit={identifierLigne} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Numéro de ligne MOONA
                 </label>
                 <input
@@ -193,7 +204,7 @@ export default function PortailAbonne() {
                   value={numeroInput}
                   onChange={(e) => setNumeroInput(e.target.value)}
                   placeholder="Ex. MN-2026-001"
-                  className="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm font-semibold uppercase tracking-wide focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
+                  className="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm font-bold uppercase tracking-wider text-[#142D4E] bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
                 />
               </div>
 
@@ -206,22 +217,22 @@ export default function PortailAbonne() {
               <button
                 type="submit"
                 disabled={chargementProfil}
-                className="w-full py-3 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold text-sm shadow-xs cursor-pointer disabled:opacity-60"
+                className="w-full py-3.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-extrabold text-sm shadow-sm transition cursor-pointer disabled:opacity-60"
               >
-                {chargementProfil ? 'Vérification de votre ligne...' : 'Vérifier ma ligne'}
+                {chargementProfil ? 'Vérification en cours...' : 'Accéder à mon assistance'}
               </button>
             </form>
 
             <div className="pt-3 border-t border-slate-100 text-[11px] text-slate-400 text-center">
-              Votre espace est personnel et sécurisé. Aucune donnée d&apos;autres clients n&apos;est accessible.
+              Espace client strictement personnel et sécurisé.
             </div>
           </div>
         ) : (
-          /* ÉTAPE 2 : Espace personnel de l'abonné */
+          /* ÉTAPE 2 : Espace personnel abonné */
           <div className="space-y-5">
-            {/* Bandeau État de ma ligne */}
+            {/* Carte État de la ligne */}
             <div
-              className={`rounded-2xl border p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 ${
+              className={`rounded-2xl border p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 shadow-2xs ${
                 profil.panne_secteur
                   ? 'bg-amber-50 border-amber-300 text-amber-950'
                   : 'bg-emerald-50 border-emerald-200 text-emerald-950'
@@ -234,10 +245,10 @@ export default function PortailAbonne() {
                       profil.panne_secteur ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500'
                     }`}
                   />
-                  <span className="text-sm font-extrabold">
+                  <span className="text-sm sm:text-base font-extrabold">
                     Bonjour {profil.prenom} | Ligne {profil.numero_ligne}
                   </span>
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white/70 border border-black/10">
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-white/80 border border-black/10">
                     {profil.zone}
                   </span>
                 </div>
@@ -250,30 +261,35 @@ export default function PortailAbonne() {
                     : 'bg-emerald-200 text-emerald-900'
                 }`}
               >
-                {profil.panne_secteur ? 'Incident secteur en cours' : 'Réseau opérationnel'}
+                {profil.panne_secteur ? 'Incident secteur détecté' : 'Réseau opérationnel'}
               </span>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Colonne gauche : Assistant IA MOONA */}
-              <section className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-xs flex flex-col overflow-hidden">
-                <div className="px-4 py-3 bg-[#142D4E] text-white flex items-center justify-between">
-                  <div>
-                    <h2 className="text-sm font-extrabold">Assistant MOONA Fibre</h2>
-                    <p className="text-[11px] text-sky-200">Diagnostic instantané de votre connexion</p>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Assistant IA MOONA */}
+              <section className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
+                <div className="px-4 py-3.5 bg-[#142D4E] text-white flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-[#0284C7] flex items-center justify-center font-black text-xs">
+                      IA
+                    </div>
+                    <div>
+                      <h2 className="text-sm font-extrabold">Assistant MOONA Fibre</h2>
+                      <p className="text-[11px] text-sky-200">Diagnostic instantané de votre connexion</p>
+                    </div>
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200">
+                  <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200">
                     En ligne
                   </span>
                 </div>
 
-                <div className="p-4 space-y-3 flex-1 min-h-[290px] max-h-[420px] overflow-y-auto bg-slate-50/60">
+                <div className="p-4 space-y-3 h-[330px] overflow-y-auto bg-slate-50/70">
                   {messages.map((m, idx) => (
                     <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                       <div
-                        className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed whitespace-pre-line ${
+                        className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed whitespace-pre-line ${
                           m.role === 'user'
-                            ? 'bg-[#0284C7] text-white rounded-br-sm'
+                            ? 'bg-[#0284C7] text-white rounded-br-sm shadow-xs'
                             : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm shadow-2xs'
                         }`}
                       >
@@ -283,11 +299,13 @@ export default function PortailAbonne() {
                   ))}
                   {chatEnCours && (
                     <div className="flex justify-start">
-                      <div className="bg-white border border-slate-200 text-slate-500 rounded-2xl px-3.5 py-2 text-xs">
-                        L&apos;assistant analyse votre ligne...
+                      <div className="bg-white border border-slate-200 text-slate-500 rounded-2xl px-4 py-2.5 text-xs flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-[#0284C7] animate-bounce" />
+                        <span>L&apos;assistant analyse votre ligne...</span>
                       </div>
                     </div>
                   )}
+                  <div ref={chatEndRef} />
                 </div>
 
                 <div className="px-4 pt-2.5 pb-1 bg-white border-t border-slate-100 flex flex-wrap gap-1.5">
@@ -301,7 +319,7 @@ export default function PortailAbonne() {
                       type="button"
                       onClick={() => envoyerMessage(s)}
                       disabled={chatEnCours}
-                      className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-50 text-[#0284C7] hover:bg-sky-100 border border-sky-200 cursor-pointer"
+                      className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-50 text-[#0284C7] hover:bg-sky-100 border border-sky-200 transition cursor-pointer disabled:opacity-50"
                     >
                       {s}
                     </button>
@@ -319,26 +337,26 @@ export default function PortailAbonne() {
                     type="text"
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="Décrivez votre problème..."
-                    className="flex-1 border border-slate-300 rounded-xl px-3.5 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
+                    placeholder="Posez votre question ici..."
+                    className="flex-1 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
                   />
                   <button
                     type="submit"
                     disabled={chatEnCours || !chatInput.trim()}
-                    className="px-4 py-2 rounded-xl bg-[#142D4E] hover:bg-[#1E3A5F] text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2.5 rounded-xl bg-[#142D4E] hover:bg-[#1E3A5F] text-white text-xs sm:text-sm font-bold transition cursor-pointer disabled:opacity-50"
                   >
                     Envoyer
                   </button>
                 </form>
               </section>
 
-              {/* Colonne droite : Signaler une panne + Suivi de mes demandes */}
+              {/* Colonne droite : Signalement + Suivi */}
               <div className="lg:col-span-5 space-y-5">
-                <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 space-y-3">
+                <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3.5">
                   <div>
                     <h2 className="text-sm font-extrabold text-[#142D4E]">Signaler une panne à MOONA</h2>
-                    <p className="text-[11px] text-slate-500">
-                      Si le redémarrage de votre box n&apos;a pas résolu le souci, ouvrez une demande auprès de notre équipe technique.
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Ouvrez une demande auprès de notre équipe technique si votre connexion reste coupée.
                     </p>
                   </div>
 
@@ -375,7 +393,7 @@ export default function PortailAbonne() {
                         rows={2}
                         value={details}
                         onChange={(e) => setDetails(e.target.value)}
-                        placeholder="Ex. coupure depuis 9h, câble extérieur intact..."
+                        placeholder="Ex. coupure depuis 9h, câble intact..."
                         className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm"
                       />
                     </div>
@@ -393,15 +411,14 @@ export default function PortailAbonne() {
                     <button
                       type="submit"
                       disabled={envoiPanne}
-                      className="w-full py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-60"
+                      className="w-full py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
                     >
                       {envoiPanne ? 'Envoi en cours...' : 'Signaler une panne à MOONA'}
                     </button>
                   </form>
                 </section>
 
-                {/* Suivi de mes demandes SAV personnelles uniquement */}
-                <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 space-y-3">
+                <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
                   <h2 className="text-sm font-extrabold text-[#142D4E]">Mes demandes de dépannage</h2>
                   {!profil.mes_tickets || profil.mes_tickets.length === 0 ? (
                     <p className="text-xs text-slate-500">Aucune demande de dépannage en cours sur votre ligne.</p>
@@ -416,7 +433,7 @@ export default function PortailAbonne() {
                           <div className="text-xs font-semibold text-slate-700">{t.statut_libelle}</div>
                           <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
                             <div
-                              className={`h-full rounded-full ${t.statut === 'resolu' ? 'bg-emerald-500' : 'bg-[#0284C7]'}`}
+                              className={`h-full rounded-full transition-all ${t.statut === 'resolu' ? 'bg-emerald-500' : 'bg-[#0284C7]'}`}
                               style={{ width: `${Math.min(100, (t.etape || 1) * 20)}%` }}
                             />
                           </div>
