@@ -65,6 +65,7 @@ const NAV_SECTIONS = [
       { vers: '/reseau-ftth?tab=carte', label: 'Carte SIG & 3D', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
       { vers: '/reseau-ftth?tab=plan', label: 'Boîtiers & Soudures', roles: ['admin', 'gfo', 'prestataire', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
       { vers: '/reseau-ftth?tab=tickets', label: 'Tickets Maintenance', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
+      { vers: '/reseau-ftth?tab=sav', label: 'SAV Abonnés (MOONA)', roles: ['admin', 'moona', 'gfo', 'super_admin'], module: 'reseau_ftth' },
       { vers: '/reseau-ftth?tab=stock', label: 'Stock Tampon', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'super_admin'], module: 'reseau_ftth' },
       { vers: '/reseau-ftth?tab=direction', label: 'Direction & SLA', roles: ['admin', 'gfo', 'super_admin'], module: 'reseau_ftth' },
       { vers: '/reseau-ftth?tab=alertes', label: 'Alertes & Import QGIS', roles: ['admin', 'gfo', 'logistique', 'super_admin'], module: 'reseau_ftth' },

@@ -3,22 +3,24 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
-use App\Models\Dossier;
 use App\Models\Entreprise;
+use App\Models\FtthEquipement;
 use App\Models\FtthTicketMaintenance;
+use App\Support\Tenant\Tenant;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 
 /**
- * Portail Public Abonné (clients finaux fibre optique).
- * Zéro exposition de données internes : aucun code équipement sensible,
- * aucune donnée d'autre abonné, aucune cartographie interne.
+ * Portail Abonné MOONA Fibre (strictement isolé) + Gestion SAV MOONA & Escalade GFO.
+ * L'abonné s'identifie uniquement par son Numéro de Ligne : il ne voit JAMAIS
+ * aucun code technique interne (PBO, SPC, câble), aucun autre client, ni GFO.
  */
 class AbonnePublicController extends Controller
 {
-    private function resolveEntrepriseId(?string $ville = null): int
+    private function resolveGfoEntrepriseId(): int
     {
-        // Privilégier l'organisation dédiée GFO si existante, sinon entreprise 1
         $gfo = Entreprise::where('nom', 'like', '%GFO%')->first();
         if ($gfo) {
             return (int) $gfo->id;
@@ -28,257 +30,370 @@ class AbonnePublicController extends Controller
     }
 
     /**
-     * GET /api/v1/public/abonne/statut-reseau?ville=Matoto
-     * Retourne uniquement un statut public agrégé par quartier/ville.
+     * Vérifie silencieusement en coulisses si une panne secteur GFO touche la ligne.
      */
-    public function statutReseau(Request $request)
+    private function verifierPanneSecteurPourLigne(object $ligne): array
     {
-        $ville = trim((string) $request->query('ville', ''));
-        $eid = $this->resolveEntrepriseId($ville);
-
         $q = FtthTicketMaintenance::withoutGlobalScopes()
-            ->where('entreprise_id', $eid)
+            ->where('entreprise_id', $ligne->entreprise_id)
             ->whereNotIn('statut', ['cloture', 'rejete'])
-            ->whereIn('priorite', ['critique', 'haute']);
+            ->whereIn('priorite', ['critique', 'haute'])
+            ->where(function ($sub) use ($ligne) {
+                $matched = false;
+                if (!empty($ligne->cable_code)) {
+                    $sub->orWhere('element_code', $ligne->cable_code);
+                    $matched = true;
+                }
+                if (!empty($ligne->spc_code)) {
+                    $sub->orWhere('element_code', $ligne->spc_code);
+                    $matched = true;
+                }
+                if (!empty($ligne->pbo_code)) {
+                    $sub->orWhere('element_code', $ligne->pbo_code);
+                    $matched = true;
+                }
+                if (!$matched && !empty($ligne->ville_zone)) {
+                    $sub->where('ville_zone', $ligne->ville_zone);
+                }
+            });
 
-        if ($ville !== '') {
-            $q->where('ville_zone', 'like', "%{$ville}%");
-        }
-
-        $nbIncidents = (clone $q)->count();
-        $villesDispo = ['Matoto', 'Sonfonia', 'Ratoma', 'Kaloum', 'Dixinn', 'Coyah'];
-
-        return response()->json([
-            'ville' => $ville !== '' ? $ville : 'Toutes les zones',
-            'statut' => $nbIncidents > 0 ? 'incident_en_cours' : 'normal',
-            'incidents_majeurs' => $nbIncidents,
-            'message' => $nbIncidents > 0
-                ? "Un incident réseau est actuellement en cours de résolution" . ($ville ? " sur {$ville}" : '') . ". Nos équipes techniques interviennent sur le terrain."
-                : "Aucun incident majeur signalé" . ($ville ? " sur {$ville}" : '') . ". Le réseau fibre fonctionne normalement.",
-            'villes' => $villesDispo,
-            'verifie_le' => now()->format('d/m/Y H:i'),
-        ]);
-    }
-
-    /**
-     * GET /api/v1/public/abonne/suivi?q=MNT-2026-0001 ou téléphone
-     * Retourne uniquement l'état d'avancement sans exposer de données confidentielles.
-     */
-    public function suivi(Request $request)
-    {
-        $q = trim((string) $request->query('q', ''));
-        if (strlen($q) < 4) {
-            return response()->json(['message' => 'Saisissez votre numéro de suivi (ex. MNT-2026-0001) ou votre numéro de téléphone.'], 422);
-        }
-
-        $resultats = [];
-
-        // 1. Recherche dans les tickets de maintenance réseau (par référence ou téléphone mentionné dans la description)
-        $tickets = FtthTicketMaintenance::withoutGlobalScopes()
-            ->where(function ($sub) use ($q) {
-                $sub->where('reference', 'like', "%{$q}%")
-                    ->orWhere('description', 'like', "%{$q}%");
-            })
-            ->orderByDesc('created_at')
-            ->limit(5)
-            ->get(['reference', 'ville_zone', 'statut', 'priorite', 'titre', 'created_at', 'repare_at', 'cloture_at']);
-
-        $labels = [
-            'ouvert' => 'Signalement enregistré (en attente d\'attribution)',
-            'assigne' => 'Pris en charge par une équipe technique',
-            'en_route' => 'Technicien en route vers votre secteur',
-            'sur_place' => 'Intervention technique en cours sur place',
-            'diagnostique' => 'Diagnostic effectué, réparation en cours',
-            'repare' => 'Réparation terminée (contrôle qualité en cours)',
-            'cloture' => 'Intervention clôturée et rétablie',
-            'rejete' => 'Demande clôturée',
-        ];
-
-        foreach ($tickets as $t) {
-            $resultats[] = [
-                'type' => 'panne',
-                'reference' => $t->reference,
-                'zone' => $t->ville_zone ?: 'Conakry',
-                'statut' => $t->statut,
-                'statut_libelle' => $labels[$t->statut] ?? $t->statut,
-                'cree_le' => optional($t->created_at)->format('d/m/Y H:i'),
-                'etape' => match ($t->statut) {
-                    'ouvert' => 1,
-                    'assigne' => 2,
-                    'en_route' => 3,
-                    'sur_place', 'diagnostique' => 4,
-                    'repare', 'cloture' => 5,
-                    default => 1,
-                },
+        $incident = $q->orderByDesc('created_at')->first(['statut', 'created_at']);
+        if ($incident) {
+            return [
+                'panne_secteur' => true,
+                'statut' => 'panne_secteur_en_cours',
+                'message' => "Une panne réseau collective est déjà détectée sur votre secteur ({$ligne->ville_zone}). Nos équipes techniques interviennent pour rétablir votre connexion au plus vite.",
             ];
         }
 
-        // 2. Recherche dans les dossiers de raccordement (par téléphone exact/partiel)
-        $digits = preg_replace('/\D+/', '', $q);
-        if (strlen($digits) >= 6) {
-            $dossiers = Dossier::withoutGlobalScopes()
-                ->where('client_telephone', 'like', "%{$digits}%")
-                ->orderByDesc('created_at')
-                ->limit(3)
-                ->get(['id', 'client_nom', 'statut', 'statut_distribution', 'created_at']);
+        return [
+            'panne_secteur' => false,
+            'statut' => 'normal',
+            'message' => "Le réseau fibre de votre secteur ({$ligne->ville_zone}) fonctionne normalement.",
+        ];
+    }
 
-            foreach ($dossiers as $d) {
-                $st = $d->statut ?: ($d->statut_distribution ?: 'en_attente');
-                $resultats[] = [
-                    'type' => 'raccordement',
-                    'reference' => 'RACC-' . $d->id,
-                    'zone' => 'Raccordement fibre',
-                    'statut' => $st,
-                    'statut_libelle' => match ($st) {
-                        'termine', 'cloture' => 'Raccordement installé et activé',
-                        'en_cours' => 'Technicien en cours d\'installation chez vous',
-                        'distribue', 'assigne' => 'Technicien planifié pour votre raccordement',
-                        default => 'Dossier enregistré, planification en cours',
-                    },
-                    'cree_le' => optional($d->created_at)->format('d/m/Y H:i'),
-                    'etape' => in_array($st, ['termine', 'cloture'], true) ? 5 : ($st === 'en_cours' ? 4 : 2),
-                ];
-            }
+    /**
+     * POST /api/v1/public/abonne/identifier
+     * Identifie l'abonné par son Numéro de Ligne attribué par MOONA.
+     */
+    public function identifier(Request $request)
+    {
+        $data = $request->validate([
+            'numero_ligne' => 'required|string|min:4|max:50',
+        ]);
+
+        $num = strtoupper(trim($data['numero_ligne']));
+        $ligne = DB::table('abonne_lignes')->whereRaw('UPPER(numero_ligne) = ?', [$num])->first();
+        if (!$ligne) {
+            return response()->json([
+                'message' => "Numéro de ligne « {$num} » introuvable. Vérifiez le numéro figurant sur votre contrat MOONA Fibre.",
+            ], 404);
         }
 
+        $etat = $this->verifierPanneSecteurPourLigne($ligne);
+        $tickets = DB::table('moona_tickets_sav')
+            ->where('numero_ligne', $ligne->numero_ligne)
+            ->orderByDesc('created_at')
+            ->limit(5)
+            ->get(['reference', 'symptome', 'statut', 'created_at', 'resolu_at']);
+
+        $labels = [
+            'ouvert' => 'Signalement reçu par le support MOONA',
+            'equipe_envoyee' => 'Équipe technique MOONA en cours d\'intervention',
+            'escalade_gfo' => 'Intervention réseau en cours sur votre secteur',
+            'resolu' => 'Connexion rétablie et dossier clôturé',
+        ];
+
+        $prenom = explode(' ', trim($ligne->nom_abonne))[0] ?: 'Client';
+
         return response()->json([
-            'recherche' => $q,
-            'resultats' => $resultats,
+            'numero_ligne' => $ligne->numero_ligne,
+            'prenom' => $prenom,
+            'zone' => $ligne->quartier ?: $ligne->ville_zone,
+            'statut_reseau' => $etat['statut'],
+            'panne_secteur' => $etat['panne_secteur'],
+            'message_reseau' => $etat['message'],
+            'mes_tickets' => $tickets->map(fn ($t) => [
+                'reference' => $t->reference,
+                'statut' => $t->statut,
+                'statut_libelle' => $labels[$t->statut] ?? $t->statut,
+                'etape' => match ($t->statut) {
+                    'ouvert' => 1,
+                    'equipe_envoyee' => 3,
+                    'escalade_gfo' => 4,
+                    'resolu' => 5,
+                    default => 1,
+                },
+                'cree_le' => $t->created_at ? date('d/m/Y H:i', strtotime($t->created_at)) : '',
+            ])->values()->all(),
         ]);
     }
 
     /**
      * POST /api/v1/public/abonne/signaler-panne
-     * Permet à un abonné de déclarer une panne -> crée un ticket GFO et renvoie sa référence de suivi.
+     * Envoie TOUJOURS la plainte chez MOONA (moona_tickets_sav), jamais directement chez GFO.
      */
     public function signalerPanne(Request $request)
     {
         $data = $request->validate([
-            'nom' => 'required|string|min:2|max:120',
-            'telephone' => 'required|string|min:6|max:40',
-            'ville_zone' => 'required|string|max:80',
-            'quartier' => 'nullable|string|max:120',
+            'numero_ligne' => 'required|string|min:4|max:50',
             'symptome' => 'required|in:voyant_los_rouge,cable_arrache,connexion_coupee,debit_lent,autre',
             'details' => 'nullable|string|max:800',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
         ]);
 
-        $eid = $this->resolveEntrepriseId($data['ville_zone']);
-        $causeMap = [
-            'voyant_los_rouge' => 'cable_coupe',
-            'cable_arrache' => 'cable_coupe',
-            'connexion_coupee' => 'defaut_soudure',
-            'debit_lent' => 'defaut_soudure',
-            'autre' => 'autre',
-        ];
-        $symptomeLabels = [
-            'voyant_los_rouge' => 'Voyant LOS rouge sur la box',
-            'cable_arrache' => 'Câble fibre arraché / endommagé',
-            'connexion_coupee' => 'Coupure totale Internet',
-            'debit_lent' => 'Débit très lent / instable',
-            'autre' => 'Incident fibre abonné',
-        ];
+        $num = strtoupper(trim($data['numero_ligne']));
+        $ligne = DB::table('abonne_lignes')->whereRaw('UPPER(numero_ligne) = ?', [$num])->first();
+        if (!$ligne) {
+            return response()->json(['message' => 'Numéro de ligne introuvable.'], 404);
+        }
 
-        $seq = FtthTicketMaintenance::withoutGlobalScopes()->where('entreprise_id', $eid)->count() + 1;
-        $ref = sprintf('ABN-%s-%04d', now()->format('Y'), $seq);
+        $etat = $this->verifierPanneSecteurPourLigne($ligne);
+        $seq = DB::table('moona_tickets_sav')->count() + 1;
+        $ref = sprintf('SAV-%s-%04d', now()->format('Y'), $seq);
 
-        $desc = "Signalement Portail Abonné\n"
-            . "Abonné : {$data['nom']}\n"
-            . "Téléphone : {$data['telephone']}\n"
-            . "Quartier : " . ($data['quartier'] ?: $data['ville_zone']) . "\n"
-            . "Symptôme : " . ($symptomeLabels[$data['symptome']] ?? $data['symptome'])
-            . (!empty($data['details']) ? "\nDétails : {$data['details']}" : '');
+        $diagIa = $etat['panne_secteur']
+            ? 'Panne secteur GFO déjà détectée en amont sur cette zone.'
+            : 'Réseau infrastructure normal : probable défaut box, jarretière ou câble abonné (intervention équipe MOONA recommandée).';
 
-        $ticket = FtthTicketMaintenance::withoutGlobalScopes()->create([
-            'entreprise_id' => $eid,
-            'ville_zone' => $data['ville_zone'],
+        DB::table('moona_tickets_sav')->insert([
+            'entreprise_id' => $ligne->entreprise_id,
             'reference' => $ref,
-            'element_type' => 'pbo',
-            'element_code' => 'ABONNE-' . preg_replace('/\D+/', '', $data['telephone']),
-            'priorite' => $data['symptome'] === 'cable_arrache' ? 'haute' : 'normale',
+            'ligne_id' => $ligne->id,
+            'numero_ligne' => $ligne->numero_ligne,
+            'nom_abonne' => $ligne->nom_abonne,
+            'telephone' => $ligne->telephone,
+            'ville_zone' => $ligne->ville_zone,
+            'quartier' => $ligne->quartier,
+            'pbo_code' => $ligne->pbo_code,
+            'cable_code' => $ligne->cable_code,
+            'symptome' => $data['symptome'],
+            'description' => $data['details'] ?? null,
+            'diagnostic_ia' => $diagIa,
             'statut' => 'ouvert',
-            'cause' => $causeMap[$data['symptome']] ?? 'autre',
-            'titre' => ($symptomeLabels[$data['symptome']] ?? 'Panne abonné') . ' · ' . ($data['quartier'] ?: $data['ville_zone']),
-            'description' => $desc,
             'latitude' => $data['latitude'] ?? null,
             'longitude' => $data['longitude'] ?? null,
-            'mode_materiel' => 'stock_tampon',
-            'brin_valide_gfo' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
 
         return response()->json([
-            'reference' => $ticket->reference,
-            'message' => "Votre signalement a bien été enregistré sous la référence {$ticket->reference}. Conservez ce numéro pour suivre l'intervention en direct.",
+            'reference' => $ref,
+            'message' => "Votre demande {$ref} a bien été transmise au support technique MOONA Fibre.",
         ], 201);
     }
 
     /**
      * POST /api/v1/public/abonne/assistant
-     * Assistant Abonné dédié : répond aux questions clients sans aucun accès aux données internes.
+     * Vrai Assistant IA OpenAI (gpt-4o-mini) branché sur config('services.openai.key').
      */
     public function assistant(Request $request)
     {
         $data = $request->validate([
+            'numero_ligne' => 'required|string|min:4|max:50',
             'message' => 'required|string|min:2|max:600',
-            'ville' => 'nullable|string|max:80',
+            'historique' => 'nullable|array|max:8',
         ]);
 
-        $msg = trim($data['message']);
-        $ville = trim((string) ($data['ville'] ?? ''));
-        $eid = $this->resolveEntrepriseId($ville);
+        $num = strtoupper(trim($data['numero_ligne']));
+        $ligne = DB::table('abonne_lignes')->whereRaw('UPPER(numero_ligne) = ?', [$num])->first();
+        if (!$ligne) {
+            return response()->json(['message' => 'Numéro de ligne introuvable.'], 404);
+        }
 
-        $nbIncidents = FtthTicketMaintenance::withoutGlobalScopes()
-            ->where('entreprise_id', $eid)
-            ->whereNotIn('statut', ['cloture', 'rejete'])
-            ->whereIn('priorite', ['critique', 'haute'])
-            ->when($ville !== '', fn ($q) => $q->where('ville_zone', 'like', "%{$ville}%"))
-            ->count();
+        $etat = $this->verifierPanneSecteurPourLigne($ligne);
+        $prenom = explode(' ', trim($ligne->nom_abonne))[0] ?: 'Client';
+        $apiKey = (string) (config('services.openai.key') ?: env('OPENAI_API_KEY') ?: '');
 
-        $etatContexte = $nbIncidents > 0
-            ? "Il y a actuellement {$nbIncidents} incident(s) réseau majeur(s) en cours de résolution" . ($ville ? " sur {$ville}" : '') . "."
-            : "Aucun incident réseau majeur n'est signalé actuellement" . ($ville ? " sur {$ville}" : '') . ".";
+        $systemPrompt = "Tu es l'assistant client officiel de MOONA Fibre (opérateur fibre optique en Guinée). "
+            . "Tu parles à {$prenom} (ligne {$ligne->numero_ligne}, secteur {$ligne->ville_zone}). "
+            . "État réel vérifié automatiquement pour sa ligne : {$etat['message']} "
+            . "RÈGLES ABSOLUES DE CONFIDENTIALITÉ : "
+            . "1. Ne mentionne JAMAIS le nom 'GFO', ni 'ChapTech', ni aucun code technique (PBO, SPC, SRO, câble, OLT). "
+            . "2. Parle toujours au nom de MOONA Fibre, en français clair, humain, courtois et concis (3 à 5 phrases max). "
+            . "3. Si une panne secteur est déjà active, rassure le client : inutile de toucher sa box ni de créer un ticket, les équipes travaillent déjà dessus. "
+            . "4. Si le réseau secteur est normal et que le client a un voyant LOS rouge ou pas d'Internet : guide-le en 2-3 étapes simples (vérifier câble fibre non plié, alimentation, redémarrer la box 30s) et invite-le à cliquer sur le bouton « Signaler une panne à MOONA » si le souci persiste afin qu'une équipe MOONA intervienne.";
 
-        $apiKey = env('OPENAI_API_KEY') ?: config('services.openai.key');
-        if ($apiKey) {
+        $messages = [['role' => 'system', 'content' => $systemPrompt]];
+        foreach ((array) ($data['historique'] ?? []) as $h) {
+            if (!empty($h['text']) && in_array($h['role'] ?? '', ['user', 'bot'], true)) {
+                $messages[] = [
+                    'role' => $h['role'] === 'user' ? 'user' : 'assistant',
+                    'content' => mb_substr((string) $h['text'], 0, 500),
+                ];
+            }
+        }
+        $messages[] = ['role' => 'user', 'content' => trim($data['message'])];
+
+        if ($apiKey !== '') {
             try {
                 $resp = Http::withToken($apiKey)
-                    ->timeout(20)
+                    ->timeout(25)
                     ->post('https://api.openai.com/v1/chat/completions', [
                         'model' => 'gpt-4o-mini',
-                        'max_tokens' => 280,
-                        'messages' => [
-                            [
-                                'role' => 'system',
-                                'content' => "Tu es l'Assistant Abonné Fibre Optique ChapTech. Tu aides uniquement les clients finaux en français clair, chaleureux et concis (3 à 5 lignes max). "
-                                    . "État temps réel du réseau : {$etatContexte} "
-                                    . "Règles strictes : ne divulgue JAMAIS de données internes, mots de passe, noms d'employés ou codes techniques internes. "
-                                    . "Si le client a un voyant LOS rouge ou une coupure, conseille de vérifier que le câble fibre n'est pas plié/débranché, de redémarrer la box 30s, et s'il n'y a pas d'incident général, de cliquer sur l'onglet 'Signaler une panne' pour obtenir un numéro de suivi.",
-                            ],
-                            ['role' => 'user', 'content' => $msg],
-                        ],
+                        'temperature' => 0.4,
+                        'max_tokens' => 320,
+                        'messages' => $messages,
                     ]);
                 if ($resp->successful()) {
                     $reply = trim((string) $resp->json('choices.0.message.content'));
                     if ($reply !== '') {
-                        return response()->json(['reponse' => $reply]);
+                        return response()->json([
+                            'reponse' => $reply,
+                            'moteur' => 'openai',
+                            'panne_secteur' => $etat['panne_secteur'],
+                        ]);
                     }
                 }
             } catch (\Throwable $e) {
-                // Repli local instantané ci-dessous
+                // Repli gracieux ci-dessous
             }
         }
 
-        // Repli intelligent déterministe
-        $low = mb_strtolower($msg);
-        if (str_contains($low, 'los') || str_contains($low, 'rouge') || str_contains($low, 'coup')) {
-            $reponse = "{$etatContexte}\n1. Vérifiez que le câble fibre blanc/jaune derrière votre box n'est ni plié ni débranché.\n2. Redémarrez votre box pendant 30 secondes.\n3. Si le voyant reste rouge, ouvrez l'onglet « Signaler une panne » pour déclencher une intervention technique.";
-        } elseif (str_contains($low, 'suivi') || str_contains($low, 'raccord') || str_contains($low, 'technicien')) {
-            $reponse = "Vous pouvez suivre votre raccordement ou votre dépannage en temps réel dans l'onglet « Suivre mon intervention » avec votre numéro de téléphone ou votre référence (ex. ABN-2026-0001).";
-        } else {
-            $reponse = "{$etatContexte} Je peux vous aider à vérifier l'état du réseau de votre quartier, faire un premier diagnostic de votre box fibre, ou vous guider pour déclarer et suivre une panne.";
+        return response()->json([
+            'reponse' => $etat['panne_secteur']
+                ? "Bonjour {$prenom}. {$etat['message']} Vous n'avez aucune manipulation à faire sur votre box."
+                : "Bonjour {$prenom}. Le réseau de votre secteur fonctionne normalement. Vérifiez que le câble fibre derrière votre box n'est pas plié, redémarrez votre box 30 secondes, puis cliquez sur « Signaler une panne à MOONA » si le voyant reste rouge.",
+            'moteur' => 'local_fallback',
+            'panne_secteur' => $etat['panne_secteur'],
+        ]);
+    }
+
+    // =========================================================================
+    // ENDPOINTS AUTHENTIFIÉS MOONA / GFO (Gestion SAV Abonnés & Escalade GFO)
+    // =========================================================================
+
+    public function listeSavMoona()
+    {
+        $eid = Tenant::entrepriseId() ?: $this->resolveGfoEntrepriseId();
+        $tickets = DB::table('moona_tickets_sav')
+            ->where('entreprise_id', $eid)
+            ->orderByDesc('created_at')
+            ->limit(150)
+            ->get();
+
+        $lignes = DB::table('abonne_lignes')
+            ->where('entreprise_id', $eid)
+            ->orderByDesc('created_at')
+            ->limit(150)
+            ->get();
+
+        return response()->json([
+            'tickets_sav' => $tickets,
+            'lignes' => $lignes,
+        ]);
+    }
+
+    public function storeLigneAbonne(Request $request)
+    {
+        $data = $request->validate([
+            'numero_ligne' => 'required|string|min:4|max:50',
+            'nom_abonne' => 'required|string|max:140',
+            'telephone' => 'nullable|string|max:40',
+            'ville_zone' => 'nullable|string|max:80',
+            'quartier' => 'nullable|string|max:140',
+            'pbo_code' => 'nullable|string|max:140',
+            'pbo_port' => 'nullable|integer|min:1|max:32',
+        ]);
+
+        $eid = Tenant::entrepriseId() ?: $this->resolveGfoEntrepriseId();
+        $pbo = !empty($data['pbo_code'])
+            ? FtthEquipement::where('code', trim($data['pbo_code']))->first()
+            : null;
+
+        DB::table('abonne_lignes')->updateOrInsert(
+            ['numero_ligne' => strtoupper(trim($data['numero_ligne']))],
+            [
+                'entreprise_id' => $eid,
+                'nom_abonne' => trim($data['nom_abonne']),
+                'telephone' => $data['telephone'] ?? null,
+                'ville_zone' => $data['ville_zone'] ?: ($pbo?->ville_zone ?: 'Matoto'),
+                'quartier' => $data['quartier'] ?? null,
+                'pbo_code' => $pbo?->code ?: ($data['pbo_code'] ?? null),
+                'pbo_port' => $data['pbo_port'] ?? null,
+                'cable_code' => $pbo?->cable_code,
+                'statut' => 'actif',
+                'updated_at' => now(),
+                'created_at' => now(),
+            ]
+        );
+
+        return response()->json(['message' => 'Ligne abonné enregistrée.'], 201);
+    }
+
+    public function updateSavMoona(Request $request, int $id)
+    {
+        $data = $request->validate([
+            'statut' => 'required|in:ouvert,equipe_envoyee,resolu',
+        ]);
+        $eid = Tenant::entrepriseId() ?: $this->resolveGfoEntrepriseId();
+        $upd = ['statut' => $data['statut'], 'updated_at' => now()];
+        if ($data['statut'] === 'resolu') {
+            $upd['resolu_at'] = now();
+        }
+        DB::table('moona_tickets_sav')->where('id', $id)->where('entreprise_id', $eid)->update($upd);
+        return response()->json(['message' => 'Ticket SAV MOONA mis à jour.']);
+    }
+
+    /**
+     * POST /api/v1/ftth/moona-sav/{id}/escalader-gfo
+     * MOONA escalade le ticket vers GFO Guinée -> crée le ticket maintenance GFO pré-rempli !
+     */
+    public function escaladerVersGfo(Request $request, int $id)
+    {
+        $data = $request->validate([
+            'motif_escalade' => 'required|string|min:4|max:500',
+            'cause' => 'nullable|in:cable_brule,cable_coupe,cable_vandalise,pbo_sature,poteau_endommage,defaut_soudure,densification,autre',
+        ]);
+
+        $eid = Tenant::entrepriseId() ?: $this->resolveGfoEntrepriseId();
+        $sav = DB::table('moona_tickets_sav')->where('id', $id)->where('entreprise_id', $eid)->first();
+        if (!$sav) {
+            return response()->json(['message' => 'Ticket SAV introuvable.'], 404);
+        }
+        if ($sav->ticket_gfo_id) {
+            return response()->json(['message' => "Déjà escaladé vers GFO ({$sav->ticket_gfo_ref})."], 422);
         }
 
-        return response()->json(['reponse' => $reponse]);
+        $pbo = !empty($sav->pbo_code) ? FtthEquipement::where('code', $sav->pbo_code)->first() : null;
+        $seq = FtthTicketMaintenance::count() + 1;
+        $refGfo = sprintf('MNT-%s-%04d', now()->format('Y'), $seq);
+
+        $ticketGfo = FtthTicketMaintenance::create([
+            'entreprise_id' => $eid,
+            'ville_zone' => $sav->ville_zone ?: 'Matoto',
+            'reference' => $refGfo,
+            'sro_code' => $pbo?->sro_code,
+            'element_type' => $sav->pbo_code ? 'pbo' : 'cable',
+            'element_code' => $sav->pbo_code ?: ($sav->cable_code ?: $sav->numero_ligne),
+            'priorite' => 'haute',
+            'statut' => 'ouvert',
+            'cause' => $data['cause'] ?: 'defaut_soudure',
+            'titre' => "Escalade MOONA ({$sav->reference}) · " . ($sav->pbo_code ?: $sav->numero_ligne),
+            'description' => "Escaladé par MOONA Fibre suite au ticket SAV {$sav->reference} (Ligne {$sav->numero_ligne}).\nMotif terrain MOONA : {$data['motif_escalade']}",
+            'latitude' => $pbo?->latitude ?: $sav->latitude,
+            'longitude' => $pbo?->longitude ?: $sav->longitude,
+            'cree_par_compte_id' => Tenant::compte()?->id,
+            'mode_materiel' => 'stock_tampon',
+            'brin_valide_gfo' => true,
+            'garantie_jours' => 60,
+        ]);
+
+        DB::table('moona_tickets_sav')->where('id', $id)->update([
+            'statut' => 'escalade_gfo',
+            'ticket_gfo_id' => $ticketGfo->id,
+            'ticket_gfo_ref' => $ticketGfo->reference,
+            'motif_escalade' => $data['motif_escalade'],
+            'updated_at' => now(),
+        ]);
+
+        Cache::forever("ftth:ver:ent:{$eid}", ((int) Cache::get("ftth:ver:ent:{$eid}", 1)) + 1);
+
+        return response()->json([
+            'message' => "Ticket escaladé vers GFO Guinée sous la référence {$ticketGfo->reference}.",
+            'ticket_gfo_ref' => $ticketGfo->reference,
+        ], 201);
     }
 }

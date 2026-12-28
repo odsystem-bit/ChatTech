@@ -49,10 +49,9 @@ Route::prefix('v1')->group(function () {
         Route::post('localisation/{token}', [\App\Http\Controllers\Api\V1\ClientGpsController::class, 'soumettrePublic']);
     });
 
-    // Portail Public Abonné (statut réseau, suivi intervention, signalement panne, assistant client isolé)
+    // Portail Public Abonné MOONA Fibre (par Numéro de Ligne uniquement, zéro donnée interne)
     Route::prefix('public/abonne')->middleware('throttle:30,1')->group(function () {
-        Route::get('statut-reseau', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'statutReseau']);
-        Route::get('suivi', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'suivi']);
+        Route::post('identifier', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'identifier']);
         Route::post('signaler-panne', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'signalerPanne']);
         Route::post('assistant', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'assistant']);
     });
@@ -250,6 +249,10 @@ Route::prefix('v1')->group(function () {
             Route::post('studio/auto-routing', [\App\Http\Controllers\Api\V1\FtthController::class, 'autoGenererRouting']);
             Route::post('tickets/diagnostic-ia', [\App\Http\Controllers\Api\V1\FtthController::class, 'diagnosticPhotoIa']);
             Route::get('equipes-live', [\App\Http\Controllers\Api\V1\FtthController::class, 'equipesLive']);
+            Route::get('moona-sav', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'listeSavMoona']);
+            Route::post('moona-sav/lignes', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'storeLigneAbonne']);
+            Route::patch('moona-sav/{id}', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'updateSavMoona']);
+            Route::post('moona-sav/{id}/escalader-gfo', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'escaladerVersGfo']);
             Route::get('stock-tampon', [\App\Http\Controllers\Api\V1\FtthController::class, 'stockTampon']);
             Route::get('export/cables-csv', [\App\Http\Controllers\Api\V1\FtthController::class, 'exportCablesCsv']);
             Route::get('export/routing-csv', [\App\Http\Controllers\Api\V1\FtthController::class, 'exportRoutingCsv']);

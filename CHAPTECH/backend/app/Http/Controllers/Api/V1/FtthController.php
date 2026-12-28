@@ -748,6 +748,13 @@ class FtthController extends Controller
 
         $ticket->update($data);
 
+        // Si GFO clôture un ticket issu d'une escalade MOONA, résoudre automatiquement le ticket SAV MOONA + suivi abonné
+        if ($nouveauStatut === 'cloture' && $ancienStatut !== 'cloture') {
+            DB::table('moona_tickets_sav')
+                ->where('ticket_gfo_id', $ticket->id)
+                ->update(['statut' => 'resolu', 'resolu_at' => now(), 'updated_at' => now()]);
+        }
+
         // Si le ticket est clôturé ou le brin terrain validé par GFO, synchroniser automatiquement la table de routage optique
         $brinFinalFibre = $ticket->fibre_reelle ?: $ticket->fibre_assignee;
         $brinFinalTube = $ticket->tube_reel ?: $ticket->tube_assigne ?: ($brinFinalFibre ? (int) ceil($brinFinalFibre / 12) : null);
