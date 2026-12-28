@@ -62,10 +62,9 @@ const NAV_SECTIONS = [
   {
     titre: 'Centre de Contrôle GFO',
     items: [
-      { vers: '/reseau-ftth?tab=carte', label: 'Carte SIG & 3D', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
-      { vers: '/reseau-ftth?tab=plan', label: 'Boîtiers & Soudures', roles: ['admin', 'gfo', 'prestataire', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
-      { vers: '/reseau-ftth?tab=tickets', label: 'Tickets Maintenance', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'moona', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
-      { vers: '/reseau-ftth?tab=sav', label: 'SAV Abonnés (MOONA)', roles: ['admin', 'moona', 'gfo', 'super_admin'], module: 'reseau_ftth' },
+      { vers: '/reseau-ftth?tab=carte', label: 'Carte SIG & 3D', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
+      { vers: '/reseau-ftth?tab=plan', label: 'Boîtiers & Soudures', roles: ['admin', 'gfo', 'prestataire', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
+      { vers: '/reseau-ftth?tab=tickets', label: 'Tickets Maintenance', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'coordonnateur', 'superviseur', 'super_admin'], module: 'reseau_ftth' },
       { vers: '/reseau-ftth?tab=stock', label: 'Stock Tampon', roles: ['admin', 'gfo', 'prestataire', 'logistique', 'super_admin'], module: 'reseau_ftth' },
       { vers: '/reseau-ftth?tab=direction', label: 'Direction & SLA', roles: ['admin', 'gfo', 'super_admin'], module: 'reseau_ftth' },
       { vers: '/reseau-ftth?tab=alertes', label: 'Alertes & Import QGIS', roles: ['admin', 'gfo', 'logistique', 'super_admin'], module: 'reseau_ftth' },
@@ -78,6 +77,7 @@ const NAV_SECTIONS = [
       { vers: '/dossiers', label: 'Dossiers du jour', roles: ['admin', 'coordonnateur', 'superviseur', 'conformite', 'super_admin'], module: 'raccordement' },
       { vers: '/dispatching', label: 'Dispatching', roles: ['admin', 'superviseur', 'coordonnateur', 'super_admin'], module: 'raccordement' },
       { vers: '/interventions', label: 'Interventions', roles: ['admin', 'gestionnaire', 'conformite', 'coordonnateur', 'superviseur', 'super_admin'], module: 'raccordement' },
+      { vers: '/sav-abonne', label: 'SAV Abonnés', roles: ['admin', 'coordonnateur', 'superviseur', 'moona', 'super_admin'], module: 'raccordement' },
     ],
   },
   {

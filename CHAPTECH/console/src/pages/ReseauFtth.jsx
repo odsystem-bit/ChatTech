@@ -54,10 +54,9 @@ export default function ReseauFtth() {
   const [searchParams, setSearchParams] = useSearchParams();
   const role = compte?.role || '';
   const peutGererGfo = ['super_admin', 'admin', 'gfo', 'logistique'].includes(role);
-  const peutGererSavMoona = ['super_admin', 'admin', 'moona', 'gfo'].includes(role);
   const estPrestataire = role === 'prestataire';
 
-  const validTabs = ['carte', 'plan', 'tickets', 'sav', 'stock', 'direction', 'alertes'];
+  const validTabs = ['carte', 'plan', 'tickets', 'stock', 'direction', 'alertes'];
   const tabUrl = searchParams.get('tab');
   const [onglet, setOngletState] = useState(
     validTabs.includes(tabUrl) ? tabUrl : (estPrestataire ? 'tickets' : 'carte')
@@ -1207,7 +1206,6 @@ export default function ReseauFtth() {
             { id: 'carte', label: 'Carte SIG & Réseau' },
             { id: 'plan', label: 'Schéma Boîtier & Soudures' },
             { id: 'tickets', label: `Tickets (${tickets.length})` },
-            ...(peutGererSavMoona ? [{ id: 'sav', label: `SAV Abonnés (${savData.tickets_sav.length})` }] : []),
             { id: 'stock', label: 'Stock Tampon' },
             { id: 'direction', label: 'Direction & SLA' },
             { id: 'alertes', label: `Alertes & Import (${totalAlertes})` },

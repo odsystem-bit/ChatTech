@@ -34,8 +34,9 @@ class AbonnePublicController extends Controller
      */
     private function verifierPanneSecteurPourLigne(object $ligne): array
     {
+        $gfoEid = $this->resolveGfoEntrepriseId();
         $q = FtthTicketMaintenance::withoutGlobalScopes()
-            ->where('entreprise_id', $ligne->entreprise_id)
+            ->where('entreprise_id', $gfoEid)
             ->whereNotIn('statut', ['cloture', 'rejete'])
             ->whereIn('priorite', ['critique', 'haute'])
             ->where(function ($sub) use ($ligne) {
@@ -357,12 +358,15 @@ class AbonnePublicController extends Controller
             return response()->json(['message' => "Déjà escaladé vers GFO ({$sav->ticket_gfo_ref})."], 422);
         }
 
-        $pbo = !empty($sav->pbo_code) ? FtthEquipement::where('code', $sav->pbo_code)->first() : null;
-        $seq = FtthTicketMaintenance::count() + 1;
+        $gfoEid = $this->resolveGfoEntrepriseId();
+        $pbo = !empty($sav->pbo_code)
+            ? FtthEquipement::withoutGlobalScopes()->where('entreprise_id', $gfoEid)->where('code', $sav->pbo_code)->first()
+            : null;
+        $seq = FtthTicketMaintenance::withoutGlobalScopes()->where('entreprise_id', $gfoEid)->count() + 1;
         $refGfo = sprintf('MNT-%s-%04d', now()->format('Y'), $seq);
 
-        $ticketGfo = FtthTicketMaintenance::create([
-            'entreprise_id' => $eid,
+        $ticketGfo = FtthTicketMaintenance::withoutGlobalScopes()->create([
+            'entreprise_id' => $gfoEid,
             'ville_zone' => $sav->ville_zone ?: 'Matoto',
             'reference' => $refGfo,
             'sro_code' => $pbo?->sro_code,
@@ -389,7 +393,7 @@ class AbonnePublicController extends Controller
             'updated_at' => now(),
         ]);
 
-        Cache::forever("ftth:ver:ent:{$eid}", ((int) Cache::get("ftth:ver:ent:{$eid}", 1)) + 1);
+        Cache::forever("ftth:ver:ent:{$gfoEid}", ((int) Cache::get("ftth:ver:ent:{$gfoEid}", 1)) + 1);
 
         return response()->json([
             'message' => "Ticket escaladé vers GFO Guinée sous la référence {$ticketGfo->reference}.",
