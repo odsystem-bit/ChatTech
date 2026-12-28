@@ -191,4 +191,48 @@ class Intervention extends TenantModel
         }
         return false;
     }
+
+    protected static function booted(): void
+    {
+        static::saved(function (Intervention $i) {
+            $num = strtoupper(trim((string) ($i->client_tel ?: '')));
+            if ($num === '' || strlen($num) < 4) {
+                return;
+            }
+            // Synchroniser automatiquement la ligne abonné avec son FAT/PBO & Port dès que le raccordement est renseigné ou clôturé
+            $estClos = in_array($i->statut, ['termine', 'cloture', 'valide'], true)
+                || $i->statut_distribution === 'termine';
+            if (!$estClos && empty($i->fat_ref)) {
+                return;
+            }
+            try {
+                $pboCode = $i->fat_ref ? trim((string) $i->fat_ref) : null;
+                $cableCode = $pboCode
+                    ? \Illuminate\Support\Facades\DB::table('ftth_equipements')->where('code', $pboCode)->value('cable_code')
+                    : null;
+                $villeNom = $i->ville_id
+                    ? (\Illuminate\Support\Facades\DB::table('villes')->where('id', $i->ville_id)->value('nom') ?: 'Matoto')
+                    : 'Matoto';
+
+                \Illuminate\Support\Facades\DB::table('abonne_lignes')->updateOrInsert(
+                    ['numero_ligne' => $num],
+                    [
+                        'entreprise_id' => $i->entreprise_id,
+                        'nom_abonne' => $i->client_nom ?: 'Client Fibre',
+                        'telephone' => $i->mobile ?: $i->client_tel,
+                        'ville_zone' => $villeNom,
+                        'quartier' => $i->adresse,
+                        'pbo_code' => $pboCode,
+                        'pbo_port' => is_numeric($i->port) ? (int) $i->port : null,
+                        'cable_code' => $cableCode,
+                        'statut' => 'actif',
+                        'updated_at' => now(),
+                        'created_at' => now(),
+                    ]
+                );
+            } catch (\Throwable $e) {
+                // Ne jamais bloquer une sauvegarde terrain
+            }
+        });
+    }
 }

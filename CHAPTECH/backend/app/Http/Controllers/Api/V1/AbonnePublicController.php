@@ -88,10 +88,45 @@ class AbonnePublicController extends Controller
         ]);
 
         $num = strtoupper(trim($data['numero_ligne']));
-        $ligne = DB::table('abonne_lignes')->whereRaw('UPPER(numero_ligne) = ?', [$num])->first();
+        $ligne = DB::table('abonne_lignes')
+            ->whereRaw('UPPER(numero_ligne) = ?', [$num])
+            ->first();
+
+        // Si absent de abonne_lignes, rechercher automatiquement dans les raccordements (ct_interventions)
+        if (!$ligne) {
+            $interv = \App\Models\Intervention::withoutGlobalScopes()
+                ->with('ville')
+                ->where(function ($q) use ($num) {
+                    $q->whereRaw('UPPER(TRIM(client_tel)) = ?', [$num])
+                      ->orWhereRaw('UPPER(TRIM(mobile)) = ?', [$num]);
+                })
+                ->orderByDesc('updated_at')
+                ->first();
+
+            if ($interv) {
+                $pboCode = $interv->fat_ref ? trim($interv->fat_ref) : null;
+                $pboEquip = $pboCode ? FtthEquipement::withoutGlobalScopes()->where('code', $pboCode)->first() : null;
+                $idLigne = DB::table('abonne_lignes')->insertGetId([
+                    'entreprise_id' => $interv->entreprise_id,
+                    'numero_ligne' => $num,
+                    'nom_abonne' => $interv->client_nom ?: 'Client Fibre',
+                    'telephone' => $interv->mobile ?: $interv->client_tel,
+                    'ville_zone' => $interv->ville?->nom ?: 'Matoto',
+                    'quartier' => $interv->adresse,
+                    'pbo_code' => $pboCode,
+                    'pbo_port' => is_numeric($interv->port) ? (int) $interv->port : null,
+                    'cable_code' => $pboEquip?->cable_code,
+                    'statut' => 'actif',
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+                $ligne = DB::table('abonne_lignes')->where('id', $idLigne)->first();
+            }
+        }
+
         if (!$ligne) {
             return response()->json([
-                'message' => "Numéro de ligne « {$num} » introuvable. Vérifiez le numéro figurant sur votre contrat MOONA Fibre.",
+                'message' => "Numéro de ligne « {$num} » introuvable. Vérifiez le numéro figurant sur votre fiche de raccordement ChapTech.",
             ], 404);
         }
 
@@ -103,8 +138,8 @@ class AbonnePublicController extends Controller
             ->get(['reference', 'symptome', 'statut', 'created_at', 'resolu_at']);
 
         $labels = [
-            'ouvert' => 'Signalement reçu par le support MOONA',
-            'equipe_envoyee' => 'Équipe technique MOONA en cours d\'intervention',
+            'ouvert' => 'Signalement reçu par le support ChapTech',
+            'equipe_envoyee' => 'Équipe technique en cours d\'intervention',
             'escalade_gfo' => 'Intervention réseau en cours sur votre secteur',
             'resolu' => 'Connexion rétablie et dossier clôturé',
         ];
@@ -185,7 +220,7 @@ class AbonnePublicController extends Controller
 
         return response()->json([
             'reference' => $ref,
-            'message' => "Votre demande {$ref} a bien été transmise au support technique MOONA Fibre.",
+            'message' => "Votre demande {$ref} a bien été transmise au support technique.",
         ], 201);
     }
 
@@ -211,14 +246,14 @@ class AbonnePublicController extends Controller
         $prenom = explode(' ', trim($ligne->nom_abonne))[0] ?: 'Client';
         $apiKey = (string) (config('services.openai.key') ?: env('OPENAI_API_KEY') ?: '');
 
-        $systemPrompt = "Tu es l'assistant client officiel de MOONA Fibre (opérateur fibre optique en Guinée). "
+        $systemPrompt = "Tu es l'assistant client officiel de ChapTech Assistance Fibre (en Guinée). "
             . "Tu parles à {$prenom} (ligne {$ligne->numero_ligne}, secteur {$ligne->ville_zone}). "
             . "État réel vérifié automatiquement pour sa ligne : {$etat['message']} "
             . "RÈGLES ABSOLUES DE CONFIDENTIALITÉ : "
-            . "1. Ne mentionne JAMAIS le nom 'GFO', ni 'ChapTech', ni aucun code technique (PBO, SPC, SRO, câble, OLT). "
-            . "2. Parle toujours au nom de MOONA Fibre, en français clair, humain, courtois et concis (3 à 5 phrases max). "
+            . "1. Ne mentionne JAMAIS le nom 'GFO', ni aucun code technique interne (PBO, FAT, SPC, SRO, câble, OLT). "
+            . "2. Parle toujours au nom de l'assistance ChapTech, en français clair, humain, courtois et concis (3 à 5 phrases max). "
             . "3. Si une panne secteur est déjà active, rassure le client : inutile de toucher sa box ni de créer un ticket, les équipes travaillent déjà dessus. "
-            . "4. Si le réseau secteur est normal et que le client a un voyant LOS rouge ou pas d'Internet : guide-le en 2-3 étapes simples (vérifier câble fibre non plié, alimentation, redémarrer la box 30s) et invite-le à cliquer sur le bouton « Signaler une panne à MOONA » si le souci persiste afin qu'une équipe MOONA intervienne.";
+            . "4. Si le réseau secteur est normal et que le client a un voyant LOS rouge ou pas d'Internet : guide-le en 2-3 étapes simples (vérifier câble fibre non plié, alimentation, redémarrer la box 30s) et invite-le à cliquer sur le bouton « Signaler une panne » si le souci persiste afin qu'une équipe intervienne.";
 
         $messages = [['role' => 'system', 'content' => $systemPrompt]];
         foreach ((array) ($data['historique'] ?? []) as $h) {

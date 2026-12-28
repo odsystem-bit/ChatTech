@@ -301,6 +301,7 @@ export default function SavAbonne() {
                   <th className="px-3 py-2">N° Ligne</th>
                   <th className="px-3 py-2">Client</th>
                   <th className="px-3 py-2">Secteur</th>
+                  <th className="px-3 py-2">FAT / PBO &amp; Port</th>
                   <th className="px-3 py-2">Téléphone</th>
                 </tr>
               </thead>
@@ -310,6 +311,7 @@ export default function SavAbonne() {
                     <td className="px-3 py-2 font-extrabold text-[#0284C7]">{l.numero_ligne}</td>
                     <td className="px-3 py-2 font-semibold">{l.nom_abonne}</td>
                     <td className="px-3 py-2 text-slate-600">{l.quartier ? `${l.quartier} (${l.ville_zone})` : l.ville_zone}</td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-slate-700">{l.pbo_code || '-'}{l.pbo_port ? ` #${l.pbo_port}` : ''}</td>
                     <td className="px-3 py-2 text-slate-500">{l.telephone || '-'}</td>
                   </tr>
                 ))}

@@ -30,7 +30,7 @@ export default function PortailAbonne() {
 
   useEffect(() => {
     const prev = document.title;
-    document.title = 'MOONA Fibre — Assistance Client';
+    document.title = 'ChapTech — Espace Assistance Abonné';
     return () => { document.title = prev; };
   }, []);
 
@@ -155,16 +155,18 @@ export default function PortailAbonne() {
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100 text-slate-900 flex flex-col">
-      {/* En-tête MOONA Fibre */}
+      {/* En-tête ChapTech */}
       <header className="bg-[#142D4E] text-white px-4 py-3.5 shadow-sm">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0284C7] to-sky-400 flex items-center justify-center font-black text-lg shadow-sm">
-              M
-            </div>
+            <img
+              src="/images/logo_chaptech.png"
+              alt="ChapTech"
+              className="w-10 h-10 rounded-xl object-contain bg-white p-1 shadow-sm"
+            />
             <div>
-              <h1 className="text-base sm:text-lg font-extrabold tracking-tight leading-tight">MOONA Fibre</h1>
-              <p className="text-[11px] text-sky-200">Espace Assistance Client 24h/24</p>
+              <h1 className="text-base sm:text-lg font-extrabold tracking-tight leading-tight">ChapTech</h1>
+              <p className="text-[11px] text-sky-200">Espace Assistance Abonné 24h/24</p>
             </div>
           </div>
           {profil && (
@@ -184,19 +186,21 @@ export default function PortailAbonne() {
           /* ÉTAPE 1 : Identification par Numéro de Ligne */
           <div className="max-w-md mx-auto mt-6 sm:mt-10 bg-white rounded-3xl border border-slate-200/80 shadow-lg shadow-slate-200/50 p-6 sm:p-8 space-y-6">
             <div className="text-center space-y-2">
-              <div className="w-14 h-14 mx-auto rounded-2xl bg-sky-50 border border-sky-100 text-[#0284C7] flex items-center justify-center font-black text-2xl">
-                M
-              </div>
+              <img
+                src="/images/logo_chaptech.png"
+                alt="ChapTech"
+                className="w-14 h-14 mx-auto rounded-2xl object-contain bg-sky-50 border border-sky-100 p-1.5"
+              />
               <h2 className="text-xl font-extrabold text-[#142D4E]">Assistance Ligne Fibre</h2>
               <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-                Saisissez votre numéro de ligne MOONA Fibre pour vérifier l&apos;état de votre connexion, discuter avec notre assistant ou signaler une panne.
+                Saisissez votre numéro de ligne pour vérifier l&apos;état de votre connexion, discuter avec l&apos;assistant ChapTech ou signaler une panne.
               </p>
             </div>
 
             <form onSubmit={identifierLigne} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Numéro de ligne MOONA
+                  Numéro de ligne
                 </label>
                 <input
                   type="text"
@@ -274,7 +278,7 @@ export default function PortailAbonne() {
                       IA
                     </div>
                     <div>
-                      <h2 className="text-sm font-extrabold">Assistant MOONA Fibre</h2>
+                      <h2 className="text-sm font-extrabold">Assistant ChapTech Fibre</h2>
                       <p className="text-[11px] text-sky-200">Diagnostic instantané de votre connexion</p>
                     </div>
                   </div>
@@ -354,7 +358,7 @@ export default function PortailAbonne() {
               <div className="lg:col-span-5 space-y-5">
                 <section className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3.5">
                   <div>
-                    <h2 className="text-sm font-extrabold text-[#142D4E]">Signaler une panne à MOONA</h2>
+                    <h2 className="text-sm font-extrabold text-[#142D4E]">Signaler une panne</h2>
                     <p className="text-[11px] text-slate-500 mt-0.5">
                       Ouvrez une demande auprès de notre équipe technique si votre connexion reste coupée.
                     </p>
@@ -413,7 +417,7 @@ export default function PortailAbonne() {
                       disabled={envoiPanne}
                       className="w-full py-2.5 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs sm:text-sm font-bold shadow-xs transition cursor-pointer disabled:opacity-60"
                     >
-                      {envoiPanne ? 'Envoi en cours...' : 'Signaler une panne à MOONA'}
+                      {envoiPanne ? 'Envoi en cours...' : 'Signaler une panne'}
                     </button>
                   </form>
                 </section>
@@ -449,7 +453,7 @@ export default function PortailAbonne() {
       </main>
 
       <footer className="py-4 text-center text-[11px] text-slate-400">
-        MOONA Fibre | Service Client et Assistance Technique
+        ChapTech | Espace Assistance Abonné Fibre Optique
       </footer>
     </div>
   );
