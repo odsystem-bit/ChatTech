@@ -23,6 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'abonnement' => \App\Http\Middleware\AbonnementMiddleware::class,
             'role' => \App\Http\Middleware\RoleMiddleware::class,
             'epi' => \App\Http\Middleware\ExigeEpiMiddleware::class,
+            'module' => \App\Http\Middleware\RequireModule::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

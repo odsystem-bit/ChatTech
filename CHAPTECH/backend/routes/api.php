@@ -209,7 +209,7 @@ Route::prefix('v1')->group(function () {
         });
 
         // Module Ressources Humaines (RH + Admin + Super Admin)
-        Route::prefix('rh')->middleware('role:super_admin,admin,rh')->group(function () {
+        Route::prefix('rh')->middleware(['role:super_admin,admin,rh', 'module:rh'])->group(function () {
             Route::get('dashboard', [\App\Http\Controllers\Api\V1\RhController::class, 'dashboard']);
             Route::post('dossiers', [\App\Http\Controllers\Api\V1\RhController::class, 'upsertDossier']);
             Route::post('dossiers/{compteId}/document', [\App\Http\Controllers\Api\V1\RhController::class, 'uploadDocument']);
@@ -220,7 +220,7 @@ Route::prefix('v1')->group(function () {
         });
 
         // Module Comptabilité & Finance (Comptable + Admin + Super Admin)
-        Route::prefix('compta')->middleware('role:super_admin,admin,comptable')->group(function () {
+        Route::prefix('compta')->middleware(['role:super_admin,admin,comptable', 'module:comptabilite'])->group(function () {
             Route::get('dashboard', [\App\Http\Controllers\Api\V1\ComptaController::class, 'dashboard']);
             Route::post('projets', [\App\Http\Controllers\Api\V1\ComptaController::class, 'storeProjet']);
             Route::patch('projets/{id}', [\App\Http\Controllers\Api\V1\ComptaController::class, 'updateProjet']);
@@ -230,8 +230,16 @@ Route::prefix('v1')->group(function () {
             Route::patch('obligations/{id}', [\App\Http\Controllers\Api\V1\ComptaController::class, 'updateObligation']);
         });
 
-        // Module Maintenance Réseau FTTH (GFO / Prestataire / Logistique / MOONA / Admin / Terrain)
-        Route::prefix('ftth')->middleware('role:super_admin,admin,gfo,prestataire,logistique,moona,coordonnateur,superviseur,chef,technicien')->group(function () {
+        // SAV Abonnés (MOONA / FAI Raccordement) — accessible dès que raccordement OU reseau_ftth est actif
+        Route::prefix('ftth')->middleware(['role:super_admin,admin,gfo,moona,coordonnateur,superviseur', 'module:raccordement,reseau_ftth'])->group(function () {
+            Route::get('moona-sav', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'listeSavMoona']);
+            Route::post('moona-sav/lignes', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'storeLigneAbonne']);
+            Route::patch('moona-sav/{id}', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'updateSavMoona']);
+            Route::post('moona-sav/{id}/escalader-gfo', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'escaladerVersGfo']);
+        });
+
+        // Module Maintenance Réseau FTTH (strictement verrouillé par module:reseau_ftth côté serveur)
+        Route::prefix('ftth')->middleware(['role:super_admin,admin,gfo,prestataire,logistique,coordonnateur,superviseur,chef,technicien', 'module:reseau_ftth'])->group(function () {
             Route::get('dashboard', [\App\Http\Controllers\Api\V1\FtthController::class, 'dashboard']);
             Route::get('carte', [\App\Http\Controllers\Api\V1\FtthController::class, 'carte']);
             Route::get('plan-boite/{code}', [\App\Http\Controllers\Api\V1\FtthController::class, 'planBoite']);
@@ -251,10 +259,6 @@ Route::prefix('v1')->group(function () {
             Route::post('studio/auto-routing', [\App\Http\Controllers\Api\V1\FtthController::class, 'autoGenererRouting']);
             Route::post('tickets/diagnostic-ia', [\App\Http\Controllers\Api\V1\FtthController::class, 'diagnosticPhotoIa']);
             Route::get('equipes-live', [\App\Http\Controllers\Api\V1\FtthController::class, 'equipesLive']);
-            Route::get('moona-sav', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'listeSavMoona']);
-            Route::post('moona-sav/lignes', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'storeLigneAbonne']);
-            Route::patch('moona-sav/{id}', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'updateSavMoona']);
-            Route::post('moona-sav/{id}/escalader-gfo', [\App\Http\Controllers\Api\V1\AbonnePublicController::class, 'escaladerVersGfo']);
             Route::get('stock-tampon', [\App\Http\Controllers\Api\V1\FtthController::class, 'stockTampon']);
             Route::get('export/cables-csv', [\App\Http\Controllers\Api\V1\FtthController::class, 'exportCablesCsv']);
             Route::get('export/routing-csv', [\App\Http\Controllers\Api\V1\FtthController::class, 'exportRoutingCsv']);
