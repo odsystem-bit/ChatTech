@@ -110,7 +110,6 @@ export default function ReseauFtth() {
   const [planCarte, setPlanCarte] = useState(null);
   const [chargementPlanCarte, setChargementPlanCarte] = useState(false);
   const [pointCoupurePreview, setPointCoupurePreview] = useState(null);
-  const [zoomCarte, setZoomCarte] = useState(13);
   const [filtresCouches, setFiltresCouches] = useState({
     trunk: true, dist: true, spc: true, pbo: true, saturesOnly: false, pannes: true,
   });
@@ -241,6 +240,7 @@ export default function ReseauFtth() {
   const mapRef = useRef(null);
   const tileLayerRef = useRef(null);
   const layerGroupRef = useRef(null);
+  const overlayGroupRef = useRef(null);
   const drawGroupRef = useRef(null);
   const lastFitKeyRef = useRef('');
   const dashSeqRef = useRef(0);
@@ -821,7 +821,7 @@ export default function ReseauFtth() {
     const L = window.L;
 
     if (!mapRef.current) {
-      mapRef.current = L.map(mapContainerRef.current).setView([9.58, -13.62], 13);
+      mapRef.current = L.map(mapContainerRef.current, { preferCanvas: true }).setView([9.58, -13.62], 13);
       tileLayerRef.current = L.tileLayer(
         fondSatellite
           ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
@@ -829,10 +829,8 @@ export default function ReseauFtth() {
         { maxZoom: 20, attribution: fondSatellite ? '&copy; Esri Satellite' : '&copy; OpenStreetMap' }
       ).addTo(mapRef.current);
       layerGroupRef.current = L.layerGroup().addTo(mapRef.current);
+      overlayGroupRef.current = L.layerGroup().addTo(mapRef.current);
       drawGroupRef.current = L.layerGroup().addTo(mapRef.current);
-      mapRef.current.on('zoomend', () => {
-        try { setZoomCarte(mapRef.current.getZoom()); } catch {}
-      });
 
       // Clic sur la carte en mode Studio Réseau (dessin sans QGIS)
       mapRef.current.on('click', (e) => {
@@ -879,21 +877,18 @@ export default function ReseauFtth() {
 
         const pts = c.geometrie_json ? JSON.parse(c.geometrie_json) : null;
         if (Array.isArray(pts) && pts.length > 1) {
-          const isSelected = selectionCarte?.kind === 'cable' && selectionCarte?.data?.code_cable === c.code_cable;
           const panneCable = pannesParCode.get(c.code_cable);
           const cap = Number(c.capacite) || 12;
-          const color = isSelected
-            ? '#FACC15'
-            : panneCable
-              ? '#DC2626'
-              : c.nb_joints >= (formParams.seuil_alerte_joints || 3)
-                ? '#EA580C'
-                : isTrunk
-                  ? '#1D4ED8'
-                  : cap >= 24
-                    ? '#059669'
-                    : '#0284C7';
-          const weight = isSelected ? 6.5 : panneCable ? 5 : isTrunk ? 4.5 : cap >= 24 ? 3.2 : 2.3;
+          const color = panneCable
+            ? '#DC2626'
+            : c.nb_joints >= (formParams.seuil_alerte_joints || 3)
+              ? '#EA580C'
+              : isTrunk
+                ? '#1D4ED8'
+                : cap >= 24
+                  ? '#059669'
+                  : '#0284C7';
+          const weight = panneCable ? 5 : isTrunk ? 4.5 : cap >= 24 ? 3.2 : 2.3;
           const line = L.polyline(pts, {
             color,
             weight,
@@ -913,15 +908,14 @@ export default function ReseauFtth() {
       } catch {}
     });
 
-    // 3. Poteaux
+    // 3. Poteaux (rendus en 1 seul Canvas rapide grâce à preferCanvas: true)
     (carteData.poteaux || []).forEach((pt) => {
       if (!pt.latitude || !pt.longitude) return;
-      const isSelected = selectionCarte?.kind === 'poteau' && selectionCarte?.data?.code === pt.code;
       const m = L.circleMarker([Number(pt.latitude), Number(pt.longitude)], {
-        radius: isSelected ? 8 : 4.5,
-        color: isSelected ? '#FACC15' : '#334155',
-        weight: isSelected ? 3 : 1.2,
-        fillColor: isSelected ? '#F59E0B' : '#94A3B8',
+        radius: 4.5,
+        color: '#334155',
+        weight: 1.2,
+        fillColor: '#94A3B8',
         fillOpacity: 0.9,
       }).addTo(group);
       m.bindTooltip(`Poteau ${pt.code}`);
@@ -948,19 +942,16 @@ export default function ReseauFtth() {
       const latlng = [Number(eq.latitude), Number(eq.longitude)];
       bounds.push(latlng);
       const estImpacte = impactSet.has(eq.code) || pannesParCode.has(eq.code);
-      const isSelected = selectionCarte?.data?.code === eq.code;
 
       let marker = null;
       if (isSpc) {
         const bg = estImpacte ? '#DC2626' : '#4F46E5';
-        const border = isSelected ? '3px solid #FACC15' : '2px solid #FFFFFF';
-        const sz = isSelected ? 18 : 14;
         marker = L.marker(latlng, {
           icon: L.divIcon({
             className: '',
-            iconSize: [sz, sz],
-            iconAnchor: [sz / 2, sz / 2],
-            html: `<div style="width:${sz}px;height:${sz}px;background:${bg};border:${border};transform:rotate(45deg);border-radius:3px;box-shadow:0 1px 4px rgba(0,0,0,0.35)"></div>`,
+            iconSize: [14, 14],
+            iconAnchor: [7, 7],
+            html: `<div style="width:14px;height:14px;background:${bg};border:2px solid #FFFFFF;transform:rotate(45deg);border-radius:3px;box-shadow:0 1px 4px rgba(0,0,0,0.35)"></div>`,
           }),
         }).addTo(group);
       } else {
@@ -976,25 +967,16 @@ export default function ReseauFtth() {
                 : '#10B981';
         const radius = estImpacte ? 9.5 : 6.5;
         marker = L.circleMarker(latlng, {
-          radius: isSelected ? radius + 3 : radius,
-          color: isSelected ? '#FACC15' : '#FFFFFF',
-          weight: isSelected ? 3 : 2,
+          radius,
+          color: '#FFFFFF',
+          weight: 2,
           fillColor: color,
           fillOpacity: 0.96,
         }).addTo(group);
       }
 
       const occTxt = isPbo ? ` (${pUse}/${pTot} ports)` : isSpc ? ` (${eq.capacite || 144} FO)` : '';
-      if (zoomCarte >= 16) {
-        marker.bindTooltip(`${eq.code}`, {
-          permanent: true,
-          direction: 'top',
-          offset: [0, -7],
-          className: 'px-1 py-0 text-[9.5px] font-bold bg-white/90 border border-slate-300 rounded shadow-xs text-slate-800',
-        });
-      } else {
-        marker.bindTooltip(`<b>${(eq.type || 'EQ').toUpperCase()} : ${eq.code}</b>${occTxt}`);
-      }
+      marker.bindTooltip(`<b>${(eq.type || 'EQ').toUpperCase()} : ${eq.code}</b>${occTxt}`);
       marker.on('click', () => {
         const kind = isSpc ? 'spc' : (isPbo ? 'pbo' : 'spc');
         selectionnerSurCarte({ kind, data: eq });
@@ -1065,24 +1047,6 @@ export default function ReseauFtth() {
       });
     }
 
-    // 5c. PRÉVISUALISATION EN DIRECT DU POINT DE COUPURE OTDR EN COURS DE MESURE
-    if (pointCoupurePreview?.lat && pointCoupurePreview?.lng) {
-      const p = pointCoupurePreview;
-      L.marker([p.lat, p.lng], {
-        icon: L.divIcon({
-          className: '',
-          iconSize: [34, 34],
-          iconAnchor: [17, 17],
-          html: `<div style="width:34px;height:34px;border-radius:9999px;background:#BE123C;border:3px solid #FEF08A;color:#FFFFFF;font-weight:900;font-size:14px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 9px rgba(225,29,72,0.32);">✕</div>`,
-        }),
-      })
-        .bindTooltip(
-          `<b>POINT DE COUPURE (${p.distance_m} m)</b><br/>${p.code_cable}${p.poteauProche ? `<br/>Poteau : ${p.poteauProche.code} (${p.poteauProche.dist_m} m)` : ''}`,
-          { permanent: true, direction: 'top', offset: [0, -16] }
-        )
-        .addTo(group);
-    }
-
     // 6. Calque Heatmap / Points Noirs (halos de chaleur sur joints, câbles multi-joints et tickets pannes)
     if (avecHeatmap) {
       const hotPts = [];
@@ -1126,7 +1090,50 @@ export default function ReseauFtth() {
       lastFitKeyRef.current = fitKey;
       mapRef.current.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
     }
-  }, [onglet, carteData, simulationCoupure, selectionCarte, avecHeatmap, avecEquipesLive, equipesLive, pointCoupurePreview, filtresCouches, zoomCarte]);
+  }, [onglet, carteData, simulationCoupure, avecHeatmap, avecEquipesLive, equipesLive, filtresCouches]);
+
+  // Calque ultra-léger (0.2 ms) dédié uniquement à la surbrillance de l'élément sélectionné et à la balise OTDR :
+  // évite de redessiner les 4 000 câbles/PBO/poteaux lors d'un clic ou du glissement du curseur OTDR!
+  useEffect(() => {
+    if (!overlayGroupRef.current || !window.L) return;
+    const L = window.L;
+    const ov = overlayGroupRef.current;
+    ov.clearLayers();
+
+    if (selectionCarte?.kind === 'cable' && selectionCarte.data?.geometrie_json) {
+      try {
+        const pts = JSON.parse(selectionCarte.data.geometrie_json);
+        if (Array.isArray(pts) && pts.length > 1) {
+          L.polyline(pts, { color: '#FACC15', weight: 6.5, opacity: 0.95, interactive: false }).addTo(ov);
+        }
+      } catch {}
+    } else if (selectionCarte?.data?.latitude && selectionCarte?.data?.longitude) {
+      L.circleMarker([Number(selectionCarte.data.latitude), Number(selectionCarte.data.longitude)], {
+        radius: 12,
+        color: '#FACC15',
+        weight: 3.5,
+        fillOpacity: 0,
+        interactive: false,
+      }).addTo(ov);
+    }
+
+    if (pointCoupurePreview?.lat && pointCoupurePreview?.lng) {
+      const p = pointCoupurePreview;
+      L.marker([p.lat, p.lng], {
+        icon: L.divIcon({
+          className: '',
+          iconSize: [34, 34],
+          iconAnchor: [17, 17],
+          html: `<div style="width:34px;height:34px;border-radius:9999px;background:#BE123C;border:3px solid #FEF08A;color:#FFFFFF;font-weight:900;font-size:14px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 9px rgba(225,29,72,0.32);">✕</div>`,
+        }),
+      })
+        .bindTooltip(
+          `<b>POINT DE COUPURE (${p.distance_m} m)</b><br/>${p.code_cable}${p.poteauProche ? `<br/>Poteau : ${p.poteauProche.code} (${p.poteauProche.dist_m} m)` : ''}`,
+          { permanent: true, direction: 'top', offset: [0, -16] }
+        )
+        .addTo(ov);
+    }
+  }, [selectionCarte, pointCoupurePreview, onglet]);
 
   // Prévisualisation en direct du tracé Studio (câble ou Zone ZI en cours de dessin)
   useEffect(() => {
@@ -1154,6 +1161,7 @@ export default function ReseauFtth() {
       mapRef.current = null;
       tileLayerRef.current = null;
       layerGroupRef.current = null;
+      overlayGroupRef.current = null;
       drawGroupRef.current = null;
     }
   }, [onglet]);

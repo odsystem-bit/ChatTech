@@ -152,7 +152,7 @@ export default function Layout() {
   useEffect(() => {
     if (!compte || !compte.role) return;
     let actif = true;
-    const aRaccordement = compte.modules_actifs?.raccordement !== false;
+    const aRaccordement = compte.modules_actifs?.raccordement !== false && !location.pathname.startsWith('/reseau-ftth');
     const estSupervision = aRaccordement && ['admin', 'coordonnateur', 'superviseur', 'super_admin'].includes(compte.role);
     const estLogistique = aRaccordement && ['admin', 'gestionnaire', 'super_admin'].includes(compte.role);
 

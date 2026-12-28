@@ -5,31 +5,47 @@ import Layout from './components/Layout.jsx';
 import Login from './pages/Login.jsx';
 import PortailAbonne from './pages/PortailAbonne.jsx';
 
-const Abonnements = lazy(() => import('./pages/Abonnements.jsx'));
-const Articles = lazy(() => import('./pages/Articles.jsx'));
-const Audit = lazy(() => import('./pages/Audit.jsx'));
-const Cartographie = lazy(() => import('./pages/Cartographie.jsx'));
-const Comptes = lazy(() => import('./pages/Comptes.jsx'));
-const Dispatching = lazy(() => import('./pages/Dispatching.jsx'));
-const Dossiers = lazy(() => import('./pages/Dossiers.jsx'));
-const Entreprises = lazy(() => import('./pages/Entreprises.jsx'));
-const Epi = lazy(() => import('./pages/Epi.jsx'));
-const Equipes = lazy(() => import('./pages/Equipes.jsx'));
-const Interventions = lazy(() => import('./pages/Interventions.jsx'));
-const LocalisationClient = lazy(() => import('./pages/LocalisationClient.jsx'));
-const Fats = lazy(() => import('./pages/Fats.jsx'));
-const Fiches = lazy(() => import('./pages/Fiches.jsx'));
-const Messagerie = lazy(() => import('./pages/Messagerie.jsx'));
-const PlateformeLogin = lazy(() => import('./pages/PlateformeLogin.jsx'));
-const Poteaux = lazy(() => import('./pages/Poteaux.jsx'));
-const ReseauFtth = lazy(() => import('./pages/ReseauFtth.jsx'));
-const Rh = lazy(() => import('./pages/Rh.jsx'));
-const SavAbonne = lazy(() => import('./pages/SavAbonne.jsx'));
-const Comptabilite = lazy(() => import('./pages/Comptabilite.jsx'));
-const Stock = lazy(() => import('./pages/Stock.jsx'));
-const SuperAdminDashboard = lazy(() => import('./pages/SuperAdminDashboard.jsx'));
-const Supervision = lazy(() => import('./pages/Supervision.jsx'));
-const Villes = lazy(() => import('./pages/Villes.jsx'));
+function lazyWithRetry(importer) {
+  return lazy(() =>
+    importer().catch((err) => {
+      const key = 'chaptech_chunk_reload';
+      const already = sessionStorage.getItem(key);
+      if (!already) {
+        sessionStorage.setItem(key, '1');
+        window.location.reload();
+        return new Promise(() => {});
+      }
+      sessionStorage.removeItem(key);
+      throw err;
+    })
+  );
+}
+
+const Abonnements = lazyWithRetry(() => import('./pages/Abonnements.jsx'));
+const Articles = lazyWithRetry(() => import('./pages/Articles.jsx'));
+const Audit = lazyWithRetry(() => import('./pages/Audit.jsx'));
+const Cartographie = lazyWithRetry(() => import('./pages/Cartographie.jsx'));
+const Comptes = lazyWithRetry(() => import('./pages/Comptes.jsx'));
+const Dispatching = lazyWithRetry(() => import('./pages/Dispatching.jsx'));
+const Dossiers = lazyWithRetry(() => import('./pages/Dossiers.jsx'));
+const Entreprises = lazyWithRetry(() => import('./pages/Entreprises.jsx'));
+const Epi = lazyWithRetry(() => import('./pages/Epi.jsx'));
+const Equipes = lazyWithRetry(() => import('./pages/Equipes.jsx'));
+const Interventions = lazyWithRetry(() => import('./pages/Interventions.jsx'));
+const LocalisationClient = lazyWithRetry(() => import('./pages/LocalisationClient.jsx'));
+const Fats = lazyWithRetry(() => import('./pages/Fats.jsx'));
+const Fiches = lazyWithRetry(() => import('./pages/Fiches.jsx'));
+const Messagerie = lazyWithRetry(() => import('./pages/Messagerie.jsx'));
+const PlateformeLogin = lazyWithRetry(() => import('./pages/PlateformeLogin.jsx'));
+const Poteaux = lazyWithRetry(() => import('./pages/Poteaux.jsx'));
+const ReseauFtth = lazyWithRetry(() => import('./pages/ReseauFtth.jsx'));
+const Rh = lazyWithRetry(() => import('./pages/Rh.jsx'));
+const SavAbonne = lazyWithRetry(() => import('./pages/SavAbonne.jsx'));
+const Comptabilite = lazyWithRetry(() => import('./pages/Comptabilite.jsx'));
+const Stock = lazyWithRetry(() => import('./pages/Stock.jsx'));
+const SuperAdminDashboard = lazyWithRetry(() => import('./pages/SuperAdminDashboard.jsx'));
+const Supervision = lazyWithRetry(() => import('./pages/Supervision.jsx'));
+const Villes = lazyWithRetry(() => import('./pages/Villes.jsx'));
 
 function Protege({ roles, moduleRequis, children }) {
   const { connecte, compte } = useAuth();

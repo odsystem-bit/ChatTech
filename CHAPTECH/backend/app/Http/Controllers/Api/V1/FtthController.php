@@ -229,7 +229,19 @@ class FtthController extends Controller
                         ->orWhere('cable_code', 'like', "%{$q}%");
                 }))
                 ->limit(2500)
-                ->get(['id', 'ville_zone', 'type', 'code', 'sro_code', 'trunk', 'capacite', 'ports_total', 'ports_utilises', 'cable_code', 'fibre_range', 'pole_id', 'zi_code', 'latitude', 'longitude', 'statut', 'nb_pannes', 'rot_image_path', 'attributes_json']);
+                ->get(['id', 'ville_zone', 'type', 'code', 'sro_code', 'trunk', 'capacite', 'ports_total', 'ports_utilises', 'cable_code', 'fibre_range', 'pole_id', 'zi_code', 'latitude', 'longitude', 'statut', 'nb_pannes', 'rot_image_path', 'attributes_json'])
+                ->map(function ($e) {
+                    $arr = $e->toArray();
+                    // Ne transmettre sur la carte globale que ports_etat (évite d'alourdir le JSON de 2 500 équipements)
+                    if (!empty($arr['attributes_json']) && is_array($arr['attributes_json'])) {
+                        $arr['attributes_json'] = isset($arr['attributes_json']['ports_etat'])
+                            ? ['ports_etat' => $arr['attributes_json']['ports_etat']]
+                            : null;
+                    } else {
+                        $arr['attributes_json'] = null;
+                    }
+                    return $arr;
+                });
 
             $poteaux = [];
             if ($avecPoteaux) {
@@ -282,7 +294,7 @@ class FtthController extends Controller
 
             return [
                 'cables' => $cables->values()->toArray(),
-                'equipements' => $equipements->values()->toArray(),
+                'equipements' => $equipements->values()->all(),
                 'poteaux' => is_array($poteaux) ? $poteaux : $poteaux->values()->toArray(),
                 'zis' => is_array($zis) ? $zis : $zis->values()->toArray(),
                 'joints' => $joints->values()->toArray(),
@@ -298,21 +310,41 @@ class FtthController extends Controller
         $equipement = FtthEquipement::where('code', $code)->first();
         $cable = !$equipement ? FtthCable::where('code_cable', $code)->first() : null;
 
+        $colsRouting = [
+            'id', 'cable_entrant', 'tube_entrant', 'fibre_entrant', 'action',
+            'objet_nom', 'cable_sortant', 'tube_sortant', 'fibre_sortant',
+            'pbo_destination', 'olt_name', 'olt_carte', 'olt_port', 'splitter_name', 'splitter_output',
+        ];
+
         if ($cable) {
-            $lignesObjet = FtthRoutingFibre::where(function ($q) use ($code) {
+            // Dédupliquer à 1 ligne max par brin (évite 2 500+ lignes multi-sauts sur un câble Trunk 144FO!)
+            $rawCableRows = FtthRoutingFibre::where(function ($q) use ($code) {
                 $q->where('objet_nom', $code)
                   ->orWhere('cable_entrant', $code)
                   ->orWhere('cable_sortant', $code);
             })
-                ->orderByRaw('CASE WHEN objet_nom = ? THEN 0 ELSE 1 END', [$code])
+                ->orderByRaw('CASE WHEN objet_nom = ? THEN 0 WHEN action IN ("Splice","Joint","HS") THEN 1 ELSE 2 END', [$code])
                 ->orderBy('tube_entrant')
                 ->orderBy('fibre_entrant')
-                ->get();
+                ->limit(600)
+                ->get($colsRouting);
+
+            $seenFibres = [];
+            $dedup = [];
+            foreach ($rawCableRows as $row) {
+                $fKey = (int) $row->fibre_entrant;
+                if (!isset($seenFibres[$fKey])) {
+                    $seenFibres[$fKey] = true;
+                    $dedup[] = $row;
+                }
+            }
+            $lignesObjet = collect($dedup);
         } else {
             $lignesObjet = FtthRoutingFibre::where('objet_nom', $code)
                 ->orderBy('tube_entrant')
                 ->orderBy('fibre_entrant')
-                ->get();
+                ->limit(300)
+                ->get($colsRouting);
         }
 
         $lignesPbo = $lignesObjet->isEmpty()
