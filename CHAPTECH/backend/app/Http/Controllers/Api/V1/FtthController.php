@@ -298,15 +298,18 @@ class FtthController extends Controller
         $equipement = FtthEquipement::where('code', $code)->first();
         $cable = !$equipement ? FtthCable::where('code_cable', $code)->first() : null;
 
-        $lignesObjet = FtthRoutingFibre::where('objet_nom', $code)
-            ->orderBy('tube_entrant')
-            ->orderBy('fibre_entrant')
-            ->get();
-
-        if ($lignesObjet->isEmpty() && $cable) {
+        if ($cable) {
             $lignesObjet = FtthRoutingFibre::where(function ($q) use ($code) {
-                $q->where('cable_entrant', $code)->orWhere('cable_sortant', $code);
+                $q->where('objet_nom', $code)
+                  ->orWhere('cable_entrant', $code)
+                  ->orWhere('cable_sortant', $code);
             })
+                ->orderByRaw('CASE WHEN objet_nom = ? THEN 0 ELSE 1 END', [$code])
+                ->orderBy('tube_entrant')
+                ->orderBy('fibre_entrant')
+                ->get();
+        } else {
+            $lignesObjet = FtthRoutingFibre::where('objet_nom', $code)
                 ->orderBy('tube_entrant')
                 ->orderBy('fibre_entrant')
                 ->get();
