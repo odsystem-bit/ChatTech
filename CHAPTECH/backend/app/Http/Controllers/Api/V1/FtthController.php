@@ -136,10 +136,9 @@ class FtthController extends Controller
                 ->get(['id', 'type', 'code', 'ville_zone', 'sro_code', 'nb_pannes', 'pole_id']);
 
             $pboSatures = (clone $eqQ)->whereIn('type', ['pbo', 'pbi'])
-                ->whereColumn('ports_utilises', '>=', 'ports_total')
-                ->where('ports_total', '>', 0)
-                ->limit(30)
-                ->get(['id', 'code', 'ville_zone', 'sro_code', 'cable_code', 'ports_utilises', 'ports_total', 'zi_code', 'latitude', 'longitude']);
+                ->whereRaw('ports_utilises >= GREATEST(COALESCE(NULLIF(ports_total, 0), NULLIF(capacite, 0), 8), 1)')
+                ->limit(50)
+                ->get(['id', 'code', 'ville_zone', 'sro_code', 'cable_code', 'capacite', 'ports_utilises', 'ports_total', 'zi_code', 'latitude', 'longitude']);
 
             $sros = collect()
                 ->merge((clone $cablesQ)->whereNotNull('sro_code')->distinct()->pluck('sro_code'))
@@ -552,6 +551,7 @@ class FtthController extends Controller
 
         $attrs['ports_etat'] = $portsEtat;
         $eq->attributes_json = $attrs;
+        $eq->ports_total = $portsTotal;
         $eq->ports_utilises = $nbOccupes;
         $eq->save();
 
@@ -561,6 +561,7 @@ class FtthController extends Controller
             'equipement' => $eq->fresh(),
             'ports_utilises' => $nbOccupes,
             'ports_total' => $portsTotal,
+            'sature' => $nbOccupes >= $portsTotal,
         ]);
     }
 

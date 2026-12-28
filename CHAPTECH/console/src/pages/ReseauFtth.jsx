@@ -493,7 +493,11 @@ export default function ReseauFtth() {
         client: client || null,
       });
       const labelEtat = etat === 'occupe' ? 'Occupé' : etat === 'defectueux' ? 'Marqué HS' : 'Libéré';
-      setMessage(`PBO ${eq.code} · Port ${port} -> ${labelEtat} (${res.ports_utilises}/${res.ports_total} occupés).`);
+      if (res.sature) {
+        setErreur(`ALERTE SATURATION : Le boîtier PBO ${eq.code} est désormais SATURÉ (${res.ports_utilises}/${res.ports_total} ports occupés) ! Densification recommandée.`);
+      } else {
+        setMessage(`PBO ${eq.code} · Port ${port} -> ${labelEtat} (${res.ports_utilises}/${res.ports_total} occupés).`);
+      }
       viderCacheLocal();
       if (depuisCarte) {
         const p = await api.get(`/ftth/plan-boite/${encodeURIComponent(eq.code)}`);
@@ -502,6 +506,7 @@ export default function ReseauFtth() {
       } else {
         ouvrirPlanBoite(eq.code);
       }
+      chargerTout(undefined, true);
       chargerCarte(true);
     } catch (err) {
       setErreur(err.message);
@@ -954,17 +959,28 @@ export default function ReseauFtth() {
             html: `<div style="width:14px;height:14px;background:${bg};border:2px solid #FFFFFF;transform:rotate(45deg);border-radius:3px;box-shadow:0 1px 4px rgba(0,0,0,0.35)"></div>`,
           }),
         }).addTo(group);
+      } else if (sature) {
+        // PBO SATURÉ (100 %) -> Marqueur rouge clignotant avec halo pulsant impossible à rater sur la carte !
+        marker = L.marker(latlng, {
+          icon: L.divIcon({
+            className: '',
+            iconSize: [24, 24],
+            iconAnchor: [12, 12],
+            html: `<div style="position:relative;width:24px;height:24px;display:flex;align-items:center;justify-content:center;">
+              <span class="animate-ping" style="position:absolute;inset:0;border-radius:9999px;background:rgba(220,38,38,0.75);"></span>
+              <span style="position:relative;width:15px;height:15px;border-radius:9999px;background:#DC2626;border:2.5px solid #FEF08A;box-shadow:0 0 8px rgba(220,38,38,0.85);"></span>
+            </div>`,
+          }),
+        }).addTo(group);
       } else {
         const ratio = isPbo && pTot > 0 ? pUse / pTot : 0;
         const color = estImpacte
           ? '#EF4444'
-          : sature
-            ? '#DC2626'
-            : ratio >= 0.75
-              ? '#F59E0B'
-              : eq.type === 'point_difficulte'
-                ? '#D97706'
-                : '#10B981';
+          : ratio >= 0.75
+            ? '#F59E0B'
+            : eq.type === 'point_difficulte'
+              ? '#D97706'
+              : '#10B981';
         const radius = estImpacte ? 9.5 : 6.5;
         marker = L.circleMarker(latlng, {
           radius,
@@ -975,7 +991,7 @@ export default function ReseauFtth() {
         }).addTo(group);
       }
 
-      const occTxt = isPbo ? ` (${pUse}/${pTot} ports)` : isSpc ? ` (${eq.capacite || 144} FO)` : '';
+      const occTxt = isPbo ? ` (${pUse}/${pTot} ports${sature ? ' · SATURÉ !' : ''})` : isSpc ? ` (${eq.capacite || 144} FO)` : '';
       marker.bindTooltip(`<b>${(eq.type || 'EQ').toUpperCase()} : ${eq.code}</b>${occTxt}`);
       marker.on('click', () => {
         const kind = isSpc ? 'spc' : (isPbo ? 'pbo' : 'spc');
@@ -1725,6 +1741,37 @@ export default function ReseauFtth() {
                 className="px-3 py-1.5 rounded-lg bg-white text-rose-900 text-xs font-bold"
               >
                 Fermer simulation
+              </button>
+            </div>
+          )}
+
+          {/* Bandeau d'alerte clignotant si au moins 1 PBO est saturé à 100 % */}
+          {(alertes.pbo_satures || []).length > 0 && (
+            <div className="bg-rose-600 text-white px-3.5 py-2 rounded-xl shadow-sm flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+              <div className="flex items-center gap-2 font-extrabold">
+                <span className="relative flex h-3 w-3">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-yellow-300 opacity-85" />
+                  <span className="relative inline-flex rounded-full h-3 w-3 bg-yellow-300" />
+                </span>
+                <span>
+                  ALERTE SATURATION : {alertes.pbo_satures.length} PBO saturé(s) à 100 % (
+                  {alertes.pbo_satures.slice(0, 3).map((p) => p.code).join(', ')}
+                  {alertes.pbo_satures.length > 3 ? '...' : ''})
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const premier = alertes.pbo_satures[0];
+                  setFiltresCouches((f) => ({ ...f, pbo: true, saturesOnly: true }));
+                  if (premier?.latitude && premier?.longitude && mapRef.current) {
+                    mapRef.current.setView([Number(premier.latitude), Number(premier.longitude)], 17);
+                  }
+                  if (premier) selectionnerSurCarte({ kind: 'pbo', data: premier });
+                }}
+                className="px-3 py-1 rounded-lg bg-white text-rose-700 font-extrabold hover:bg-rose-50 cursor-pointer"
+              >
+                Localiser les PBO saturés -&gt;
               </button>
             </div>
           )}
