@@ -109,6 +109,11 @@ export default function ReseauFtth() {
   const [selectionCarte, setSelectionCarte] = useState(null);
   const [planCarte, setPlanCarte] = useState(null);
   const [chargementPlanCarte, setChargementPlanCarte] = useState(false);
+  const [pointCoupurePreview, setPointCoupurePreview] = useState(null);
+  const [zoomCarte, setZoomCarte] = useState(13);
+  const [filtresCouches, setFiltresCouches] = useState({
+    trunk: true, dist: true, spc: true, pbo: true, saturesOnly: false, pannes: true,
+  });
 
   // Plan de boîte détaillé
   const [codeBoite, setCodeBoite] = useState('CKYMTT01-SPC144-01');
@@ -123,8 +128,9 @@ export default function ReseauFtth() {
   // Modals / formulaires
   const [modalTicket, setModalTicket] = useState(false);
   const [formTicket, setFormTicket] = useState({
-    sro_code: '', element_type: 'cable', element_code: '', tube_assigne: '', fibre_assignee: '',
+    sro_code: '', element_type: 'cable', element_code: '', tube_assigne: '', fibre_assignee: '', port_assigne: '',
     priorite: 'haute', cause: 'cable_coupe', titre: '', description: '', latitude: '', longitude: '',
+    distance_otdr_m: '', poteau_proche_code: '',
     prestataire_compte_id: '', mode_materiel: 'stock_tampon',
   });
 
@@ -424,6 +430,9 @@ export default function ReseauFtth() {
 
   async function selectionnerSurCarte(sel) {
     setSelectionCarte(sel);
+    if (!sel || sel.kind !== 'cable') {
+      setPointCoupurePreview(null);
+    }
     setTimeout(() => {
       try { mapRef.current?.invalidateSize(); } catch {}
     }, 80);
@@ -431,21 +440,117 @@ export default function ReseauFtth() {
       setPlanCarte(null);
       return;
     }
-    if (sel.kind === 'spc' || sel.kind === 'pbo' || sel.kind === 'joint') {
-      const code = sel.data?.code || sel.data?.code_joint;
+    if (sel.kind === 'spc' || sel.kind === 'pbo' || sel.kind === 'joint' || sel.kind === 'cable') {
+      const code = sel.data?.code || sel.data?.code_joint || sel.data?.code_cable;
       if (!code) return;
       setChargementPlanCarte(true);
       try {
         const res = await api.get(`/ftth/plan-boite/${encodeURIComponent(code)}`);
         setPlanCarte(res);
       } catch {
-        setPlanCarte({ code, equipement: sel.data, routing: [] });
+        setPlanCarte({ code, equipement: sel.data, routing: [], tickets: [] });
       } finally {
         setChargementPlanCarte(false);
       }
     } else {
       setPlanCarte(null);
     }
+  }
+
+  async function occuperBrinDirect(objetCode, sroCode, cableRef, brin, etat, destination, depuisCarte = true) {
+    setErreur(null);
+    try {
+      const res = await api.post('/ftth/occuper-brin', {
+        objet_nom: objetCode,
+        cable_code: cableRef || objetCode,
+        sro_code: sroCode || sroFiltre || null,
+        ville_zone: villeFiltre || null,
+        tube: brin.tube,
+        fibre: brin.num,
+        etat,
+        destination: destination || null,
+      });
+      const labelEtat = etat === 'occupe' ? 'Occupé' : etat === 'hs' ? 'Marqué HS' : 'Libéré';
+      setMessage(`Brin F${brin.num} (Tube ${brin.tube}) sur ${objetCode} -> ${labelEtat}.`);
+      viderCacheLocal();
+      if (depuisCarte) {
+        setPlanCarte(res);
+      } else {
+        setPlanBoite(res);
+      }
+      chargerCarte(true);
+    } catch (err) {
+      setErreur(err.message);
+    }
+  }
+
+  async function majPortIndividuelDirect(eq, port, etat, client, depuisCarte = true) {
+    setErreur(null);
+    try {
+      const res = await api.post(`/ftth/equipements/${eq.id}/port`, {
+        port,
+        etat,
+        client: client || null,
+      });
+      const labelEtat = etat === 'occupe' ? 'Occupé' : etat === 'defectueux' ? 'Marqué HS' : 'Libéré';
+      setMessage(`PBO ${eq.code} · Port ${port} -> ${labelEtat} (${res.ports_utilises}/${res.ports_total} occupés).`);
+      viderCacheLocal();
+      if (depuisCarte) {
+        const p = await api.get(`/ftth/plan-boite/${encodeURIComponent(eq.code)}`);
+        setPlanCarte(p);
+        setSelectionCarte((prev) => (prev ? { ...prev, data: res.equipement || prev.data } : prev));
+      } else {
+        ouvrirPlanBoite(eq.code);
+      }
+      chargerCarte(true);
+    } catch (err) {
+      setErreur(err.message);
+    }
+  }
+
+  async function validerTicketBrinDirect(ticket, objetCode, depuisCarte = true) {
+    setErreur(null);
+    try {
+      await api.patch(`/ftth/tickets/${ticket.id}`, {
+        statut: 'cloture',
+        brin_valide_gfo: true,
+      });
+      setMessage(`Travaux ${ticket.reference} validés : le brin / port est désormais officiellement Occupé.`);
+      viderCacheLocal();
+      if (objetCode) {
+        const p = await api.get(`/ftth/plan-boite/${encodeURIComponent(objetCode)}`);
+        if (depuisCarte) setPlanCarte(p);
+        else setPlanBoite(p);
+      }
+      chargerTout(undefined, true);
+      chargerCarte(true);
+    } catch (err) {
+      setErreur(err.message);
+    }
+  }
+
+  function distanceClicSurCable(pts, latlng) {
+    if (!Array.isArray(pts) || pts.length < 2 || !latlng) return 0;
+    let bestDist = Infinity;
+    let bestAlong = 0;
+    let acc = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1];
+      const b = pts[i];
+      const segLen = calcLongueurMetres([a, b]);
+      const dx = b[1] - a[1];
+      const dy = b[0] - a[0];
+      const denom = dx * dx + dy * dy;
+      const t = denom > 0 ? Math.max(0, Math.min(1, ((latlng.lng - a[1]) * dx + (latlng.lat - a[0]) * dy) / denom)) : 0;
+      const proj = [a[0] + dy * t, a[1] + dx * t];
+      const d = calcLongueurMetres([proj, [latlng.lat, latlng.lng]]);
+      if (d < bestDist) {
+        bestDist = d;
+        bestAlong = acc + segLen * t;
+      }
+      acc += segLen;
+    }
+    return Math.round(bestAlong);
   }
 
   async function affecterBrinJoint(objetCode, sroCode, brin, depuisCarte = true) {
@@ -478,13 +583,14 @@ export default function ReseauFtth() {
     try {
       await api.patch(`/ftth/equipements/${eq.id}`, { ports_utilises: nbPorts });
       setMessage(`PBO ${eq.code} mis à jour : ${nbPorts}/${eq.ports_total || 8} ports occupés.`);
+      viderCacheLocal();
       if (depuisCarte) {
         const res = await api.get(`/ftth/plan-boite/${encodeURIComponent(eq.code)}`);
         setPlanCarte(res);
       } else {
         ouvrirPlanBoite(eq.code);
       }
-      chargerCarte();
+      chargerCarte(true);
     } catch (err) {
       setErreur(err.message);
     }
@@ -495,22 +601,36 @@ export default function ReseauFtth() {
     const codeElem = item?.code || item?.code_cable || item?.code_joint || '';
     const tNum = brinOption?.tube ? String(brinOption.tube) : '';
     const fNum = brinOption?.num ? String(brinOption.num) : '';
+    const pNum = item?.port_assigne ? String(item.port_assigne) : '';
+    const otdrM = item?.distance_otdr_m !== undefined ? String(item.distance_otdr_m) : '';
+    const potCode = item?.poteau_proche_code || '';
+    const causeInit = item?.cause_forcee || (brinOption ? 'defaut_soudure' : typeClean === 'pbo' && pNum ? 'densification' : 'cable_coupe');
+
     setFormTicket((prev) => ({
       ...prev,
       element_type: ['cable', 'spc', 'pbo', 'poteau'].includes(typeClean) ? typeClean : 'autre',
       element_code: codeElem,
       tube_assigne: tNum,
       fibre_assignee: fNum,
+      port_assigne: pNum,
+      distance_otdr_m: otdrM,
+      poteau_proche_code: potCode,
       sro_code: item?.sro_code || sroFiltre || '',
       latitude: item?.latitude ? String(item.latitude) : '',
       longitude: item?.longitude ? String(item.longitude) : '',
-      cause: brinOption ? 'defaut_soudure' : prev.cause,
-      titre: brinOption
-        ? `Soudure Tube ${tNum} / Brin F${fNum} sur ${codeElem}`
-        : `Intervention ${typeClean.toUpperCase()} ${codeElem}`,
-      description: brinOption
-        ? `Consigne GFO : utiliser le Tube ${tNum} / Brin F${fNum} sur ${codeElem} (destination : ${brinOption.cible || 'à raccorder'}).`
-        : prev.description,
+      cause: causeInit,
+      titre: otdrM
+        ? `Coupure à ${otdrM} m sur ${codeElem}${potCode ? ` (Poteau ${potCode})` : ''}`
+        : brinOption
+          ? `Soudure Tube ${tNum} / Brin F${fNum} sur ${codeElem}`
+          : pNum
+            ? `Raccordement / Densification Port ${pNum} sur ${codeElem}`
+            : `Intervention ${typeClean.toUpperCase()} ${codeElem}`,
+      description: otdrM
+        ? `Point exact localisé à ${otdrM} m du départ du câble ${codeElem}${potCode ? ` · Poteau repère le plus proche : ${potCode}` : ''}. Coordonnées GPS : ${item?.latitude}, ${item?.longitude}.`
+        : brinOption
+          ? `Consigne GFO : utiliser le Tube ${tNum} / Brin F${fNum} sur ${codeElem} (destination : ${brinOption.cible || 'à raccorder'}).`
+          : prev.description,
     }));
     setModalTicket(true);
   }
@@ -710,6 +830,9 @@ export default function ReseauFtth() {
       ).addTo(mapRef.current);
       layerGroupRef.current = L.layerGroup().addTo(mapRef.current);
       drawGroupRef.current = L.layerGroup().addTo(mapRef.current);
+      mapRef.current.on('zoomend', () => {
+        try { setZoomCarte(mapRef.current.getZoom()); } catch {}
+      });
 
       // Clic sur la carte en mode Studio Réseau (dessin sans QGIS)
       mapRef.current.on('click', (e) => {
@@ -741,96 +864,224 @@ export default function ReseauFtth() {
       } catch {}
     });
 
-    // 2. Câbles (clic direct -> ouvre le schéma de coupe et détails du câble)
+    // Index des pannes actives par code élément pour coloration rouge immédiate des câbles/boîtiers touchés
+    const pannesParCode = new Map();
+    (carteData.tickets_actifs || []).forEach((tk) => {
+      if (tk.element_code) pannesParCode.set(tk.element_code, tk);
+    });
+
+    // 2. Câbles (hiérarchie visuelle type QGIS : 144FO Trunk épais bleu roi, 48/24FO émeraude, 12FO bleu ciel, câble coupé/brûlé en rouge pointillé!)
     (carteData.cables || []).forEach((c) => {
       try {
+        const isTrunk = (c.fonction || '').toUpperCase() === 'TRUNK' || Number(c.capacite) >= 96;
+        if (isTrunk && !filtresCouches.trunk) return;
+        if (!isTrunk && !filtresCouches.dist) return;
+
         const pts = c.geometrie_json ? JSON.parse(c.geometrie_json) : null;
         if (Array.isArray(pts) && pts.length > 1) {
-          const isTrunk = (c.fonction || '').toUpperCase() === 'TRUNK';
           const isSelected = selectionCarte?.kind === 'cable' && selectionCarte?.data?.code_cable === c.code_cable;
+          const panneCable = pannesParCode.get(c.code_cable);
+          const cap = Number(c.capacite) || 12;
           const color = isSelected
             ? '#FACC15'
-            : (c.nb_joints >= (formParams.seuil_alerte_joints || 3) ? '#DC2626' : (isTrunk ? '#0284C7' : '#10B981'));
+            : panneCable
+              ? '#DC2626'
+              : c.nb_joints >= (formParams.seuil_alerte_joints || 3)
+                ? '#EA580C'
+                : isTrunk
+                  ? '#1D4ED8'
+                  : cap >= 24
+                    ? '#059669'
+                    : '#0284C7';
+          const weight = isSelected ? 6.5 : panneCable ? 5 : isTrunk ? 4.5 : cap >= 24 ? 3.2 : 2.3;
           const line = L.polyline(pts, {
             color,
-            weight: isSelected ? 6 : (isTrunk ? 4 : 2.5),
-            opacity: 0.95,
+            weight,
+            opacity: 0.96,
+            dashArray: panneCable ? '9, 6' : undefined,
           }).addTo(group);
-          line.bindTooltip(`${c.code_cable} (${c.capacite}FO)`, { sticky: true });
-          line.on('click', () => selectionnerSurCarte({ kind: 'cable', data: c }));
+          line.bindTooltip(
+            `<b>${c.code_cable}</b> · ${cap} FO (${c.longueur_m || 0} m)${panneCable ? `<br/><span style="color:#DC2626;font-weight:800">PANNE EN COURS : ${panneCable.reference}</span>` : ''}`,
+            { sticky: true }
+          );
+          line.on('click', (ev) => {
+            const clickDist = distanceClicSurCable(pts, ev?.latlng);
+            selectionnerSurCarte({ kind: 'cable', data: c, clickDistanceM: clickDist });
+          });
           pts.forEach((p) => { if (Array.isArray(p) && p.length === 2) bounds.push(p); });
         }
       } catch {}
     });
 
-    // 3. Poteaux (dessinés sous les boîtiers pour garder SPC/PBO prioritaires, clic direct -> élévation technique du poteau)
+    // 3. Poteaux
     (carteData.poteaux || []).forEach((pt) => {
       if (!pt.latitude || !pt.longitude) return;
       const isSelected = selectionCarte?.kind === 'poteau' && selectionCarte?.data?.code === pt.code;
       const m = L.circleMarker([Number(pt.latitude), Number(pt.longitude)], {
-        radius: isSelected ? 8 : 5,
-        color: isSelected ? '#FACC15' : '#1E293B',
-        weight: isSelected ? 3 : 1.3,
-        fillColor: isSelected ? '#F59E0B' : '#64748B',
-        fillOpacity: 0.92,
+        radius: isSelected ? 8 : 4.5,
+        color: isSelected ? '#FACC15' : '#334155',
+        weight: isSelected ? 3 : 1.2,
+        fillColor: isSelected ? '#F59E0B' : '#94A3B8',
+        fillOpacity: 0.9,
       }).addTo(group);
       m.bindTooltip(`Poteau ${pt.code}`);
       m.on('click', () => selectionnerSurCarte({ kind: 'poteau', data: pt }));
     });
 
-    // 4. Equipements (SPC, PBO, PBI, Points difficulté -> clic direct ouvre le boîtier interactif)
+    // 4. Equipements (formes distinctes style QGIS : SPC = Losange Violet, PBO = Cercle Vert/Orange/Rouge selon remplissage!)
     const impactSet = new Set([
       ...(simulationCoupure?.spc_impactes || []),
       ...(simulationCoupure?.pbo_impactes || []),
     ]);
     (carteData.equipements || []).forEach((eq) => {
       if (!eq.latitude || !eq.longitude) return;
+      const isSpc = eq.type === 'spc';
+      const isPbo = eq.type === 'pbo' || eq.type === 'pbi';
+      const pTot = Number(eq.ports_total || eq.capacite) || 8;
+      const pUse = Number(eq.ports_utilises) || 0;
+      const sature = isPbo && pTot > 0 && pUse >= pTot;
+
+      if (isSpc && !filtresCouches.spc) return;
+      if (isPbo && !filtresCouches.pbo) return;
+      if (filtresCouches.saturesOnly && !sature) return;
+
       const latlng = [Number(eq.latitude), Number(eq.longitude)];
       bounds.push(latlng);
-      const estImpacte = impactSet.has(eq.code);
+      const estImpacte = impactSet.has(eq.code) || pannesParCode.has(eq.code);
       const isSelected = selectionCarte?.data?.code === eq.code;
-      let color = '#10B981';
-      let radius = 6.5;
-      if (estImpacte) {
-        color = '#EF4444';
-        radius = 10;
-      } else if (eq.type === 'spc') {
-        color = '#4F46E5';
-        radius = 8.5;
-      } else if (eq.type === 'pbo' || eq.type === 'pbi') {
-        const sature = eq.ports_total > 0 && eq.ports_utilises >= eq.ports_total;
-        color = sature ? '#DC2626' : '#0EA5E9';
-        radius = 6.5;
-      } else if (eq.type === 'point_difficulte') {
-        color = '#F59E0B';
-        radius = 7;
+
+      let marker = null;
+      if (isSpc) {
+        const bg = estImpacte ? '#DC2626' : '#4F46E5';
+        const border = isSelected ? '3px solid #FACC15' : '2px solid #FFFFFF';
+        const sz = isSelected ? 18 : 14;
+        marker = L.marker(latlng, {
+          icon: L.divIcon({
+            className: '',
+            iconSize: [sz, sz],
+            iconAnchor: [sz / 2, sz / 2],
+            html: `<div style="width:${sz}px;height:${sz}px;background:${bg};border:${border};transform:rotate(45deg);border-radius:3px;box-shadow:0 1px 4px rgba(0,0,0,0.35)"></div>`,
+          }),
+        }).addTo(group);
+      } else {
+        const ratio = isPbo && pTot > 0 ? pUse / pTot : 0;
+        const color = estImpacte
+          ? '#EF4444'
+          : sature
+            ? '#DC2626'
+            : ratio >= 0.75
+              ? '#F59E0B'
+              : eq.type === 'point_difficulte'
+                ? '#D97706'
+                : '#10B981';
+        const radius = estImpacte ? 9.5 : 6.5;
+        marker = L.circleMarker(latlng, {
+          radius: isSelected ? radius + 3 : radius,
+          color: isSelected ? '#FACC15' : '#FFFFFF',
+          weight: isSelected ? 3 : 2,
+          fillColor: color,
+          fillOpacity: 0.96,
+        }).addTo(group);
       }
 
-      const marker = L.circleMarker(latlng, {
-        radius: isSelected ? radius + 3 : radius,
-        color: isSelected ? '#FACC15' : '#FFFFFF',
-        weight: isSelected ? 3 : 2,
-        fillColor: color,
-        fillOpacity: 0.95,
-      }).addTo(group);
-
-      marker.bindTooltip(`${(eq.type || 'EQ').toUpperCase()} : ${eq.code}`);
+      const occTxt = isPbo ? ` (${pUse}/${pTot} ports)` : isSpc ? ` (${eq.capacite || 144} FO)` : '';
+      if (zoomCarte >= 16) {
+        marker.bindTooltip(`${eq.code}`, {
+          permanent: true,
+          direction: 'top',
+          offset: [0, -7],
+          className: 'px-1 py-0 text-[9.5px] font-bold bg-white/90 border border-slate-300 rounded shadow-xs text-slate-800',
+        });
+      } else {
+        marker.bindTooltip(`<b>${(eq.type || 'EQ').toUpperCase()} : ${eq.code}</b>${occTxt}`);
+      }
       marker.on('click', () => {
-        const kind = eq.type === 'spc' ? 'spc' : (eq.type === 'pbo' || eq.type === 'pbi' ? 'pbo' : 'spc');
+        const kind = isSpc ? 'spc' : (isPbo ? 'pbo' : 'spc');
         selectionnerSurCarte({ kind, data: eq });
       });
     });
 
-    // 5. Joints de réparation (clic direct -> ouvre le joint)
+    // 5. Joints de réparation
     (carteData.joints || []).forEach((j) => {
       if (!j.latitude || !j.longitude) return;
       bounds.push([Number(j.latitude), Number(j.longitude)]);
       const m = L.circleMarker([Number(j.latitude), Number(j.longitude)], {
-        radius: 8.5, color: '#FFFFFF', weight: 2, fillColor: '#F97316', fillOpacity: 1,
+        radius: 8, color: '#FFFFFF', weight: 2, fillColor: '#F97316', fillOpacity: 1,
       }).addTo(group);
-      m.bindTooltip(`Joint ${j.code_joint}`);
+      m.bindTooltip(`Joint ${j.code_joint} (${j.code_cable || '-'})`);
       m.on('click', () => selectionnerSurCarte({ kind: 'joint', data: j }));
     });
+
+    // 5b. BALISES ROUGES DES PANNES / CÂBLES BRÛLÉS OU COUPÉS ACTIFS (montre l'endroit exact où envoyer l'équipe!)
+    if (filtresCouches.pannes) {
+      (carteData.tickets_actifs || []).forEach((tk) => {
+        let lat = tk.latitude ? Number(tk.latitude) : null;
+        let lng = tk.longitude ? Number(tk.longitude) : null;
+        if ((!lat || !lng) && tk.element_code) {
+          const eqMatch = (carteData.equipements || []).find((e) => e.code === tk.element_code);
+          if (eqMatch?.latitude && eqMatch?.longitude) {
+            lat = Number(eqMatch.latitude);
+            lng = Number(eqMatch.longitude);
+          } else {
+            const cabMatch = (carteData.cables || []).find((cb) => cb.code_cable === tk.element_code);
+            if (cabMatch?.geometrie_json) {
+              try {
+                const pts = JSON.parse(cabMatch.geometrie_json);
+                if (pts.length > 0) {
+                  const mid = pts[Math.floor(pts.length / 2)];
+                  lat = Number(mid[0]);
+                  lng = Number(mid[1]);
+                }
+              } catch {}
+            }
+          }
+        }
+        if (!lat || !lng) return;
+
+        const causeLbl = CAUSES.find((x) => x.val === tk.cause)?.label || tk.cause || 'Panne réseau';
+        const mFault = L.marker([lat, lng], {
+          icon: L.divIcon({
+            className: '',
+            iconSize: [28, 28],
+            iconAnchor: [14, 14],
+            html: `<div style="width:28px;height:28px;border-radius:9999px;background:#DC2626;border:2.5px solid #FFFFFF;color:#FFFFFF;font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 6px rgba(220,38,38,0.28);">✕</div>`,
+          }),
+        }).addTo(group);
+
+        mFault.bindPopup(
+          `<div style="font-size:12px;line-height:1.45;min-width:210px">
+            <div style="font-weight:900;color:#991B1B">${tk.reference} · ${causeLbl}</div>
+            <div>Élément : <b>${tk.element_code || '-'}</b></div>
+            ${tk.distance_otdr_m ? `<div>Distance OTDR : <b>${tk.distance_otdr_m} m du départ</b></div>` : ''}
+            ${tk.poteau_proche_code ? `<div>Poteau repère : <b>${tk.poteau_proche_code}</b></div>` : ''}
+            <div>Statut : <b>${tk.statut}</b> · Prestataire : <b>${tk.prestataire?.nom || 'Non assigné'}</b></div>
+            <div style="margin-top:6px">
+              <a href="https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}" target="_blank" rel="noreferrer" style="color:#0284C7;font-weight:800;text-decoration:underline">
+                Ouvrir itinéraire GPS Google Maps -&gt;
+              </a>
+            </div>
+          </div>`
+        );
+      });
+    }
+
+    // 5c. PRÉVISUALISATION EN DIRECT DU POINT DE COUPURE OTDR EN COURS DE MESURE
+    if (pointCoupurePreview?.lat && pointCoupurePreview?.lng) {
+      const p = pointCoupurePreview;
+      L.marker([p.lat, p.lng], {
+        icon: L.divIcon({
+          className: '',
+          iconSize: [34, 34],
+          iconAnchor: [17, 17],
+          html: `<div style="width:34px;height:34px;border-radius:9999px;background:#BE123C;border:3px solid #FEF08A;color:#FFFFFF;font-weight:900;font-size:14px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 9px rgba(225,29,72,0.32);">✕</div>`,
+        }),
+      })
+        .bindTooltip(
+          `<b>POINT DE COUPURE (${p.distance_m} m)</b><br/>${p.code_cable}${p.poteauProche ? `<br/>Poteau : ${p.poteauProche.code} (${p.poteauProche.dist_m} m)` : ''}`,
+          { permanent: true, direction: 'top', offset: [0, -16] }
+        )
+        .addTo(group);
+    }
 
     // 6. Calque Heatmap / Points Noirs (halos de chaleur sur joints, câbles multi-joints et tickets pannes)
     if (avecHeatmap) {
@@ -875,7 +1126,7 @@ export default function ReseauFtth() {
       lastFitKeyRef.current = fitKey;
       mapRef.current.fitBounds(bounds, { padding: [30, 30], maxZoom: 16 });
     }
-  }, [onglet, carteData, simulationCoupure, selectionCarte, avecHeatmap, avecEquipesLive, equipesLive]);
+  }, [onglet, carteData, simulationCoupure, selectionCarte, avecHeatmap, avecEquipesLive, equipesLive, pointCoupurePreview, filtresCouches, zoomCarte]);
 
   // Prévisualisation en direct du tracé Studio (câble ou Zone ZI en cours de dessin)
   useEffect(() => {
@@ -916,13 +1167,23 @@ export default function ReseauFtth() {
         ville_zone: villeFiltre || null,
         tube_assigne: formTicket.tube_assigne ? Number(formTicket.tube_assigne) : null,
         fibre_assignee: formTicket.fibre_assignee ? Number(formTicket.fibre_assignee) : null,
+        port_assigne: formTicket.port_assigne ? Number(formTicket.port_assigne) : null,
+        distance_otdr_m: formTicket.distance_otdr_m ? Number(formTicket.distance_otdr_m) : null,
+        poteau_proche_code: formTicket.poteau_proche_code || null,
         latitude: formTicket.latitude ? Number(formTicket.latitude) : null,
         longitude: formTicket.longitude ? Number(formTicket.longitude) : null,
         prestataire_compte_id: formTicket.prestataire_compte_id ? Number(formTicket.prestataire_compte_id) : null,
       });
       setModalTicket(false);
-      setMessage('Ticket de maintenance créé avec succès.');
+      setPointCoupurePreview(null);
+      setMessage('Ticket créé : le brin / port est réservé et le point GPS de panne est affiché sur la carte.');
       viderCacheLocal();
+      if (selectionCarte) {
+        const code = selectionCarte.data?.code || selectionCarte.data?.code_cable || selectionCarte.data?.code_joint;
+        if (code) {
+          try { setPlanCarte(await api.get(`/ftth/plan-boite/${encodeURIComponent(code)}`)); } catch {}
+        }
+      }
       chargerTout(undefined, true);
       chargerCarte(true);
     } catch (err) {
@@ -934,8 +1195,20 @@ export default function ReseauFtth() {
     setErreur(null);
     try {
       await api.patch(`/ftth/tickets/${ticketId}`, payload);
-      setMessage('Ticket mis à jour.');
-      chargerTout();
+      setMessage(
+        payload.statut === 'cloture'
+          ? 'Ticket validé et clôturé : le brin / port est passé en Occupé.'
+          : 'Ticket mis à jour.'
+      );
+      viderCacheLocal();
+      if (selectionCarte) {
+        const code = selectionCarte.data?.code || selectionCarte.data?.code_cable || selectionCarte.data?.code_joint;
+        if (code) {
+          try { setPlanCarte(await api.get(`/ftth/plan-boite/${encodeURIComponent(code)}`)); } catch {}
+        }
+      }
+      chargerTout(undefined, true);
+      chargerCarte(true);
     } catch (err) {
       setErreur(err.message);
     }
@@ -1455,33 +1728,82 @@ export default function ReseauFtth() {
               <div ref={mapContainerRef} className="w-full h-full" />
             </div>
 
-            {/* Légende flottante compacte en bas à gauche */}
-            <div className="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-700 bg-white/95 backdrop-blur-xs px-3 py-1.5 rounded-lg border border-slate-200 shadow-md pointer-events-none">
-              <span className="flex items-center gap-1"><span className="w-3 h-1 bg-[#0284C7] inline-block" /> TRUNK</span>
-              <span className="flex items-center gap-1"><span className="w-3 h-1 bg-[#10B981] inline-block" /> Dist.</span>
-              <span className="flex items-center gap-1"><span className="w-3 h-1 bg-[#DC2626] inline-block" /> Multi-Joints</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#4F46E5] inline-block" /> SPC</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#0EA5E9] inline-block" /> PBO</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#DC2626] inline-block" /> Saturé</span>
-              <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-[#F97316] inline-block" /> Joint</span>
+            {/* Légende interactive & Filtres de couches style QGIS en bas à gauche */}
+            <div className="absolute bottom-3 left-3 z-10 flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-slate-700 bg-white/95 backdrop-blur-xs px-2.5 py-1.5 rounded-xl border border-slate-300 shadow-md">
+              <button
+                type="button"
+                onClick={() => setFiltresCouches((f) => ({ ...f, trunk: !f.trunk }))}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded-md border cursor-pointer ${filtresCouches.trunk ? 'bg-blue-50 border-blue-300 text-blue-900' : 'opacity-40 border-slate-200'}`}
+              >
+                <span className="w-3.5 h-1 bg-[#1D4ED8] inline-block rounded" /> Trunk 144FO
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltresCouches((f) => ({ ...f, dist: !f.dist }))}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded-md border cursor-pointer ${filtresCouches.dist ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'opacity-40 border-slate-200'}`}
+              >
+                <span className="w-3.5 h-1 bg-[#059669] inline-block rounded" /> Distribution
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltresCouches((f) => ({ ...f, spc: !f.spc }))}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded-md border cursor-pointer ${filtresCouches.spc ? 'bg-indigo-50 border-indigo-300 text-indigo-900' : 'opacity-40 border-slate-200'}`}
+              >
+                <span className="w-2.5 h-2.5 bg-[#4F46E5] inline-block rotate-45 rounded-[1px]" /> SPC
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltresCouches((f) => ({ ...f, pbo: !f.pbo, saturesOnly: false }))}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded-md border cursor-pointer ${filtresCouches.pbo && !filtresCouches.saturesOnly ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'opacity-50 border-slate-200'}`}
+              >
+                <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] inline-block" /> PBO
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltresCouches((f) => ({ ...f, pbo: true, saturesOnly: !f.saturesOnly }))}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded-md border cursor-pointer ${filtresCouches.saturesOnly ? 'bg-rose-600 text-white border-rose-700' : 'bg-rose-50 border-rose-200 text-rose-800'}`}
+              >
+                <span className="w-2.5 h-2.5 rounded-full bg-[#DC2626] inline-block" /> Saturés
+              </button>
+              <button
+                type="button"
+                onClick={() => setFiltresCouches((f) => ({ ...f, pannes: !f.pannes }))}
+                className={`flex items-center gap-1 px-2 py-0.5 rounded-md border cursor-pointer ${filtresCouches.pannes ? 'bg-rose-100 border-rose-400 text-rose-900' : 'opacity-40 border-slate-200'}`}
+              >
+                <span className="w-3.5 h-3.5 rounded-full bg-[#DC2626] text-white text-[9px] flex items-center justify-center font-black">✕</span> Pannes ({(carteData.tickets_actifs || []).length})
+              </button>
             </div>
 
-            {/* Tiroir latéral 3D interactif superposé proprement à droite (sans rétrécir ni faire sauter la carte) */}
+            {/* Tiroir latéral 3D interactif superposé proprement à droite */}
             {selectionCarte && (
-              <div className="absolute top-2.5 right-2.5 bottom-2.5 w-[calc(100%-20px)] sm:w-[445px] z-20 overflow-y-auto rounded-xl shadow-2xl">
+              <div className="absolute top-2.5 right-2.5 bottom-2.5 w-[calc(100%-20px)] sm:w-[455px] z-20 overflow-y-auto rounded-xl shadow-2xl">
                 <InspecteurElementReseau
                   selection={selectionCarte}
                   planData={planCarte}
                   chargementPlan={chargementPlanCarte}
-                  equipementsCarte={[...(carteData.equipements || []), ...(carteData.poteaux || [])]}
+                  equipementsCarte={carteData.equipements || []}
+                  poteauxCarte={carteData.poteaux || []}
                   jointsCarte={carteData.joints || []}
                   onFermer={() => selectionnerSurCarte(null)}
                   onSelectElement={(nextSel) => selectionnerSurCarte(nextSel)}
+                  onOccuperBrin={(codeObj, sroObj, cabRef, brin, etat, dest) =>
+                    occuperBrinDirect(codeObj, sroObj, cabRef, brin, etat, dest, true)
+                  }
                   onUtiliserBrin={(codeObj, sroObj, brin) => affecterBrinJoint(codeObj, sroObj, brin, true)}
                   onMajPortsPbo={(eq, nb) => majPortsPboDirect(eq, nb, true)}
+                  onMajPortIndividuel={(eq, port, etat, client) =>
+                    majPortIndividuelDirect(eq, port, etat, client, true)
+                  }
                   onSimulerCoupure={(codeCable) => simulerCoupureCable(codeCable)}
+                  onPreviewPointCoupure={(pt) => {
+                    setPointCoupurePreview(pt);
+                    if (pt?.lat && pt?.lng && mapRef.current) {
+                      mapRef.current.panTo([pt.lat, pt.lng]);
+                    }
+                  }}
                   onCreerTicket={(k, item) => ouvrirModalTicketDepuisElement(k, item)}
                   onAssignerBrinTicket={(k, item, brin) => ouvrirModalTicketDepuisElement(k, item, brin)}
+                  onValiderTicketBrin={(tk, codeObj) => validerTicketBrinDirect(tk, codeObj, true)}
                   onOuvrirPlanComplet={(codeObj) => ouvrirPlanBoite(codeObj)}
                 />
               </div>
@@ -1521,16 +1843,29 @@ export default function ReseauFtth() {
             <div className="space-y-4">
               <InspecteurElementReseau
                 selection={{
-                  kind: planBoite?.equipement?.type === 'pbo' || planBoite?.equipement?.type === 'pbi' ? 'pbo' : 'spc',
-                  data: planBoite?.equipement || { code: planBoite.code, capacite: 144 },
+                  kind: planBoite?.equipement?.type === 'pbo' || planBoite?.equipement?.type === 'pbi'
+                    ? 'pbo'
+                    : planBoite?.cable
+                      ? 'cable'
+                      : 'spc',
+                  data: planBoite?.equipement || planBoite?.cable || { code: planBoite.code, capacite: 144 },
                 }}
                 planData={planBoite}
                 chargementPlan={false}
-                equipementsCarte={[...(carteData.equipements || []), ...(carteData.poteaux || [])]}
+                equipementsCarte={carteData.equipements || []}
+                poteauxCarte={carteData.poteaux || []}
                 jointsCarte={carteData.joints || []}
+                onOccuperBrin={(codeObj, sroObj, cabRef, brin, etat, dest) =>
+                  occuperBrinDirect(codeObj, sroObj, cabRef, brin, etat, dest, false)
+                }
                 onUtiliserBrin={(codeObj, sroObj, brin) => affecterBrinJoint(codeObj, sroObj, brin, false)}
                 onMajPortsPbo={(eq, nb) => majPortsPboDirect(eq, nb, false)}
+                onMajPortIndividuel={(eq, port, etat, client) =>
+                  majPortIndividuelDirect(eq, port, etat, client, false)
+                }
+                onValiderTicketBrin={(tk, codeObj) => validerTicketBrinDirect(tk, codeObj, false)}
                 onCreerTicket={(k, item) => ouvrirModalTicketDepuisElement(k, item)}
+                onAssignerBrinTicket={(k, item, brin) => ouvrirModalTicketDepuisElement(k, item, brin)}
               />
 
               <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-3 rounded-xl border border-slate-200">
@@ -1683,7 +2018,34 @@ export default function ReseauFtth() {
                   </td>
                   <td className="p-3">
                     <div className="font-semibold">{t.element_code || t.titre}</div>
+                    {t.titre && t.element_code && (
+                      <div className="text-[11.5px] text-slate-700">{t.titre}</div>
+                    )}
                     <div className="text-xs text-slate-500">{t.element_type.toUpperCase()} | SRO : {t.sro_code || '-'}</div>
+                    {(t.distance_otdr_m || t.poteau_proche_code || (t.latitude && t.longitude)) && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                        {t.distance_otdr_m && (
+                          <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-900 font-bold">
+                            Coupure à {t.distance_otdr_m} m
+                          </span>
+                        )}
+                        {t.poteau_proche_code && (
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-bold">
+                            Poteau : {t.poteau_proche_code}
+                          </span>
+                        )}
+                        {t.latitude && t.longitude && (
+                          <a
+                            href={`https://www.google.com/maps/dir/?api=1&destination=${t.latitude},${t.longitude}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-2 py-0.5 rounded bg-sky-50 border border-sky-200 text-[#0284C7] font-bold hover:bg-sky-100"
+                          >
+                            Itinéraire GPS -&gt;
+                          </a>
+                        )}
+                      </div>
+                    )}
                     {(t.fibre_assignee || t.fibre_reelle) && (
                       <div className="mt-1 flex flex-wrap items-center gap-1">
                         {t.fibre_assignee && (

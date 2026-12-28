@@ -229,7 +229,7 @@ class FtthController extends Controller
                         ->orWhere('cable_code', 'like', "%{$q}%");
                 }))
                 ->limit(2500)
-                ->get(['id', 'ville_zone', 'type', 'code', 'sro_code', 'trunk', 'capacite', 'ports_total', 'ports_utilises', 'cable_code', 'fibre_range', 'pole_id', 'zi_code', 'latitude', 'longitude', 'statut', 'nb_pannes', 'rot_image_path']);
+                ->get(['id', 'ville_zone', 'type', 'code', 'sro_code', 'trunk', 'capacite', 'ports_total', 'ports_utilises', 'cable_code', 'fibre_range', 'pole_id', 'zi_code', 'latitude', 'longitude', 'statut', 'nb_pannes', 'rot_image_path', 'attributes_json']);
 
             $poteaux = [];
             if ($avecPoteaux) {
@@ -272,7 +272,13 @@ class FtthController extends Controller
                 ->when($sro !== '', fn ($qr) => $qr->where('sro_code', $sro))
                 ->orderByDesc('created_at')
                 ->limit(200)
-                ->get(['id', 'reference', 'sro_code', 'element_type', 'element_code', 'statut', 'priorite', 'latitude', 'longitude', 'prestataire_compte_id', 'technicien_compte_id']);
+                ->get([
+                    'id', 'reference', 'sro_code', 'element_type', 'element_code', 'statut', 'priorite',
+                    'cause', 'titre', 'tube_assigne', 'fibre_assignee', 'tube_reel', 'fibre_reelle',
+                    'port_assigne', 'brin_valide_gfo', 'motif_changement_brin',
+                    'latitude', 'longitude', 'distance_otdr_m', 'poteau_proche_code',
+                    'prestataire_compte_id', 'technicien_compte_id',
+                ]);
 
             return [
                 'cables' => $cables->values()->toArray(),
@@ -290,10 +296,21 @@ class FtthController extends Controller
     public function planBoite(string $code)
     {
         $equipement = FtthEquipement::where('code', $code)->first();
+        $cable = !$equipement ? FtthCable::where('code_cable', $code)->first() : null;
+
         $lignesObjet = FtthRoutingFibre::where('objet_nom', $code)
             ->orderBy('tube_entrant')
             ->orderBy('fibre_entrant')
             ->get();
+
+        if ($lignesObjet->isEmpty() && $cable) {
+            $lignesObjet = FtthRoutingFibre::where(function ($q) use ($code) {
+                $q->where('cable_entrant', $code)->orWhere('cable_sortant', $code);
+            })
+                ->orderBy('tube_entrant')
+                ->orderBy('fibre_entrant')
+                ->get();
+        }
 
         $lignesPbo = $lignesObjet->isEmpty()
             ? FtthRoutingFibre::where('pbo_destination', $code)->orderBy('ordre_saut')->get()
@@ -310,9 +327,135 @@ class FtthController extends Controller
         return response()->json([
             'code' => $code,
             'equipement' => $equipement,
+            'cable' => $cable,
             'routing' => $lignes,
             'tickets' => $tickets,
             'couleurs_fibres' => self::COULEURS_FIBRES,
+        ]);
+    }
+
+    /**
+     * POST /api/v1/ftth/occuper-brin
+     * Permet à GFO d'occuper, réserver en joint, marquer HS ou libérer directement un brin sur un SPC, Joint ou Câble.
+     */
+    public function occuperBrin(Request $request)
+    {
+        $data = $request->validate([
+            'objet_nom' => 'required|string|max:140',
+            'cable_code' => 'nullable|string|max:140',
+            'sro_code' => 'nullable|string|max:80',
+            'ville_zone' => 'nullable|string|max:80',
+            'tube' => 'required|integer|min:1|max:24',
+            'fibre' => 'required|integer|min:1|max:288',
+            'etat' => 'required|in:occupe,libre,hs,joint',
+            'destination' => 'nullable|string|max:160',
+        ]);
+
+        $eid = Tenant::entrepriseId();
+        $objet = trim($data['objet_nom']);
+        $fibre = (int) $data['fibre'];
+        $tube = (int) $data['tube'];
+        $eq = FtthEquipement::where('code', $objet)->first();
+        $cableIn = !empty($data['cable_code']) ? trim($data['cable_code']) : ($eq?->cable_code ?: $objet);
+
+        if ($data['etat'] === 'libre') {
+            $existing = FtthRoutingFibre::where('objet_nom', $objet)->where('fibre_entrant', $fibre)->first();
+            if ($existing) {
+                $existing->update([
+                    'action' => 'En attente',
+                    'pbo_destination' => null,
+                    'source' => 'console',
+                ]);
+            }
+        } else {
+            $action = match ($data['etat']) {
+                'joint' => 'Joint',
+                'hs' => 'HS',
+                default => 'Splice',
+            };
+            $destDefault = match ($data['etat']) {
+                'joint' => 'Joint de réparation actif',
+                'hs' => 'Brin HS / Défectueux',
+                default => 'Occupé (GFO)',
+            };
+            FtthRoutingFibre::updateOrCreate(
+                [
+                    'entreprise_id' => $eid,
+                    'objet_nom' => $objet,
+                    'fibre_entrant' => $fibre,
+                ],
+                [
+                    'ville_zone' => $data['ville_zone'] ?? $eq?->ville_zone,
+                    'sro_code' => $data['sro_code'] ?? $eq?->sro_code,
+                    'cable_entrant' => $cableIn,
+                    'tube_entrant' => $tube,
+                    'action' => $action,
+                    'cable_sortant' => $cableIn,
+                    'tube_sortant' => $tube,
+                    'fibre_sortant' => $fibre,
+                    'pbo_destination' => !empty($data['destination']) ? trim($data['destination']) : $destDefault,
+                    'source' => 'console_gfo',
+                ]
+            );
+        }
+
+        $this->bumpFtthCache();
+        return $this->planBoite($objet);
+    }
+
+    /**
+     * POST /api/v1/ftth/equipements/{id}/port
+     * Gestion individuelle de chaque port SC/APC d'un PBO (Occupé, Libre, Défectueux/Sali).
+     */
+    public function majPortPbo(Request $request, int $id)
+    {
+        $eq = FtthEquipement::findOrFail($id);
+        $data = $request->validate([
+            'port' => 'required|integer|min:1|max:64',
+            'etat' => 'required|in:occupe,libre,defectueux',
+            'client' => 'nullable|string|max:140',
+        ]);
+
+        $portsTotal = max(1, (int) ($eq->ports_total ?: $eq->capacite ?: 8));
+        $port = min($portsTotal, (int) $data['port']);
+        $attrs = is_array($eq->attributes_json) ? $eq->attributes_json : [];
+        $portsEtat = isset($attrs['ports_etat']) && is_array($attrs['ports_etat']) ? $attrs['ports_etat'] : [];
+
+        // Initialiser à partir de l'ancien compteur ports_utilises si la carte individuelle est encore vide
+        if (empty($portsEtat) && (int) $eq->ports_utilises > 0) {
+            for ($p = 1; $p <= min($portsTotal, (int) $eq->ports_utilises); $p++) {
+                $portsEtat[(string) $p] = ['etat' => 'occupe', 'client' => 'Abonné actif'];
+            }
+        }
+
+        if ($data['etat'] === 'libre') {
+            unset($portsEtat[(string) $port]);
+        } else {
+            $portsEtat[(string) $port] = [
+                'etat' => $data['etat'],
+                'client' => !empty($data['client']) ? trim($data['client']) : ($data['etat'] === 'defectueux' ? 'Port HS / Sali' : 'Abonné raccordé'),
+                'updated_at' => now()->format('Y-m-d H:i'),
+            ];
+        }
+
+        $nbOccupes = 0;
+        foreach ($portsEtat as $info) {
+            if (($info['etat'] ?? '') === 'occupe') {
+                $nbOccupes++;
+            }
+        }
+
+        $attrs['ports_etat'] = $portsEtat;
+        $eq->attributes_json = $attrs;
+        $eq->ports_utilises = $nbOccupes;
+        $eq->save();
+
+        $this->bumpFtthCache();
+
+        return response()->json([
+            'equipement' => $eq->fresh(),
+            'ports_utilises' => $nbOccupes,
+            'ports_total' => $portsTotal,
         ]);
     }
 
@@ -589,12 +732,15 @@ class FtthController extends Controller
             'element_code' => 'nullable|string|max:140',
             'tube_assigne' => 'nullable|integer|min:1|max:24',
             'fibre_assignee' => 'nullable|integer|min:1|max:288',
+            'port_assigne' => 'nullable|integer|min:1|max:64',
             'priorite' => 'nullable|in:critique,haute,normale',
             'cause' => 'required|in:cable_brule,cable_coupe,cable_vandalise,pbo_sature,poteau_endommage,defaut_soudure,densification,autre',
             'titre' => 'required|string|max:200',
             'description' => 'nullable|string|max:2000',
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
+            'distance_otdr_m' => 'nullable|numeric|min:0|max:100000',
+            'poteau_proche_code' => 'nullable|string|max:100',
             'prestataire_compte_id' => 'nullable|integer',
             'mode_materiel' => 'nullable|in:stock_tampon,requisition',
         ]);
@@ -626,6 +772,7 @@ class FtthController extends Controller
             'element_code' => $data['element_code'] ?? null,
             'tube_assigne' => $data['tube_assigne'] ?? null,
             'fibre_assignee' => $data['fibre_assignee'] ?? null,
+            'port_assigne' => $data['port_assigne'] ?? null,
             'brin_valide_gfo' => true,
             'priorite' => $data['priorite'] ?? 'haute',
             'statut' => !empty($data['prestataire_compte_id']) ? 'assigne' : 'ouvert',
@@ -634,6 +781,8 @@ class FtthController extends Controller
             'description' => $data['description'] ?? null,
             'latitude' => $data['latitude'] ?? null,
             'longitude' => $data['longitude'] ?? null,
+            'distance_otdr_m' => $data['distance_otdr_m'] ?? null,
+            'poteau_proche_code' => $data['poteau_proche_code'] ?? null,
             'cree_par_compte_id' => $compte?->id,
             'prestataire_compte_id' => $data['prestataire_compte_id'] ?? ($parentGarantie?->prestataire_compte_id),
             'mode_materiel' => $data['mode_materiel'] ?? $params->mode_materiel_defaut,
@@ -762,6 +911,8 @@ class FtthController extends Controller
             $brinFinalFibre && $ticket->element_code
             && (($nouveauStatut === 'cloture' && $ancienStatut !== 'cloture') || ($estGfoOuAdmin && !empty($data['brin_valide_gfo'])))
         ) {
+            $eqCible = FtthEquipement::where('code', $ticket->element_code)->first();
+            $cableRef = $eqCible?->cable_code ?: $ticket->element_code;
             FtthRoutingFibre::updateOrCreate(
                 [
                     'entreprise_id' => Tenant::entrepriseId(),
@@ -769,16 +920,41 @@ class FtthController extends Controller
                     'fibre_entrant' => (int) $brinFinalFibre,
                 ],
                 [
-                    'ville_zone' => $ticket->ville_zone,
-                    'sro_code' => $ticket->sro_code,
+                    'ville_zone' => $ticket->ville_zone ?: $eqCible?->ville_zone,
+                    'sro_code' => $ticket->sro_code ?: $eqCible?->sro_code,
+                    'cable_entrant' => $cableRef,
                     'tube_entrant' => (int) $brinFinalTube,
                     'action' => $ticket->element_type === 'cable' ? 'Joint' : 'Splice',
+                    'cable_sortant' => $cableRef,
                     'tube_sortant' => (int) $brinFinalTube,
                     'fibre_sortant' => (int) $brinFinalFibre,
-                    'pbo_destination' => "Ticket {$ticket->reference}" . ($ticket->motif_changement_brin ? " (Modifié terrain)" : ''),
+                    'pbo_destination' => "Occupé · Ticket {$ticket->reference}" . ($ticket->motif_changement_brin ? " (Modifié terrain)" : ''),
                     'source' => 'ticket_valide',
                 ]
             );
+        }
+
+        // Si le ticket sur PBO avec port_assigne est clôturé, marquer ce port PBO comme occupé
+        if ($nouveauStatut === 'cloture' && $ancienStatut !== 'cloture' && $ticket->element_type === 'pbo' && $ticket->element_code && $ticket->port_assigne) {
+            $pboEq = FtthEquipement::where('code', $ticket->element_code)->first();
+            if ($pboEq) {
+                $attrs = is_array($pboEq->attributes_json) ? $pboEq->attributes_json : [];
+                $portsEtat = isset($attrs['ports_etat']) && is_array($attrs['ports_etat']) ? $attrs['ports_etat'] : [];
+                $portsTotal = max(1, (int) ($pboEq->ports_total ?: $pboEq->capacite ?: 8));
+                if (empty($portsEtat) && (int) $pboEq->ports_utilises > 0) {
+                    for ($p = 1; $p <= min($portsTotal, (int) $pboEq->ports_utilises); $p++) {
+                        $portsEtat[(string) $p] = ['etat' => 'occupe', 'client' => 'Abonné actif'];
+                    }
+                }
+                $portsEtat[(string) min($portsTotal, (int) $ticket->port_assigne)] = [
+                    'etat' => 'occupe',
+                    'client' => "Ticket {$ticket->reference}",
+                    'updated_at' => now()->format('Y-m-d H:i'),
+                ];
+                $nbOcc = count(array_filter($portsEtat, fn ($x) => ($x['etat'] ?? '') === 'occupe'));
+                $attrs['ports_etat'] = $portsEtat;
+                $pboEq->update(['attributes_json' => $attrs, 'ports_utilises' => $nbOcc]);
+            }
         }
 
         $this->bumpFtthCache();

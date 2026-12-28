@@ -10,10 +10,11 @@ class FtthTicketMaintenance extends TenantModel
 
     protected $fillable = [
         'entreprise_id', 'ville_zone', 'reference', 'sro_code', 'element_type', 'element_id',
-        'element_code', 'tube_assigne', 'fibre_assignee', 'tube_reel', 'fibre_reelle',
+        'element_code', 'tube_assigne', 'fibre_assignee', 'tube_reel', 'fibre_reelle', 'port_assigne',
         'motif_changement_brin', 'brin_change_par_compte_id', 'brin_valide_gfo',
         'priorite', 'statut', 'cause', 'titre', 'description',
         'diagnostic', 'travaux_effectues', 'latitude', 'longitude',
+        'distance_otdr_m', 'poteau_proche_code',
         'cree_par_compte_id', 'prestataire_compte_id', 'technicien_compte_id',
         'equipe_id', 'photos_avant_json', 'photos_apres_json',
         'photo_plan_soudure', 'photo_jarretierage_sro', 'materiel_consomme_json',
@@ -30,6 +31,8 @@ class FtthTicketMaintenance extends TenantModel
         'fibre_assignee' => 'integer',
         'tube_reel' => 'integer',
         'fibre_reelle' => 'integer',
+        'port_assigne' => 'integer',
+        'distance_otdr_m' => 'float',
         'brin_valide_gfo' => 'boolean',
         'photos_avant_json' => 'array',
         'photos_apres_json' => 'array',
