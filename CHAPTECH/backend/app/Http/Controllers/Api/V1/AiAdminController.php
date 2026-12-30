@@ -366,6 +366,17 @@ class AiAdminController extends Controller
         ];
     }
 
+    private function resolveModulesActifs(): array
+    {
+        $ent = Tenant::entrepriseId() ? Entreprise::find(Tenant::entrepriseId()) : null;
+        return array_merge([
+            'raccordement' => true,
+            'rh' => false,
+            'comptabilite' => false,
+            'reseau_ftth' => false,
+        ], is_array($ent?->modules_actifs) ? $ent->modules_actifs : []);
+    }
+
     private function buildFtthSummary(): array
     {
         try {
@@ -376,19 +387,92 @@ class AiAdminController extends Controller
             $seuilJoints = $params?->seuil_alerte_joints ?? 3;
             $seuilPannes = $params?->seuil_alerte_pannes ?? 5;
 
+            $pboSatures = \App\Models\FtthEquipement::whereIn('type', ['pbo', 'pbi'])
+                ->whereRaw('ports_utilises >= GREATEST(COALESCE(NULLIF(ports_total, 0), NULLIF(capacite, 0), 8), 1)')
+                ->limit(25)
+                ->get(['code', 'ville_zone', 'sro_code', 'ports_utilises', 'ports_total', 'capacite'])
+                ->map(fn ($p) => [
+                    'code' => $p->code,
+                    'ville' => $p->ville_zone,
+                    'sro' => $p->sro_code,
+                    'ports' => ($p->ports_utilises ?? 0) . '/' . ($p->ports_total ?: $p->capacite ?: 8),
+                ])->values()->all();
+
+            $ticketsOuverts = \App\Models\FtthTicketMaintenance::with('prestataire:id,nom')
+                ->whereNotIn('statut', ['cloture', 'rejete'])
+                ->orderByDesc('created_at')
+                ->limit(20)
+                ->get(['reference', 'element_code', 'element_type', 'ville_zone', 'cause', 'priorite', 'statut', 'distance_otdr_m', 'poteau_proche_code', 'tube_assigne', 'fibre_assignee', 'est_sous_garantie', 'prestataire_compte_id'])
+                ->map(fn ($t) => [
+                    'reference' => $t->reference,
+                    'element' => $t->element_code,
+                    'ville' => $t->ville_zone,
+                    'cause' => $t->cause,
+                    'priorite' => $t->priorite,
+                    'statut' => $t->statut,
+                    'distance_otdr_m' => $t->distance_otdr_m,
+                    'poteau' => $t->poteau_proche_code,
+                    'brin' => $t->fibre_assignee ? "T{$t->tube_assigne}/F{$t->fibre_assignee}" : null,
+                    'prestataire' => $t->prestataire?->nom ?? 'Non assigné',
+                    'sous_garantie' => (bool) $t->est_sous_garantie,
+                ])->values()->all();
+
+            $stockTampon = \App\Models\FtthStockTampon::with('prestataire:id,nom')
+                ->where('periode_mois', now()->format('Y-m'))
+                ->limit(30)
+                ->get()
+                ->map(fn ($s) => [
+                    'prestataire' => $s->prestataire?->nom ?? ('#' . $s->prestataire_compte_id),
+                    'article' => $s->article_nom,
+                    'code' => $s->article_code,
+                    'dote' => $s->quantite_dotee,
+                    'consomme' => $s->quantite_consommee,
+                    'restant' => $s->quantite_restante,
+                    'unite' => $s->unite,
+                    'alerte_bas' => $s->quantite_restante <= $s->seuil_alerte,
+                ])->values()->all();
+
+            $villesZones = \App\Models\FtthCable::whereNotNull('ville_zone')
+                ->selectRaw('ville_zone, COUNT(*) as nb_cables, ROUND(SUM(COALESCE(longueur_m, 0))/1000, 2) as km')
+                ->groupBy('ville_zone')
+                ->get()
+                ->map(fn ($r) => ['ville' => $r->ville_zone, 'nb_cables' => (int) $r->nb_cables, 'km' => (float) $r->km])
+                ->values()->all();
+
             return [
+                'villes_reseau' => $villesZones,
                 'nb_cables' => \App\Models\FtthCable::count(),
+                'lineaire_total_km' => round(((float) \App\Models\FtthCable::sum('longueur_m')) / 1000, 2),
                 'nb_spc' => \App\Models\FtthEquipement::where('type', 'spc')->count(),
                 'nb_pbo' => \App\Models\FtthEquipement::whereIn('type', ['pbo', 'pbi'])->count(),
+                'nb_poteaux' => \App\Models\FtthEquipement::where('type', 'poteau')->count(),
                 'nb_joints_poses' => \App\Models\FtthJoint::count(),
-                'tickets_maintenance_ouverts' => \App\Models\FtthTicketMaintenance::whereNotIn('statut', ['cloture', 'rejete'])->count(),
-                'tickets_sous_garantie' => \App\Models\FtthTicketMaintenance::where('est_sous_garantie', true)->whereNotIn('statut', ['cloture', 'rejete'])->count(),
+                'nb_pbo_satures' => count($pboSatures),
+                'pbo_satures_liste' => $pboSatures,
+                'tickets_maintenance_ouverts' => count($ticketsOuverts),
+                'tickets_ouverts_liste' => $ticketsOuverts,
+                'tickets_clotures_total' => \App\Models\FtthTicketMaintenance::where('statut', 'cloture')->count(),
                 'cables_alerte_multi_joints' => \App\Models\FtthCable::where('nb_joints', '>=', $seuilJoints)->pluck('code_cable')->take(10)->values()->all(),
                 'cables_alerte_pannes_recurrentes' => \App\Models\FtthCable::where('nb_pannes', '>=', $seuilPannes)->pluck('code_cable')->take(10)->values()->all(),
+                'stock_tampon_mois' => $stockTampon,
+                'prestataires_actifs' => Compte::where('role', 'prestataire')->where('actif', true)->pluck('nom')->values()->all(),
             ];
         } catch (\Throwable) {
             return [];
         }
+    }
+
+    private function buildFtthOnlySnapshot(): array
+    {
+        $ent = Tenant::entrepriseId() ? Entreprise::find(Tenant::entrepriseId()) : null;
+        return [
+            'entreprise' => $ent?->nom ?? 'GFO',
+            'mode_dashboard' => 'MAINTENANCE_RESEAU_FTTH_UNIQUEMENT',
+            'modules_actifs' => $this->resolveModulesActifs(),
+            'date' => now()->toDateString(),
+            'heure_serveur' => now()->format('H:i'),
+            'reseau_ftth_gfo' => $this->buildFtthSummary(),
+        ];
     }
 
     /**
@@ -1874,16 +1958,43 @@ class AiAdminController extends Controller
 
             $compte = Tenant::compte();
             $pageContext = (string) $request->input('context_page', '/supervision');
-            $snapshot = $this->buildOperationalSnapshot();
+            $modulesActifs = $this->resolveModulesActifs();
+            $modeGfoPur = !empty($modulesActifs['reseau_ftth']) && empty($modulesActifs['raccordement']);
 
-            $chiffresDefaut = [
-                ['label' => 'Techniciens / Chefs', 'valeur' => (string) ($snapshot['ressources_humaines']['nb_techniciens_actifs'] ?? 0) . ' tech. / ' . (string) ($snapshot['ressources_humaines']['nb_chefs_equipe_actifs'] ?? 0) . ' chefs', 'ton' => 'info'],
-                ['label' => 'Clôturés (Cumul)', 'valeur' => (string) $snapshot['bilan_global_cumule']['clotures_total'] . '/' . (string) $snapshot['bilan_global_cumule']['total_dossiers'], 'ton' => 'succes'],
-                ['label' => 'Non assignés', 'valeur' => (string) $snapshot['interventions']['non_assignes'], 'ton' => $snapshot['interventions']['non_assignes'] > 0 ? 'alerte' : 'neutre'],
-                ['label' => 'Ports FAT libres', 'valeur' => (string) $snapshot['referentiel_fats']['ports_restants'], 'ton' => 'info'],
-            ];
+            if ($modeGfoPur) {
+                $snapshot = $this->buildFtthOnlySnapshot();
+                $ftth = $snapshot['reseau_ftth_gfo'] ?? [];
+                $chiffresDefaut = [
+                    ['label' => 'Câbles / Km', 'valeur' => (string) ($ftth['nb_cables'] ?? 0) . ' (' . ($ftth['lineaire_total_km'] ?? 0) . ' km)', 'ton' => 'info'],
+                    ['label' => 'SPC / PBO', 'valeur' => (string) ($ftth['nb_spc'] ?? 0) . ' / ' . (string) ($ftth['nb_pbo'] ?? 0), 'ton' => 'info'],
+                    ['label' => 'PBO Saturés', 'valeur' => (string) ($ftth['nb_pbo_satures'] ?? 0), 'ton' => ($ftth['nb_pbo_satures'] ?? 0) > 0 ? 'alerte' : 'succes'],
+                    ['label' => 'Tickets Ouverts', 'valeur' => (string) ($ftth['tickets_maintenance_ouverts'] ?? 0), 'ton' => ($ftth['tickets_maintenance_ouverts'] ?? 0) > 0 ? 'alerte' : 'succes'],
+                ];
+            } else {
+                $snapshot = $this->buildOperationalSnapshot();
+                if (empty($modulesActifs['reseau_ftth'])) {
+                    unset($snapshot['reseau_ftth_gfo']);
+                }
+                $chiffresDefaut = [
+                    ['label' => 'Techniciens / Chefs', 'valeur' => (string) ($snapshot['ressources_humaines']['nb_techniciens_actifs'] ?? 0) . ' tech. / ' . (string) ($snapshot['ressources_humaines']['nb_chefs_equipe_actifs'] ?? 0) . ' chefs', 'ton' => 'info'],
+                    ['label' => 'Clôturés (Cumul)', 'valeur' => (string) $snapshot['bilan_global_cumule']['clotures_total'] . '/' . (string) $snapshot['bilan_global_cumule']['total_dossiers'], 'ton' => 'succes'],
+                    ['label' => 'Non assignés', 'valeur' => (string) $snapshot['interventions']['non_assignes'], 'ton' => $snapshot['interventions']['non_assignes'] > 0 ? 'alerte' : 'neutre'],
+                    ['label' => 'Ports FAT libres', 'valeur' => (string) $snapshot['referentiel_fats']['ports_restants'], 'ton' => 'info'],
+                ];
+            }
 
             if (!$this->openAi->isConfigured()) {
+                if ($modeGfoPur) {
+                    $ftth = $snapshot['reseau_ftth_gfo'] ?? [];
+                    return response()->json([
+                        'transcription' => $transcription,
+                        'question' => $question,
+                        'reponse' => "Point Réseau FTTH ({$snapshot['entreprise']}, {$snapshot['heure_serveur']}) : {$ftth['nb_cables']} câbles ({$ftth['lineaire_total_km']} km), {$ftth['nb_spc']} SPC, {$ftth['nb_pbo']} PBO dont {$ftth['nb_pbo_satures']} saturé(s), et {$ftth['tickets_maintenance_ouverts']} ticket(s) de maintenance ouvert(s).",
+                        'chiffres_cles' => $chiffresDefaut,
+                        'tableau' => null,
+                        'actions_proposees' => [],
+                    ]);
+                }
                 return response()->json([
                     'transcription' => $transcription,
                     'question' => $question,
@@ -1904,7 +2015,34 @@ class AiAdminController extends Controller
                 ]);
             }
 
-            $systemPrompt = <<<PROMPT
+            if ($modeGfoPur) {
+                $systemPrompt = <<<PROMPT
+Tu es Chap IA, l'Assistant Ingénieur Maintenance & Supervision Réseau FTTH dédié EXCLUSIVEMENT à l'entreprise {$snapshot['entreprise']}.
+Tu t'adresses à {$compte?->nom} (rôle : {$compte?->role}, page actuelle : {$pageContext}).
+
+PÉRIMÈTRE STRICT (RÈGLE ABSOLUE) :
+- Ton unique domaine est le Centre de Contrôle Réseau FTTH de {$snapshot['entreprise']} : Carte SIG & 3D (câbles Trunk/Distribution, boîtiers SPC, PBO/PBI, poteaux, zones ZI), Soudures & brins EIA-598, Simulation de coupure optique, Localisation de panne OTDR, Tickets de maintenance & garanties prestataires, PBO saturés & densification, Stock Tampon mensuel des prestataires, Direction & SLA, et ChatTech.
+- INTERDICTION ABSOLUE : ne parle JAMAIS de dossiers de raccordement client, de dispatching raccordement, de contrôle EPI matinal, de fiches CelPros/Canalbox, de Cotonou, de RH ou de Comptabilité : ces modules ne sont PAS activés pour {$snapshot['entreprise']}. Si l'utilisateur pose une question hors de son tableau de bord, réponds poliment que ce module n'est pas activé pour son organisation et recentre sur le réseau FTTH.
+
+OUTILS TEMPS RÉEL DISPONIBLES :
+- `tracer_reseau_gfo` : retrouver un câble, un boîtier SPC/PBO, ses brins, ses joints ou ses tickets.
+- `simuler_coupure_gfo` : calculer l'impact exact d'une coupure sur un câble (SPC/PBO/abonnés coupés et brins de secours).
+- `preparer_ticket_gfo` : préparer la création d'un ticket de maintenance réseau (avec validation humaine obligatoire par clic).
+
+RÈGLES DE RÉPONSE :
+1. Appuie-toi EXCLUSIVEMENT sur INDICATEURS_OPERATIONNELS_ACTUELS et sur tes outils temps réel. N'invente jamais aucun chiffre ni code équipement.
+2. Ne mentionne jamais SQL, MySQL, base de données, API, JSON ni le nom technique d'une fonction. Pas d'émojis ni de tirets cadratins.
+3. Mets en forme le champ "reponse" en texte clair avec une phrase courte d'intro, une ligne vide, puis une liste avec un élément par ligne ("- Libellé : valeur").
+4. Retourne UNIQUEMENT un objet JSON valide :
+{
+  "reponse": "string (réponse complète, autonome, exacte et chiffrée)",
+  "chiffres_cles": [{"label": "string", "valeur": "string", "ton": "succes|alerte|info|neutre"}],
+  "tableau": {"colonnes": ["string"], "lignes": [["string"]]} ou null,
+  "recommandations": ["string"]
+}
+PROMPT;
+            } else {
+                $systemPrompt = <<<PROMPT
 Tu es Chap IA, le Copilote Opérationnel Exécutif de la plateforme FTTH ChapTech (entreprise : {$snapshot['entreprise']}).
 Tu t'adresses à {$compte?->nom} (rôle : {$compte?->role}, page actuelle : {$pageContext}).
 
@@ -1944,6 +2082,21 @@ RÈGLES STRICTES ANTI-HALLUCINATION & QUALITÉ DE RÉPONSE :
   "recommandations": ["string"]
 }
 PROMPT;
+            }
+
+            // Filtrer strictement les outils OpenAI selon les modules activés par le Super Admin
+            $allTools = $this->getCopilotTools();
+            $gfoToolNames = ['tracer_reseau_gfo', 'simuler_coupure_gfo', 'preparer_ticket_gfo'];
+            $activeTools = array_values(array_filter($allTools, function ($t) use ($modeGfoPur, $modulesActifs, $gfoToolNames) {
+                $name = $t['function']['name'] ?? '';
+                if ($modeGfoPur) {
+                    return in_array($name, $gfoToolNames, true);
+                }
+                if (empty($modulesActifs['reseau_ftth']) && in_array($name, $gfoToolNames, true)) {
+                    return false;
+                }
+                return true;
+            }));
 
             $messages = [
                 [
@@ -1970,7 +2123,7 @@ PROMPT;
 
             $ai = $this->openAi->chatWithTools(
                 $messages,
-                $this->getCopilotTools(),
+                $activeTools,
                 fn (string $toolName, array $toolArgs) => $this->executeCopilotTool($toolName, $toolArgs),
                 0.05,
                 6
@@ -1978,7 +2131,7 @@ PROMPT;
 
             $actionsProposees = array_values(array_merge(
                 $this->stagedCopilotActions,
-                empty($this->stagedCopilotActions) ? $this->suggererActionsHumaines($snapshot) : []
+                (!$modeGfoPur && empty($this->stagedCopilotActions)) ? $this->suggererActionsHumaines($snapshot) : []
             ));
 
             return response()->json([

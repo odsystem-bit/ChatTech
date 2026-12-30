@@ -3,11 +3,18 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
 
-const EXEMPLES_RAPIDES = [
+const EXEMPLES_RACCORDEMENT = [
   'Combien de techniciens et chefs d\'équipe avons-nous ?',
-  'Explique-moi comment fonctionne notre système ChapTech',
-  'Crée une fiche client à Cotonou et propose une équipe',
+  'Fais le point sur nos dossiers du jour',
+  'Crée une fiche client et propose une équipe',
   'État exact des ports FAT utilisés et restants',
+];
+
+const EXEMPLES_GFO = [
+  'Quels PBO sont actuellement saturés sur notre réseau ?',
+  'Fais le point sur nos tickets de maintenance ouverts',
+  'Simule une coupure sur le câble CKYMTT01-144FO-04',
+  'Quel est l\'état du stock tampon de nos prestataires ?',
 ];
 
 /** Met en gras les segments **...** sans afficher les astérisques */
@@ -70,21 +77,28 @@ function TexteIa({ texte, erreur }) {
   );
 }
 
-const MESSAGE_ACCUEIL = {
-  id: 'init',
-  role: 'ia',
-  reponse:
-    'Bonjour. Je suis Chap IA, connectée en temps réel à tout votre système ChapTech (équipes, dossiers, dispatching, stocks, EPI, boîtiers FAT, fiches numériques et ChatTech). Vous pouvez me poser toute question, ou me demander de préparer une fiche client ou un dispatching avec validation sécurisée.',
-  chiffres_cles: [],
-  tableau: null,
-  recommandations: [],
-  actions_proposees: [],
-};
+function buildMessageAccueil(estModeGfo) {
+  return {
+    id: 'init',
+    role: 'ia',
+    reponse: estModeGfo
+      ? 'Bonjour. Je suis Chap IA, votre assistant dédié à la maintenance et à la supervision de votre réseau FTTH (câbles, SPC, PBO saturés, soudures, simulation de coupure, tickets maintenance et stock tampon prestataires). Comment puis-je vous aider ?'
+      : 'Bonjour. Je suis Chap IA, connectée en temps réel à votre espace ChapTech (équipes, dossiers, dispatching, stocks, EPI, boîtiers FAT et ChatTech). Vous pouvez me poser toute question ou préparer une action avec validation sécurisée.',
+    chiffres_cles: [],
+    tableau: null,
+    recommandations: [],
+    actions_proposees: [],
+  };
+}
 
 export default function ChapIaCopilot() {
   const { compte } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+
+  const mods = compte?.modules_actifs || {};
+  const estModeGfo = Boolean(mods.reseau_ftth) && mods.raccordement === false;
+  const EXEMPLES_RAPIDES = estModeGfo ? EXEMPLES_GFO : EXEMPLES_RACCORDEMENT;
 
   const [ouvert, setOuvert] = useState(false);
   const [question, setQuestion] = useState('');
@@ -92,7 +106,11 @@ export default function ChapIaCopilot() {
   const [enregistrement, setEnregistrement] = useState(false);
   const [actionEnCours, setActionEnCours] = useState(null);
   const [actionsExecutees, setActionsExecutees] = useState({});
-  const [echangeList, setEchangeList] = useState([MESSAGE_ACCUEIL]);
+  const [echangeList, setEchangeList] = useState(() => [buildMessageAccueil(estModeGfo)]);
+
+  useEffect(() => {
+    setEchangeList([buildMessageAccueil(estModeGfo)]);
+  }, [estModeGfo, compte?.id]);
 
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
@@ -110,7 +128,7 @@ export default function ChapIaCopilot() {
     }
   }, [echangeList, chargement, ouvert]);
 
-  const rolesAutorises = ['super_admin', 'admin', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire'];
+  const rolesAutorises = ['super_admin', 'admin', 'gfo', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire'];
   if (!compte || !rolesAutorises.includes(compte.role)) {
     return null;
   }

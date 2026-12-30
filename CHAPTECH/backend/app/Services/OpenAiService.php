@@ -10,7 +10,7 @@ class OpenAiService
 
     public function __construct(?string $apiKey = null)
     {
-        $this->apiKey = $apiKey ?: env('OPENAI_API_KEY');
+        $this->apiKey = $apiKey ?: config('services.openai.key') ?: env('OPENAI_API_KEY');
     }
 
     public function isConfigured(): bool
