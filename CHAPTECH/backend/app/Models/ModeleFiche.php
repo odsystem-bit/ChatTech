@@ -2,9 +2,9 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
+use App\Support\Tenant\TenantModel;
 
-class ModeleFiche extends Model
+class ModeleFiche extends TenantModel
 {
     protected $table = 'modeles_fiches';
 

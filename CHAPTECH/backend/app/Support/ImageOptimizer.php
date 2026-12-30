@@ -12,8 +12,8 @@ class ImageOptimizer
 {
     public static function saveOptimized(UploadedFile $file, string $destDir, string $baseName, int $maxDim = 1600, int $quality = 78): string
     {
-        if (!is_dir($destDir)) {
-            @mkdir($destDir, 0775, true);
+        if (!is_dir($destDir) && !@mkdir($destDir, 0775, true) && !is_dir($destDir)) {
+            throw new \RuntimeException("Répertoire de stockage inaccessible en écriture : {$destDir}");
         }
 
         $srcPath = $file->getRealPath();
@@ -53,16 +53,25 @@ class ImageOptimizer
         imagesavealpha($dstImg, true);
         imagecopyresampled($dstImg, $srcImg, 0, 0, 0, 0, $newW, $newH, $w, $h);
 
+        $dirClean = rtrim($destDir, '/\\') . DIRECTORY_SEPARATOR;
+        $savedOk = false;
         if (function_exists('imagewebp')) {
             $finalName = $baseName . '.webp';
-            @imagewebp($dstImg, rtrim($destDir, '/\\') . DIRECTORY_SEPARATOR . $finalName, $quality);
-        } else {
+            $savedOk = @imagewebp($dstImg, $dirClean . $finalName, $quality) && is_file($dirClean . $finalName);
+        }
+        if (!$savedOk) {
             $finalName = $baseName . '.jpg';
-            @imagejpeg($dstImg, rtrim($destDir, '/\\') . DIRECTORY_SEPARATOR . $finalName, $quality);
+            $savedOk = @imagejpeg($dstImg, $dirClean . $finalName, $quality) && is_file($dirClean . $finalName);
         }
 
         imagedestroy($srcImg);
         imagedestroy($dstImg);
+
+        if (!$savedOk) {
+            $ext = strtolower($file->getClientOriginalExtension() ?: 'jpg');
+            $finalName = $baseName . '.' . $ext;
+            $file->move($destDir, $finalName);
+        }
         return $finalName;
     }
 }

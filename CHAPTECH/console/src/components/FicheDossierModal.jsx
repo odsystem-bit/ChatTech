@@ -1820,9 +1820,9 @@ export default function FicheDossierModal({
               <div className="space-y-6">
                 <div className="border-b-2 border-slate-900 pb-4 flex flex-wrap items-start justify-between gap-4">
                   <div>
-                    <h1 className="text-xl font-black uppercase tracking-tight text-slate-900">TELECOM BTP SERVICES</h1>
+                    <h1 className="text-xl font-black uppercase tracking-tight text-slate-900">{d.entreprise?.nom || 'PROCÈS-VERBAL FTTH'}</h1>
                     <p className="text-xs font-semibold text-sky-700 uppercase tracking-wider">
-                      Raccordement Fibre Optique FTTH · Opérateur Celtiis Bénin (CelPros)
+                      Raccordement Fibre Optique FTTH
                     </p>
                   </div>
                   <div className="text-right text-xs">

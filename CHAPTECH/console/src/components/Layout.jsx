@@ -52,10 +52,9 @@ if (typeof window !== 'undefined') {
 }
 
 const NAV_SUPER_ADMIN = [
-  { vers: '/superadmin', label: 'Tableau de bord' },
-  { vers: '/entreprises', label: 'Organisations' },
+  { vers: '/superadmin', label: 'Organisations' },
   { vers: '/abonnements', label: 'Facturation' },
-  { vers: '/audit', label: 'Journal d\'audit' },
+  { vers: '/audit', label: 'Journal' },
 ];
 
 const NAV_SECTIONS = [
@@ -385,16 +384,11 @@ export default function Layout() {
           <div className="flex items-center gap-2.5">
             <img src="/images/logo_chaptech.png" alt="Logo" className="w-8 h-8 rounded-lg object-contain shadow-sm" />
             <div>
-              <p className="font-black text-slate-900 tracking-tight text-base flex items-center gap-1.5">
-                <span>CHAP<span className="text-sky-600">TECH</span></span>
-                {isSuperAdmin && (
-                  <span className="text-[10px] bg-indigo-100 text-indigo-800 font-extrabold px-1.5 py-0.5 rounded">
-                    Admin
-                  </span>
-                )}
+              <p className="font-black text-slate-900 tracking-tight text-base">
+                CHAP<span className="text-sky-600">TECH</span>
               </p>
-              <p className="text-[11px] text-slate-500 font-medium truncate max-w-[140px]">
-                {compte.nom}
+              <p className="text-[11px] text-slate-500 font-medium truncate max-w-[150px]">
+                {isSuperAdmin ? 'Plateforme' : (compte.entreprise?.nom || compte.nom)}
               </p>
             </div>
           </div>
@@ -413,18 +407,15 @@ export default function Layout() {
         <nav className="flex-1 space-y-1 p-3 overflow-y-auto">
           {/* Section Super Admin Exclusif */}
           {isSuperAdmin && (
-            <div className="mb-4">
-              <p className="px-3 py-1.5 text-[10px] font-black uppercase tracking-wider text-indigo-600">
-                Administration Système
-              </p>
+            <div className="mb-3 space-y-0.5">
               {NAV_SUPER_ADMIN.map((l) => (
                 <NavLink
                   key={l.vers}
                   to={l.vers}
                   className={({ isActive }) =>
-                    `block rounded-lg px-3 py-2 text-sm transition-colors ${
+                    `block rounded-lg px-3 py-2 text-xs transition-colors ${
                       isActive
-                        ? 'bg-indigo-50 text-indigo-700 font-bold border-l-4 border-indigo-600'
+                        ? 'bg-[#142D4E] text-white font-bold shadow-2xs'
                         : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 font-medium'
                     }`
                   }
@@ -474,7 +465,7 @@ export default function Layout() {
         </nav>
 
         <div className="p-3 border-t border-slate-100 space-y-2">
-          {['admin', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire'].includes(compte?.role) && (
+          {['admin', 'gfo', 'moona', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire'].includes(compte?.role) && (
             <button
               type="button"
               onClick={() => {
@@ -504,9 +495,9 @@ export default function Layout() {
       {/* 4. Contenu Principal avec paddings adaptatifs */}
       <main className={`flex-1 min-h-0 overflow-y-auto ${estPleinEcran ? 'p-0 overflow-hidden' : location.pathname === '/reseau-ftth' ? 'p-2 sm:p-2.5 bg-slate-100' : location.pathname === '/messagerie' ? 'p-2 sm:p-4 lg:p-5 overflow-hidden bg-slate-50' : 'p-3 sm:p-5 lg:p-8 bg-slate-50'}`}>
         {enInspectionSuperAdmin && (
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D2E3FC] bg-[#E8F0FE] px-4 py-2.5 text-xs text-[#1967D2]">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-2 text-xs text-sky-900">
             <span>
-              <strong>Mode Inspection Super Admin</strong> · Vous consultez actuellement la console de <strong>{compte?.entreprise?.nom || compte?.nom}</strong>.
+              Console : <strong>{compte?.entreprise?.nom || compte?.nom}</strong>
             </span>
             <button
               type="button"
@@ -514,9 +505,9 @@ export default function Layout() {
                 retourSuperAdmin();
                 navigate('/superadmin', { replace: true });
               }}
-              className="rounded-lg bg-[#1A73E8] px-3 py-1 font-semibold text-white hover:bg-[#1765CC] cursor-pointer"
+              className="rounded-lg bg-[#142D4E] px-3 py-1 font-semibold text-white hover:bg-[#1e3f6e] cursor-pointer"
             >
-              ← Retour Super Admin Console
+              ← Retour
             </button>
           </div>
         )}

@@ -136,8 +136,10 @@ export default function ReseauFtth() {
 
   const [modalJoint, setModalJoint] = useState(null);
   const [modalDetailTicket, setModalDetailTicket] = useState(null);
+  const [lightboxPhoto, setLightboxPhoto] = useState(null);
+  const [brokenImgUrls, setBrokenImgUrls] = useState({});
   const [formDetailTicket, setFormDetailTicket] = useState({
-    diagnostic: '', travaux_effectues: '', requisition_statut: 'aucune', matCode: '', matQte: 1,
+    diagnostic: '', travaux_effectues: '', requisition_statut: 'aucune', stockId: '', matCode: '', matQte: 1,
     tube_assigne: '', fibre_assignee: '', tube_reel: '', fibre_reelle: '', motif_changement_brin: '',
   });
   const [formJoint, setFormJoint] = useState({
@@ -2273,16 +2275,13 @@ export default function ReseauFtth() {
       {onglet === 'direction' && (
         <div className="space-y-4">
           <div className="flex justify-between items-center bg-white p-4 rounded-xl border border-slate-200">
-            <div>
-              <h3 className="font-bold text-[#142D4E]">Tableau de bord Direction GFO {villeFiltre ? `(${villeFiltre})` : '(Global)'}</h3>
-              <p className="text-xs text-slate-500">Avancement déploiement, métrage câble et performance SLA des prestataires.</p>
-            </div>
+            <h3 className="font-bold text-[#142D4E]">Direction &amp; SLA {villeFiltre ? `· ${villeFiltre}` : ''}</h3>
             <button
               type="button"
               onClick={() => telechargerRapportDirectionPdf(dash, villeFiltre, compte?.entreprise?.nom || 'GFO Guinée')}
               className="px-4 py-2 rounded-lg bg-[#142D4E] hover:bg-[#1e3f6e] text-white text-xs font-bold cursor-pointer"
             >
-              Télécharger Rapport Direction (PDF)
+              Rapport PDF
             </button>
           </div>
 
@@ -2342,10 +2341,7 @@ export default function ReseauFtth() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h4 className="font-bold text-sm text-[#142D4E]">BOQ Automatique — Métrage Câbles &amp; Équipements</h4>
-                  <p className="text-[11px] text-slate-500">Calculé en temps réel depuis la carte SIG (remplace les fichiers BOQ Excel).</p>
-                </div>
+                <h4 className="font-bold text-sm text-[#142D4E]">BOQ Câbles &amp; Équipements</h4>
                 <button
                   type="button"
                   onClick={() => {
@@ -2374,7 +2370,7 @@ export default function ReseauFtth() {
                   }}
                   className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
                 >
-                  Exporter BOQ (Excel)
+                  Exporter CSV
                 </button>
               </div>
               <div className="overflow-x-auto">
@@ -2420,10 +2416,7 @@ export default function ReseauFtth() {
             </div>
 
             <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
-              <div>
-                <h4 className="font-bold text-sm text-[#142D4E]">Planning &amp; Suivi par SRO</h4>
-                <p className="text-[11px] text-slate-500">Répartition du linéaire optique, des joints et des pannes par zone SRO.</p>
-              </div>
+              <h4 className="font-bold text-sm text-[#142D4E]">Suivi par SRO</h4>
               <div className="overflow-x-auto max-h-72 overflow-y-auto">
                 <table className="w-full text-xs">
                   <thead className="bg-slate-50 border-b text-slate-600">
@@ -2854,71 +2847,204 @@ export default function ReseauFtth() {
         </div>
       )}
 
-      {/* MODAL NOUVEAU TICKET */}
-      {modalTicket && (
-        <div className="fixed inset-0 bg-black/50 z-[1200] flex items-center justify-center p-4">
-          <form onSubmit={creerTicket} className="bg-white rounded-xl max-w-lg w-full p-5 space-y-3">
-            <h3 className="text-lg font-bold text-[#142D4E]">Nouveau Ticket de Maintenance Réseau</h3>
-            <div className="grid grid-cols-2 gap-3">
-              <select value={formTicket.element_type} onChange={(e) => setFormTicket({ ...formTicket, element_type: e.target.value })} className="border rounded-lg px-3 py-2 text-sm">
-                <option value="cable">Câble</option>
-                <option value="spc">Boîte SPC</option>
-                <option value="pbo">Boîte PBO</option>
-                <option value="poteau">Poteau</option>
-                <option value="autre">Autre</option>
-              </select>
-              <input placeholder="Code élément (ex. CKYMTT01-144FO-02)" value={formTicket.element_code} onChange={(e) => setFormTicket({ ...formTicket, element_code: e.target.value })} className="border rounded-lg px-3 py-2 text-sm" />
-              <select value={formTicket.cause} onChange={(e) => setFormTicket({ ...formTicket, cause: e.target.value })} className="border rounded-lg px-3 py-2 text-sm">
-                {CAUSES.map((c) => <option key={c.val} value={c.val}>{c.label}</option>)}
-              </select>
-              <select value={formTicket.priorite} onChange={(e) => setFormTicket({ ...formTicket, priorite: e.target.value })} className="border rounded-lg px-3 py-2 text-sm">
-                <option value="critique">Critique (Coupure TRUNK)</option>
-                <option value="haute">Haute (Distribution)</option>
-                <option value="normale">Normale (PBO / Maintenance)</option>
-              </select>
-            </div>
-            <div className="bg-sky-50 border border-sky-200 rounded-lg p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div>
-                <div className="font-bold text-[#142D4E]">Diagnostic Photo IA (optionnel)</div>
-                <div className="text-[11px] text-slate-600">Chargez une photo de la panne pour pré-remplir automatiquement la cause et le diagnostic.</div>
+      {/* MODAL NOUVEAU TICKET — DYNAMIQUE SELON LE TYPE D'ÉLÉMENT */}
+      {modalTicket && (() => {
+        const causesParType = {
+          cable: ['cable_coupe', 'cable_brule', 'cable_vandalise', 'autre'],
+          pbo: ['pbo_sature', 'defaut_soudure', 'densification', 'autre'],
+          spc: ['defaut_soudure', 'densification', 'autre'],
+          poteau: ['poteau_endommage', 'autre'],
+          autre: CAUSES.map((c) => c.val),
+        };
+        const causesAutorisees = CAUSES.filter((c) => (causesParType[formTicket.element_type] || causesParType.autre).includes(c.val));
+        const labelCode = {
+          cable: 'Code du câble',
+          pbo: 'Code du PBO',
+          spc: 'Code du SPC',
+          poteau: 'Code du poteau',
+          autre: 'Référence',
+        }[formTicket.element_type] || 'Code';
+
+        return (
+          <div className="fixed inset-0 bg-black/50 z-[1200] flex items-center justify-center p-4">
+            <form onSubmit={creerTicket} className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <h3 className="text-base font-bold text-[#142D4E]">Nouveau ticket</h3>
+                <label className="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#0284C7] border border-sky-200 text-xs font-bold cursor-pointer">
+                  {analyseIaEnCours ? 'Analyse...' : 'Analyser une photo'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={analyseIaEnCours}
+                    onChange={(e) => lancerDiagnosticPhotoIa(e.target.files?.[0])}
+                  />
+                </label>
               </div>
-              <label className="px-3 py-1.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold cursor-pointer">
-                {analyseIaEnCours ? 'Analyse IA...' : 'Analyser une photo'}
+
+              {/* Choix clair du type d'intervention */}
+              <div className="grid grid-cols-4 gap-1.5 bg-slate-100 p-1 rounded-xl">
+                {[
+                  { id: 'cable', lbl: 'Câble' },
+                  { id: 'pbo', lbl: 'PBO' },
+                  { id: 'spc', lbl: 'SPC' },
+                  { id: 'poteau', lbl: 'Poteau' },
+                ].map((tp) => {
+                  const actif = formTicket.element_type === tp.id;
+                  return (
+                    <button
+                      key={tp.id}
+                      type="button"
+                      onClick={() => {
+                        const defCause = (causesParType[tp.id] || ['autre'])[0];
+                        setFormTicket({ ...formTicket, element_type: tp.id, cause: defCause });
+                      }}
+                      className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
+                        actif ? 'bg-white text-[#142D4E] shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {tp.lbl}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
                 <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  disabled={analyseIaEnCours}
-                  onChange={(e) => lancerDiagnosticPhotoIa(e.target.files?.[0])}
+                  required
+                  placeholder={labelCode}
+                  value={formTicket.element_code}
+                  onChange={(e) => setFormTicket({ ...formTicket, element_code: e.target.value })}
+                  className="border border-slate-200 rounded-xl px-3 py-2.5 text-sm"
                 />
-              </label>
-            </div>
-            <div className="grid grid-cols-2 gap-3 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
-              <div>
-                <label className="text-[11px] font-bold text-slate-600">Tube de soudure assigné (GFO)</label>
-                <input type="number" min="1" max="24" placeholder="Ex. 2 (Orange)" value={formTicket.tube_assigne} onChange={(e) => setFormTicket({ ...formTicket, tube_assigne: e.target.value })} className="w-full border bg-white rounded-lg px-2.5 py-1.5 text-sm mt-0.5" />
+                <select
+                  value={formTicket.cause}
+                  onChange={(e) => setFormTicket({ ...formTicket, cause: e.target.value })}
+                  className="border border-slate-200 rounded-xl px-3 py-2.5 text-sm bg-white"
+                >
+                  {causesAutorisees.map((c) => <option key={c.val} value={c.val}>{c.label}</option>)}
+                </select>
               </div>
-              <div>
-                <label className="text-[11px] font-bold text-slate-600">Brin / Fibre assigné</label>
-                <input type="number" min="1" max="288" placeholder="N° fibre" value={formTicket.fibre_assignee} onChange={(e) => setFormTicket({ ...formTicket, fibre_assignee: e.target.value })} className="w-full border bg-white rounded-lg px-2.5 py-1.5 text-sm mt-0.5" />
+
+              {/* Champs spécifiques selon le type sélectionné */}
+              {formTicket.element_type === 'cable' && (
+                <div className="grid grid-cols-3 gap-2.5">
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Distance OTDR (m)"
+                    value={formTicket.distance_otdr_m}
+                    onChange={(e) => setFormTicket({ ...formTicket, distance_otdr_m: e.target.value })}
+                    className="border border-slate-200 rounded-xl px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    max="24"
+                    placeholder="Tube"
+                    value={formTicket.tube_assigne}
+                    onChange={(e) => setFormTicket({ ...formTicket, tube_assigne: e.target.value })}
+                    className="border border-slate-200 rounded-xl px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    max="288"
+                    placeholder="Brin"
+                    value={formTicket.fibre_assignee}
+                    onChange={(e) => setFormTicket({ ...formTicket, fibre_assignee: e.target.value })}
+                    className="border border-slate-200 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
+
+              {formTicket.element_type === 'spc' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    type="number"
+                    min="1"
+                    max="24"
+                    placeholder="Tube à souder"
+                    value={formTicket.tube_assigne}
+                    onChange={(e) => setFormTicket({ ...formTicket, tube_assigne: e.target.value })}
+                    className="border border-slate-200 rounded-xl px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="number"
+                    min="1"
+                    max="288"
+                    placeholder="Brin à souder"
+                    value={formTicket.fibre_assignee}
+                    onChange={(e) => setFormTicket({ ...formTicket, fibre_assignee: e.target.value })}
+                    className="border border-slate-200 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
+
+              {formTicket.element_type === 'pbo' && (
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    type="number"
+                    min="1"
+                    max="16"
+                    placeholder="Port PBO (1-16)"
+                    value={formTicket.port_assigne}
+                    onChange={(e) => setFormTicket({ ...formTicket, port_assigne: e.target.value })}
+                    className="border border-slate-200 rounded-xl px-3 py-2 text-sm"
+                  />
+                  <input
+                    placeholder="Code SRO"
+                    value={formTicket.sro_code}
+                    onChange={(e) => setFormTicket({ ...formTicket, sro_code: e.target.value })}
+                    className="border border-slate-200 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
+
+              <input
+                required
+                placeholder="Objet de l'intervention"
+                value={formTicket.titre}
+                onChange={(e) => setFormTicket({ ...formTicket, titre: e.target.value })}
+                className="w-full border border-slate-200 rounded-xl px-3 py-2.5 text-sm"
+              />
+
+              <textarea
+                rows="2"
+                placeholder="Note (optionnel)"
+                value={formTicket.description}
+                onChange={(e) => setFormTicket({ ...formTicket, description: e.target.value })}
+                className="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm"
+              />
+
+              <div className="grid grid-cols-2 gap-3">
+                <select
+                  value={formTicket.prestataire_compte_id}
+                  onChange={(e) => setFormTicket({ ...formTicket, prestataire_compte_id: e.target.value })}
+                  className="border border-slate-200 rounded-xl px-3 py-2.5 text-sm bg-white"
+                >
+                  <option value="">Prestataire...</option>
+                  {toArr(dash?.prestataires).map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
+                </select>
+                <select
+                  value={formTicket.priorite}
+                  onChange={(e) => setFormTicket({ ...formTicket, priorite: e.target.value })}
+                  className="border border-slate-200 rounded-xl px-3 py-2.5 text-sm bg-white"
+                >
+                  <option value="critique">Priorité critique</option>
+                  <option value="haute">Priorité haute</option>
+                  <option value="normale">Priorité normale</option>
+                </select>
               </div>
-            </div>
-            <input required placeholder="Titre de l'intervention" value={formTicket.titre} onChange={(e) => setFormTicket({ ...formTicket, titre: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" />
-            <textarea rows="2" placeholder="Description" value={formTicket.description} onChange={(e) => setFormTicket({ ...formTicket, description: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" />
-            <div className="grid grid-cols-2 gap-3">
-              <select value={formTicket.prestataire_compte_id} onChange={(e) => setFormTicket({ ...formTicket, prestataire_compte_id: e.target.value })} className="border rounded-lg px-3 py-2 text-sm">
-                <option value="">Assigner un prestataire...</option>
-                {toArr(dash?.prestataires).map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
-              </select>
-              <input placeholder="Code SRO" value={formTicket.sro_code} onChange={(e) => setFormTicket({ ...formTicket, sro_code: e.target.value })} className="border rounded-lg px-3 py-2 text-sm" />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setModalTicket(false)} className="px-4 py-2 rounded-lg border text-sm">Annuler</button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-[#0284C7] text-white text-sm font-semibold">Créer le ticket</button>
-            </div>
-          </form>
-        </div>
-      )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setModalTicket(false)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold cursor-pointer">Annuler</button>
+                <button type="submit" className="px-5 py-2 rounded-xl bg-[#142D4E] hover:bg-[#1e3f6e] text-white text-xs font-bold cursor-pointer">Créer</button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {/* MODAL AJOUT JOINT */}
       {modalJoint && (
@@ -3030,111 +3156,210 @@ export default function ReseauFtth() {
               </div>
             )}
 
-            {/* Galerie réelle des Photos terrain déjà envoyées */}
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
-              <div className="text-xs font-extrabold text-[#142D4E]">Photos de l&apos;intervention</div>
+            {/* Photos adaptées au type d'intervention + Visionneuse Plein Écran */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+              <div className="text-xs font-bold text-[#142D4E]">Photos</div>
               {(() => {
-                const gal = [
-                  ...(Array.isArray(modalDetailTicket.photos_avant_json) ? modalDetailTicket.photos_avant_json.map((u) => ({ label: 'Avant panne', url: u })) : []),
-                  ...(Array.isArray(modalDetailTicket.photos_apres_json) ? modalDetailTicket.photos_apres_json.map((u) => ({ label: 'Après réparation', url: u })) : []),
-                  ...(modalDetailTicket.photo_plan_soudure ? [{ label: 'Plan de soudure', url: modalDetailTicket.photo_plan_soudure }] : []),
-                  ...(modalDetailTicket.photo_jarretierage_sro ? [{ label: 'Jarretiérage SRO', url: modalDetailTicket.photo_jarretierage_sro }] : []),
-                ];
-                return gal.length === 0 ? (
-                  <div className="text-xs text-slate-400">Aucune photo terrain transmise pour le moment.</div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {gal.map((ph, i) => (
-                      <a key={i} href={ph.url} target="_blank" rel="noreferrer" className="block group rounded-lg overflow-hidden border border-slate-300 bg-white">
-                        <img src={ph.url} alt={ph.label} className="w-full h-24 object-cover group-hover:scale-105 transition" />
-                        <div className="px-2 py-1 text-[10.5px] font-bold text-slate-700 truncate">{ph.label}</div>
-                      </a>
-                    ))}
+                const tType = modalDetailTicket.element_type || 'cable';
+                const slots = tType === 'poteau'
+                  ? [
+                      { id: 'avant', lbl: 'Avant', urls: toArr(modalDetailTicket.photos_avant_json) },
+                      { id: 'apres', lbl: 'Après', urls: toArr(modalDetailTicket.photos_apres_json) },
+                    ]
+                  : (tType === 'pbo' || tType === 'spc')
+                    ? [
+                        { id: 'avant', lbl: 'Boîtier ouvert', urls: toArr(modalDetailTicket.photos_avant_json) },
+                        { id: 'plan_soudure', lbl: 'Soudure / Cassette', urls: modalDetailTicket.photo_plan_soudure ? [modalDetailTicket.photo_plan_soudure] : [] },
+                        { id: 'apres', lbl: 'Boîtier fermé', urls: toArr(modalDetailTicket.photos_apres_json) },
+                        ...(modalDetailTicket.cause === 'densification' || modalDetailTicket.photo_jarretierage_sro
+                          ? [{ id: 'jarretierage_sro', lbl: 'Jarretiérage SRO', urls: modalDetailTicket.photo_jarretierage_sro ? [modalDetailTicket.photo_jarretierage_sro] : [] }]
+                          : []),
+                      ]
+                    : [
+                        { id: 'avant', lbl: 'Avant coupure', urls: toArr(modalDetailTicket.photos_avant_json) },
+                        { id: 'plan_soudure', lbl: 'Manchon / Soudure', urls: modalDetailTicket.photo_plan_soudure ? [modalDetailTicket.photo_plan_soudure] : [] },
+                        { id: 'apres', lbl: 'Après réparation', urls: toArr(modalDetailTicket.photos_apres_json) },
+                      ];
+
+                return (
+                  <div className={`grid gap-3 ${slots.length === 2 ? 'grid-cols-2' : slots.length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3'}`}>
+                    {slots.map((slot) => {
+                      const validUrls = slot.urls.filter((u) => u && !brokenImgUrls[u]);
+                      const lastUrl = validUrls[validUrls.length - 1];
+                      return (
+                        <div key={slot.id} className="rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col">
+                          {lastUrl ? (
+                            <button
+                              type="button"
+                              onClick={() => setLightboxPhoto({ url: lastUrl, label: `${modalDetailTicket.reference} · ${slot.lbl}`, all: validUrls })}
+                              className="relative group w-full h-32 bg-slate-900 overflow-hidden cursor-zoom-in"
+                            >
+                              <img
+                                src={lastUrl}
+                                alt={slot.lbl}
+                                onError={() => setBrokenImgUrls((prev) => ({ ...prev, [lastUrl]: true }))}
+                                className="w-full h-full object-cover group-hover:scale-105 transition"
+                              />
+                              <span className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-md bg-black/65 text-white text-[10px] font-bold">
+                                Agrandir {validUrls.length > 1 ? `(${validUrls.length})` : ''}
+                              </span>
+                            </button>
+                          ) : (
+                            <div className="h-24 flex items-center justify-center text-[11px] text-slate-400 bg-slate-50/70">
+                              Aucune photo
+                            </div>
+                          )}
+                          <div className="p-2 flex items-center justify-between gap-1 border-t border-slate-100">
+                            <span className="text-[11px] font-bold text-slate-700 truncate">{slot.lbl}</span>
+                            <label className="px-2 py-1 rounded-md bg-sky-50 hover:bg-sky-100 text-[#0284C7] text-[10.5px] font-bold cursor-pointer shrink-0">
+                              {lastUrl ? 'Ajouter' : '+ Photo'}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={async (e) => {
+                                  const f = e.target.files?.[0];
+                                  if (!f) return;
+                                  const fd = new FormData();
+                                  fd.append('type', slot.id);
+                                  fd.append('photo', f);
+                                  try {
+                                    const res = await api.post(`/ftth/tickets/${modalDetailTicket.id}/photo`, fd);
+                                    setModalDetailTicket(res.ticket);
+                                    setMessage('Photo enregistrée.');
+                                    chargerTout(undefined, true);
+                                  } catch (err) {
+                                    setErreur(err.message);
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })()}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1.5 border-t border-slate-200 text-[11px]">
-                {[
-                  { id: 'avant', lbl: '+ Photo Avant' },
-                  { id: 'apres', lbl: '+ Photo Après' },
-                  { id: 'plan_soudure', lbl: '+ Photo Soudure' },
-                  { id: 'jarretierage_sro', lbl: '+ Photo SRO' },
-                ].map((pt) => (
-                  <label key={pt.id} className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-sky-50 text-center font-bold text-[#142D4E] cursor-pointer">
-                    {pt.lbl}
+            </div>
+
+            {/* Sélection directe dans le Stock (déduction automatique, zéro saisie manuelle) */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[#142D4E]">Matériel utilisé</span>
+                {peutGererGfo && (
+                  <button
+                    type="button"
+                    onClick={() => { setModalDetailTicket(null); changerOnglet('stock'); }}
+                    className="text-[11px] font-bold text-[#0284C7] hover:underline cursor-pointer"
+                  >
+                    Gérer le stock →
+                  </button>
+                )}
+              </div>
+
+              {Array.isArray(modalDetailTicket.materiel_consomme_json) && modalDetailTicket.materiel_consomme_json.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {modalDetailTicket.materiel_consomme_json.map((m, idx) => {
+                    const uid = m.uid || String(idx);
+                    return (
+                      <span key={uid} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-bold text-slate-800">
+                        <span>{m.article || m.nom || m.code || m.code_article}</span>
+                        <span className="text-[#0284C7]">× {m.quantite} {m.unite || 'u'}</span>
+                        {modalDetailTicket.statut !== 'cloture' && (
+                          <button
+                            type="button"
+                            title="Retirer et remettre en stock"
+                            onClick={async () => {
+                              try {
+                                const res = await api.delete(`/ftth/tickets/${modalDetailTicket.id}/consommer-stock/${encodeURIComponent(uid)}`);
+                                if (res?.ticket) setModalDetailTicket(res.ticket);
+                                chargerTout(undefined, true);
+                              } catch (err) {
+                                setErreur(err.message);
+                              }
+                            }}
+                            className="ml-0.5 text-slate-400 hover:text-rose-600 font-bold cursor-pointer"
+                          >
+                            &times;
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              {modalDetailTicket.statut !== 'cloture' && (() => {
+                const lignesDispo = toArr(stockTampon?.lignes).filter((l) => {
+                  if (Number(l.quantite_restante) <= 0) return false;
+                  if (modalDetailTicket.prestataire_compte_id && Number(l.prestataire_compte_id) !== Number(modalDetailTicket.prestataire_compte_id)) {
+                    return false;
+                  }
+                  return true;
+                });
+                const fallbackDispo = lignesDispo.length > 0
+                  ? lignesDispo
+                  : toArr(stockTampon?.lignes).filter((l) => Number(l.quantite_restante) > 0);
+                const chosenId = formDetailTicket.stockId || (fallbackDispo[0]?.id ? String(fallbackDispo[0].id) : '');
+
+                if (fallbackDispo.length === 0) {
+                  return (
+                    <div className="text-slate-500">
+                      Aucun article disponible dans le stock.
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid grid-cols-12 gap-2 pt-1">
+                    <select
+                      value={chosenId}
+                      onChange={(e) => setFormDetailTicket({ ...formDetailTicket, stockId: e.target.value })}
+                      className="col-span-7 border border-slate-200 bg-white rounded-lg px-2.5 py-2 text-xs font-semibold text-slate-800"
+                    >
+                      {fallbackDispo.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.article_nom} — {s.quantite_restante} {s.unite} dispo
+                        </option>
+                      ))}
+                    </select>
                     <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (!f) return;
-                        const fd = new FormData();
-                        fd.append('type', pt.id);
-                        fd.append('photo', f);
+                      type="number"
+                      min="0.1"
+                      step="0.1"
+                      value={formDetailTicket.matQte}
+                      onChange={(e) => setFormDetailTicket({ ...formDetailTicket, matQte: Number(e.target.value) })}
+                      className="col-span-2 border border-slate-200 bg-white rounded-lg px-2 py-2 text-xs text-center font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!chosenId) return;
                         try {
-                          const res = await api.post(`/ftth/tickets/${modalDetailTicket.id}/photo`, fd);
-                          setModalDetailTicket(res.ticket);
-                          setMessage(`Photo ${pt.id} enregistrée.`);
+                          const res = await api.post(`/ftth/tickets/${modalDetailTicket.id}/consommer-stock`, {
+                            stock_id: Number(chosenId),
+                            quantite: formDetailTicket.matQte || 1,
+                          });
+                          if (res?.ticket) setModalDetailTicket(res.ticket);
+                          setFormDetailTicket((prev) => ({ ...prev, matQte: 1 }));
+                          setMessage('Matériel déduit du stock.');
                           chargerTout(undefined, true);
                         } catch (err) {
                           setErreur(err.message);
                         }
                       }}
-                    />
-                  </label>
-                ))}
-              </div>
+                      className="col-span-3 rounded-lg bg-[#142D4E] hover:bg-[#1e3f6e] text-white font-bold text-xs cursor-pointer"
+                    >
+                      Utiliser
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
 
-            {/* Matériel consommé déjà déclaré par le prestataire */}
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
-              <div className="font-extrabold text-[#142D4E]">Matériel consommé (Stock Tampon)</div>
-              {Array.isArray(modalDetailTicket.materiel_consomme_json) && modalDetailTicket.materiel_consomme_json.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5">
-                  {modalDetailTicket.materiel_consomme_json.map((m, idx) => (
-                    <span key={idx} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold text-slate-800">
-                      {m.nom || m.code || m.article_code} : <span className="text-[#0284C7]">{m.quantite} {m.unite || ''}</span>
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-slate-400">Aucun matériel consommé déclaré sur cette fiche.</div>
-              )}
-              <div className="grid grid-cols-12 gap-2 pt-1">
-                <input
-                  placeholder="Article ou code matériel"
-                  value={formDetailTicket.matCode}
-                  onChange={(e) => setFormDetailTicket({ ...formDetailTicket, matCode: e.target.value })}
-                  className="col-span-7 border bg-white rounded-lg px-2.5 py-1.5 text-xs"
-                />
-                <input
-                  type="number"
-                  min="0.1"
-                  step="0.1"
-                  placeholder="Qté"
-                  value={formDetailTicket.matQte}
-                  onChange={(e) => setFormDetailTicket({ ...formDetailTicket, matQte: Number(e.target.value) })}
-                  className="col-span-2 border bg-white rounded-lg px-2 py-1.5 text-xs"
-                />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!formDetailTicket.matCode.trim()) return;
-                    const mats = Array.isArray(modalDetailTicket.materiel_consomme_json) ? [...modalDetailTicket.materiel_consomme_json] : [];
-                    mats.push({ article: formDetailTicket.matCode.trim(), code: formDetailTicket.matCode.trim(), quantite: formDetailTicket.matQte || 1, unite: 'u' });
-                    await majTicket(modalDetailTicket.id, { materiel_consomme_json: mats });
-                    setModalDetailTicket((prev) => (prev ? { ...prev, materiel_consomme_json: mats } : prev));
-                    setFormDetailTicket((prev) => ({ ...prev, matCode: '', matQte: 1 }));
-                  }}
-                  className="col-span-3 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold text-xs cursor-pointer"
-                >
-                  + Ajouter
-                </button>
-              </div>
-            </div>
-
-            {/* Bloc Double Contrôle Brin de Soudure */}
+            {/* Bloc Brin de Soudure (masqué pour les interventions sur poteau) */}
+            {modalDetailTicket.element_type !== 'poteau' && (
             <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-3 space-y-2 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-extrabold text-[#142D4E]">Consigne &amp; Suivi du Brin de Soudure</span>
@@ -3187,14 +3412,15 @@ export default function ReseauFtth() {
                 )}
               </div>
             </div>
+            )}
 
             {/* Diagnostic & Compte-rendu travaux */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Diagnostic terrain</label>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Diagnostic</label>
                 <textarea
                   rows="2"
-                  placeholder="Diagnostic constaté sur site..."
+                  placeholder="Constat..."
                   value={formDetailTicket.diagnostic}
                   onChange={(e) => setFormDetailTicket({ ...formDetailTicket, diagnostic: e.target.value })}
                   className="w-full border rounded-lg px-3 py-2 text-xs"
@@ -3204,7 +3430,7 @@ export default function ReseauFtth() {
                 <label className="text-xs font-bold text-slate-700 block mb-1">Travaux effectués</label>
                 <textarea
                   rows="2"
-                  placeholder="Détails de la réparation effectuée..."
+                  placeholder="Action réalisée..."
                   value={formDetailTicket.travaux_effectues}
                   onChange={(e) => setFormDetailTicket({ ...formDetailTicket, travaux_effectues: e.target.value })}
                   className="w-full border rounded-lg px-3 py-2 text-xs"
@@ -3217,15 +3443,10 @@ export default function ReseauFtth() {
               <button
                 type="button"
                 onClick={async () => {
-                  const mats = Array.isArray(modalDetailTicket.materiel_consomme_json) ? [...modalDetailTicket.materiel_consomme_json] : [];
-                  if (formDetailTicket.matCode.trim()) {
-                    mats.push({ code: formDetailTicket.matCode.trim(), quantite: formDetailTicket.matQte || 1 });
-                  }
                   await majTicket(modalDetailTicket.id, {
                     diagnostic: formDetailTicket.diagnostic,
                     travaux_effectues: formDetailTicket.travaux_effectues,
                     requisition_statut: formDetailTicket.requisition_statut,
-                    materiel_consomme_json: mats,
                     tube_assigne: formDetailTicket.tube_assigne ? Number(formDetailTicket.tube_assigne) : undefined,
                     fibre_assignee: formDetailTicket.fibre_assignee ? Number(formDetailTicket.fibre_assignee) : undefined,
                     tube_reel: formDetailTicket.tube_reel ? Number(formDetailTicket.tube_reel) : undefined,
@@ -3290,6 +3511,51 @@ export default function ReseauFtth() {
               <button type="submit" className="px-4 py-2 rounded-lg bg-[#142D4E] text-white text-sm font-semibold">Enregistrer</button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* VISIONNEUSE PHOTO PLEIN ÉCRAN (LIGHTBOX) */}
+      {lightboxPhoto && (
+        <div
+          onClick={() => setLightboxPhoto(null)}
+          className="fixed inset-0 bg-black/90 z-[1400] flex flex-col items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-4xl w-full flex flex-col items-center gap-3"
+          >
+            <div className="w-full flex items-center justify-between text-white">
+              <span className="text-sm font-bold">{lightboxPhoto.label}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxPhoto(null)}
+                className="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-xs font-bold cursor-pointer"
+              >
+                Fermer ✕
+              </button>
+            </div>
+            <img
+              src={lightboxPhoto.url}
+              alt={lightboxPhoto.label}
+              className="max-h-[78vh] w-auto max-w-full rounded-xl object-contain shadow-2xl bg-black"
+            />
+            {Array.isArray(lightboxPhoto.all) && lightboxPhoto.all.length > 1 && (
+              <div className="flex flex-wrap justify-center gap-2">
+                {lightboxPhoto.all.map((u, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setLightboxPhoto((prev) => ({ ...prev, url: u }))}
+                    className={`w-14 h-14 rounded-lg overflow-hidden border-2 cursor-pointer ${
+                      lightboxPhoto.url === u ? 'border-sky-400' : 'border-white/25 opacity-70 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={u} alt="" className="w-full h-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

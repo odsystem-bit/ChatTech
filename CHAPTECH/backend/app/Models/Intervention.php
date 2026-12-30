@@ -194,6 +194,8 @@ class Intervention extends TenantModel
 
     protected static function booted(): void
     {
+        parent::booted();
+
         static::saved(function (Intervention $i) {
             $num = strtoupper(trim((string) ($i->client_tel ?: '')));
             if ($num === '' || strlen($num) < 4) {

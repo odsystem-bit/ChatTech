@@ -345,7 +345,7 @@ class AiAdminController extends Controller
         }
 
         return [
-            'entreprise' => Tenant::compte()?->entreprise?->nom ?? 'TELECOM BTP Services',
+            'entreprise' => Tenant::compte()?->entreprise?->nom ?? 'Organisation ChapTech',
             'date' => $today,
             'heure_serveur' => now()->format('H:i'),
             'villes_configurees' => $villesConfigurees,

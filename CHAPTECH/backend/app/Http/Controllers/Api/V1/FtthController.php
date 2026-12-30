@@ -803,7 +803,7 @@ class FtthController extends Controller
         ]);
 
         $entrepriseId = Tenant::entrepriseId();
-        $destDir = public_path("uploads/ftth/rot/{$entrepriseId}");
+        $destDir = storage_path("app/public/ftth/rot/{$entrepriseId}");
         if (!is_dir($destDir)) {
             @mkdir($destDir, 0775, true);
         }
@@ -815,7 +815,7 @@ class FtthController extends Controller
             $code = pathinfo($origName, PATHINFO_FILENAME);
             $safeBase = preg_replace('/[^a-zA-Z0-9._-]/', '_', $code);
             $savedName = \App\Support\ImageOptimizer::saveOptimized($file, $destDir, $safeBase, 1800, 82);
-            $publicPath = "/uploads/ftth/rot/{$entrepriseId}/{$savedName}";
+            $publicPath = "/storage/ftth/rot/{$entrepriseId}/{$savedName}";
             $uploaded++;
 
             $updated = FtthEquipement::where('code', $code)->update(['rot_image_path' => $publicPath]);
@@ -1006,26 +1006,33 @@ class FtthController extends Controller
                 FtthEquipement::where('code', $ticket->element_code)->increment('nb_pannes');
             }
 
-            // Décrémenter automatiquement le stock tampon du prestataire
+            // Décrémenter automatiquement le stock tampon pour tout article non encore déduit en direct
             $materiels = $data['materiel_consomme_json'] ?? $ticket->materiel_consomme_json ?? [];
-            if ($ticket->mode_materiel === 'stock_tampon' && $ticket->prestataire_compte_id && is_array($materiels)) {
-                $mois = now()->format('Y-m');
-                foreach ($materiels as $m) {
-                    $codeArt = trim((string) ($m['code'] ?? $m['article_code'] ?? ''));
+            if ($ticket->mode_materiel === 'stock_tampon' && is_array($materiels)) {
+                foreach ($materiels as &$m) {
+                    if (!empty($m['deduit_stock'])) {
+                        continue;
+                    }
+                    $codeArt = trim((string) ($m['code_article'] ?? $m['article_code'] ?? $m['code'] ?? ''));
                     $qte = (float) ($m['quantite'] ?? 0);
                     if ($codeArt === '' || $qte <= 0) {
                         continue;
                     }
-                    $ligne = FtthStockTampon::where('prestataire_compte_id', $ticket->prestataire_compte_id)
-                        ->where('article_code', $codeArt)
-                        ->where('periode_mois', $mois)
-                        ->first();
+                    $qStock = FtthStockTampon::where('article_code', $codeArt);
+                    if ($ticket->prestataire_compte_id) {
+                        $qStock->where('prestataire_compte_id', $ticket->prestataire_compte_id);
+                    }
+                    $ligne = $qStock->orderByDesc('quantite_restante')->first();
                     if ($ligne) {
                         $ligne->quantite_consommee += $qte;
                         $ligne->quantite_restante = max(0, $ligne->quantite_dotee - $ligne->quantite_consommee);
                         $ligne->save();
+                        $m['deduit_stock'] = true;
+                        $m['stock_id'] = $ligne->id;
                     }
                 }
+                unset($m);
+                $data['materiel_consomme_json'] = $materiels;
             }
         }
 
@@ -1096,6 +1103,90 @@ class FtthController extends Controller
         return response()->json($ticket->fresh()->load(['prestataire:id,nom', 'technicien:id,nom']));
     }
 
+    public function consommerStockTicket(Request $request, int $id)
+    {
+        $ticket = FtthTicketMaintenance::findOrFail($id);
+        $compte = Tenant::compte();
+        if ($compte && $compte->role === 'prestataire' && (int) $ticket->prestataire_compte_id !== (int) $compte->id) {
+            return response()->json(['message' => 'Ticket non assigné à ce prestataire.'], 403);
+        }
+
+        $data = $request->validate([
+            'stock_id' => 'required|integer',
+            'quantite' => 'required|numeric|min:0.01',
+        ]);
+
+        $ligne = FtthStockTampon::findOrFail((int) $data['stock_id']);
+        $qte = round((float) $data['quantite'], 2);
+
+        if ($qte > (float) $ligne->quantite_restante) {
+            return response()->json([
+                'message' => "Stock insuffisant pour {$ligne->article_nom} (disponible : {$ligne->quantite_restante} {$ligne->unite}).",
+            ], 422);
+        }
+
+        $ligne->quantite_consommee = round((float) $ligne->quantite_consommee + $qte, 2);
+        $ligne->quantite_restante = max(0, round((float) $ligne->quantite_dotee - (float) $ligne->quantite_consommee, 2));
+        $ligne->save();
+
+        $mats = is_array($ticket->materiel_consomme_json) ? $ticket->materiel_consomme_json : [];
+        $mats[] = [
+            'uid' => uniqid('mat_'),
+            'stock_id' => $ligne->id,
+            'code_article' => $ligne->article_code,
+            'article' => $ligne->article_nom,
+            'quantite' => $qte,
+            'unite' => $ligne->unite ?: 'u',
+            'deduit_stock' => true,
+            'date' => now()->format('Y-m-d H:i'),
+        ];
+        $ticket->materiel_consomme_json = $mats;
+        $ticket->save();
+
+        $this->bumpFtthCache();
+
+        return response()->json([
+            'ticket' => $ticket->fresh()->load(['prestataire:id,nom', 'technicien:id,nom']),
+            'stock_item' => $ligne->fresh()->load('prestataire:id,nom'),
+        ]);
+    }
+
+    public function retirerStockTicket(Request $request, int $id, string $uid)
+    {
+        $ticket = FtthTicketMaintenance::findOrFail($id);
+        $compte = Tenant::compte();
+        if ($compte && $compte->role === 'prestataire' && (int) $ticket->prestataire_compte_id !== (int) $compte->id) {
+            return response()->json(['message' => 'Ticket non assigné à ce prestataire.'], 403);
+        }
+
+        $mats = is_array($ticket->materiel_consomme_json) ? $ticket->materiel_consomme_json : [];
+        $kept = [];
+        foreach ($mats as $idx => $m) {
+            $matchUid = ($m['uid'] ?? (string) $idx) === $uid;
+            if ($matchUid) {
+                if (!empty($m['deduit_stock']) && !empty($m['stock_id'])) {
+                    $ligne = FtthStockTampon::find((int) $m['stock_id']);
+                    if ($ligne) {
+                        $qte = (float) ($m['quantite'] ?? 0);
+                        $ligne->quantite_consommee = max(0, round((float) $ligne->quantite_consommee - $qte, 2));
+                        $ligne->quantite_restante = max(0, round((float) $ligne->quantite_dotee - (float) $ligne->quantite_consommee, 2));
+                        $ligne->save();
+                    }
+                }
+                continue;
+            }
+            $kept[] = $m;
+        }
+
+        $ticket->materiel_consomme_json = $kept;
+        $ticket->save();
+        $this->bumpFtthCache();
+
+        return response()->json([
+            'ticket' => $ticket->fresh()->load(['prestataire:id,nom', 'technicien:id,nom']),
+        ]);
+    }
+
     public function uploadTicketPhoto(Request $request, int $id)
     {
         $ticket = FtthTicketMaintenance::findOrFail($id);
@@ -1104,8 +1195,8 @@ class FtthController extends Controller
             'photo' => 'required|file|mimes:jpg,jpeg,png,webp|max:12288',
         ]);
 
-        $entrepriseId = Tenant::entrepriseId();
-        $dir = public_path("uploads/ftth/tickets/{$entrepriseId}/{$ticket->id}");
+        $entrepriseId = Tenant::entrepriseId() ?: $ticket->entreprise_id;
+        $dir = storage_path("app/public/ftth/tickets/{$entrepriseId}/{$ticket->id}");
         if (!is_dir($dir)) {
             @mkdir($dir, 0775, true);
         }
@@ -1113,15 +1204,15 @@ class FtthController extends Controller
         $file = $request->file('photo');
         $baseName = $request->input('type') . '_' . time() . '_' . rand(100, 999);
         $name = \App\Support\ImageOptimizer::saveOptimized($file, $dir, $baseName, 1600, 78);
-        $url = "/uploads/ftth/tickets/{$entrepriseId}/{$ticket->id}/{$name}";
+        $url = "/storage/ftth/tickets/{$entrepriseId}/{$ticket->id}/{$name}";
 
         $type = $request->input('type');
         if ($type === 'avant') {
-            $arr = $ticket->photos_avant_json ?? [];
+            $arr = array_values(array_filter($ticket->photos_avant_json ?? [], fn ($u) => is_string($u) && $u !== ''));
             $arr[] = $url;
             $ticket->photos_avant_json = $arr;
         } elseif ($type === 'apres') {
-            $arr = $ticket->photos_apres_json ?? [];
+            $arr = array_values(array_filter($ticket->photos_apres_json ?? [], fn ($u) => is_string($u) && $u !== ''));
             $arr[] = $url;
             $ticket->photos_apres_json = $arr;
         } elseif ($type === 'plan_soudure') {
@@ -1130,10 +1221,11 @@ class FtthController extends Controller
             $ticket->photo_jarretierage_sro = $url;
         }
         $ticket->save();
+        $this->bumpFtthCache();
 
         return response()->json([
             'url' => $url,
-            'ticket' => $ticket->fresh(),
+            'ticket' => $ticket->fresh()->load(['prestataire:id,nom', 'technicien:id,nom']),
         ], 201);
     }
 
@@ -1190,21 +1282,25 @@ class FtthController extends Controller
     public function stockTampon(Request $request)
     {
         $compte = Tenant::compte();
-        $mois = $request->query('mois', now()->format('Y-m'));
+        $mois = $request->query('mois');
 
         $query = FtthStockTampon::with('prestataire:id,nom,identifiant')
-            ->where('periode_mois', $mois)
+            ->when($mois, fn ($q) => $q->where('periode_mois', $mois), fn ($q) => $q->where(function ($sub) {
+                $sub->where('quantite_restante', '>', 0)->orWhere('periode_mois', now()->format('Y-m'));
+            }))
             ->orderBy('prestataire_compte_id')
             ->orderBy('article_nom');
 
         if ($compte && $compte->role === 'prestataire') {
             $query->where('prestataire_compte_id', $compte->id);
+        } elseif ($compte && $compte->role === 'technicien' && $compte->prestataire_compte_id) {
+            $query->where('prestataire_compte_id', $compte->prestataire_compte_id);
         } elseif ($pId = $request->query('prestataire_id')) {
             $query->where('prestataire_compte_id', (int) $pId);
         }
 
         return response()->json([
-            'periode_mois' => $mois,
+            'periode_mois' => $mois ?: now()->format('Y-m'),
             'lignes' => $query->get(),
         ]);
     }

@@ -639,7 +639,7 @@ class FatController extends Controller
                 'ports_occupes' => $bilanInit['ports_occupes'],
                 'photo_url' => $photoUrl,
                 'dernier_technicien' => $ivRef->chef_nom ?: 'Technicien terrain',
-                'derniere_equipe' => $ivRef->equipe?->nom ?: 'TELECOM BTP Services',
+                'derniere_equipe' => $ivRef->equipe?->nom ?: 'Équipe terrain',
             ]);
             $virtuel->id = 'virt_' . $cle;
             $fatsUnifies[$cle] = $virtuel;

@@ -2,9 +2,9 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
+use App\Support\Tenant\TenantModel;
 
-class ReferentielFat extends Model
+class ReferentielFat extends TenantModel
 {
     protected $table = 'referentiel_fats';
     public $incrementing = true;

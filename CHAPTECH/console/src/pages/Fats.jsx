@@ -774,7 +774,7 @@ export default function Fats() {
                   </p>
 
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Équipe : <strong>{fatSelectionne.derniere_equipe || 'TELECOM BTP Services'}</strong> • Tech : {fatSelectionne.dernier_technicien || 'Équipe terrain'}
+                    Équipe : <strong>{fatSelectionne.derniere_equipe || 'Équipe terrain'}</strong> • Tech : {fatSelectionne.dernier_technicien || 'Technicien'}
                   </p>
 
                   <div className="mt-3 flex items-center gap-2">

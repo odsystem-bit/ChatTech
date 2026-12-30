@@ -247,6 +247,8 @@ Route::prefix('v1')->group(function () {
             Route::post('tickets', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeTicket']);
             Route::patch('tickets/{id}', [\App\Http\Controllers\Api\V1\FtthController::class, 'updateTicket']);
             Route::post('tickets/{id}/photo', [\App\Http\Controllers\Api\V1\FtthController::class, 'uploadTicketPhoto']);
+            Route::post('tickets/{id}/consommer-stock', [\App\Http\Controllers\Api\V1\FtthController::class, 'consommerStockTicket']);
+            Route::delete('tickets/{id}/consommer-stock/{uid}', [\App\Http\Controllers\Api\V1\FtthController::class, 'retirerStockTicket']);
             Route::post('tickets/{id}/joint', [\App\Http\Controllers\Api\V1\FtthController::class, 'ajouterJoint']);
             Route::post('equipements', [\App\Http\Controllers\Api\V1\FtthController::class, 'storeEquipement']);
             Route::patch('equipements/{id}', [\App\Http\Controllers\Api\V1\FtthController::class, 'updateEquipement']);

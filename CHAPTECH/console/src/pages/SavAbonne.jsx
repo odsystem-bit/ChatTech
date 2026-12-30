@@ -108,12 +108,7 @@ export default function SavAbonne() {
     <div className="space-y-5">
       {/* En-tête simple ChapTech / MOONA */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-extrabold text-[#142D4E]">SAV Abonnés</h1>
-          <p className="text-xs text-slate-500">
-            Réception des signalements clients (/abonne), dispatch équipe interne ou escalade vers le gestionnaire réseau (GFO) si la panne vient de la fibre.
-          </p>
-        </div>
+        <h1 className="text-xl font-bold text-[#142D4E]">SAV Abonnés</h1>
         <div className="flex items-center gap-2">
           <a
             href="/abonne"
@@ -275,15 +270,15 @@ export default function SavAbonne() {
       {/* Gestion des numéros de ligne */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <form onSubmit={enregistrerLigne} className="lg:col-span-5 bg-white rounded-xl border border-slate-200 p-4 space-y-2.5">
-          <h3 className="text-sm font-extrabold text-[#142D4E]">Attribuer un Numéro de Ligne</h3>
+          <h3 className="text-sm font-bold text-[#142D4E]">Nouvelle ligne abonné</h3>
           <div className="grid grid-cols-2 gap-2">
-            <input required placeholder="N° Ligne (ex. MN-2026-003)" value={formLigne.numero_ligne} onChange={(e) => setFormLigne({ ...formLigne, numero_ligne: e.target.value })} className="border rounded-lg px-2.5 py-1.5 text-xs uppercase" />
-            <input required placeholder="Nom complet client" value={formLigne.nom_abonne} onChange={(e) => setFormLigne({ ...formLigne, nom_abonne: e.target.value })} className="border rounded-lg px-2.5 py-1.5 text-xs" />
-            <input placeholder="Téléphone" value={formLigne.telephone} onChange={(e) => setFormLigne({ ...formLigne, telephone: e.target.value })} className="border rounded-lg px-2.5 py-1.5 text-xs" />
-            <input placeholder="Ville / Commune" value={formLigne.ville_zone} onChange={(e) => setFormLigne({ ...formLigne, ville_zone: e.target.value })} className="border rounded-lg px-2.5 py-1.5 text-xs" />
-            <input placeholder="Quartier" value={formLigne.quartier} onChange={(e) => setFormLigne({ ...formLigne, quartier: e.target.value })} className="border rounded-lg px-2.5 py-1.5 text-xs" />
-            <input placeholder="Code PBO (optionnel)" value={formLigne.pbo_code} onChange={(e) => setFormLigne({ ...formLigne, pbo_code: e.target.value })} className="border rounded-lg px-2.5 py-1.5 text-xs" />
-            <input type="number" min="1" max="32" placeholder="Port PBO" value={formLigne.pbo_port} onChange={(e) => setFormLigne({ ...formLigne, pbo_port: e.target.value })} className="border rounded-lg px-2.5 py-1.5 text-xs" />
+            <input required placeholder="N° ligne" value={formLigne.numero_ligne} onChange={(e) => setFormLigne({ ...formLigne, numero_ligne: e.target.value })} className="border rounded-lg px-2.5 py-2 text-xs uppercase" />
+            <input required placeholder="Nom du client" value={formLigne.nom_abonne} onChange={(e) => setFormLigne({ ...formLigne, nom_abonne: e.target.value })} className="border rounded-lg px-2.5 py-2 text-xs" />
+            <input placeholder="Téléphone" value={formLigne.telephone} onChange={(e) => setFormLigne({ ...formLigne, telephone: e.target.value })} className="border rounded-lg px-2.5 py-2 text-xs" />
+            <input placeholder="Ville / Commune" value={formLigne.ville_zone} onChange={(e) => setFormLigne({ ...formLigne, ville_zone: e.target.value })} className="border rounded-lg px-2.5 py-2 text-xs" />
+            <input placeholder="Quartier" value={formLigne.quartier} onChange={(e) => setFormLigne({ ...formLigne, quartier: e.target.value })} className="border rounded-lg px-2.5 py-2 text-xs" />
+            <input placeholder="Code PBO" value={formLigne.pbo_code} onChange={(e) => setFormLigne({ ...formLigne, pbo_code: e.target.value })} className="border rounded-lg px-2.5 py-2 text-xs" />
+            <input type="number" min="1" max="32" placeholder="Port" value={formLigne.pbo_port} onChange={(e) => setFormLigne({ ...formLigne, pbo_port: e.target.value })} className="border rounded-lg px-2.5 py-2 text-xs" />
           </div>
           <button type="submit" className="w-full py-2 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold cursor-pointer">
             Enregistrer la ligne

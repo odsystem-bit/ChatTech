@@ -6,11 +6,17 @@ import { useCharge } from '../components/ui.jsx';
 
 const ROLE_LABELS = {
   super_admin: 'Super Admin',
-  admin: 'Administrateur',
+  admin: 'Admin',
   coordonnateur: 'Coordonnateur',
   superviseur: 'Superviseur',
   conformite: 'Conformité',
-  gestionnaire: 'Gestionnaire Stock',
+  gestionnaire: 'Stock',
+  rh: 'RH',
+  comptable: 'Comptable',
+  gfo: 'Réseau FTTH',
+  prestataire: 'Prestataire',
+  logistique: 'Logistique',
+  moona: 'SAV Abonné',
   chef: "Chef d'équipe",
   technicien: 'Technicien',
 };
@@ -366,15 +372,19 @@ export default function SuperAdminDashboard() {
         </div>
       )}
 
-      {/* En-tête compact aux couleurs ChapTech */}
+      {/* En-tête épuré */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <img src="/images/logo_chaptech.png" alt="" className="h-10 w-10 rounded-xl object-contain" />
-          <div>
-            <h1 className="text-xl font-extrabold tracking-tight text-[#142D4E]">Administration plateforme</h1>
-            <p className="text-xs text-slate-500">{compte?.nom || 'Super Administrateur'}</p>
-          </div>
-        </div>
+        <h1 className="text-xl font-bold tracking-tight text-[#142D4E]">
+          {onglet === 'annuaire'
+            ? 'Utilisateurs'
+            : onglet === 'securite'
+              ? 'Sécurité'
+              : onglet === 'infra'
+                ? 'Infrastructure'
+                : onglet === 'sentinelle'
+                  ? 'Sentinelle IA'
+                  : 'Organisations'}
+        </h1>
         <div className="flex flex-wrap items-center gap-2">
           <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold ${
             statut === 'optimal'
@@ -995,16 +1005,16 @@ export default function SuperAdminDashboard() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <form onSubmit={soumettreCreationOrg} className="w-full max-w-lg rounded-2xl border border-[#DADCE0] bg-white p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-[#E8EAED] pb-3">
-              <h3 className="text-base font-bold text-[#202124]">Nouvelle organisation client</h3>
+              <h3 className="text-base font-bold text-[#202124]">Nouvelle organisation</h3>
               <button type="button" onClick={() => setModalCreation(false)} className="text-[#5F6368] hover:text-[#202124] font-bold text-lg">&times;</button>
             </div>
             <div className="grid gap-3 sm:grid-cols-2 text-xs">
               <div className="sm:col-span-2">
-                <label className="block font-semibold text-[#3C4043] mb-1">Nom de l&apos;organisation *</label>
+                <label className="block font-semibold text-[#3C4043] mb-1">Organisation</label>
                 <input required value={creationForm.nom} onChange={(e) => setCreationForm({ ...creationForm, nom: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
               </div>
               <div>
-                <label className="block font-semibold text-[#3C4043] mb-1">Statut *</label>
+                <label className="block font-semibold text-[#3C4043] mb-1">Statut</label>
                 <select value={creationForm.etat_abonnement} onChange={(e) => setCreationForm({ ...creationForm, etat_abonnement: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]">
                   <option value="actif">Actif</option>
                   <option value="essai">Essai</option>
@@ -1013,37 +1023,37 @@ export default function SuperAdminDashboard() {
                 </select>
               </div>
               <div>
-                <label className="block font-semibold text-[#3C4043] mb-1">Limite équipes *</label>
+                <label className="block font-semibold text-[#3C4043] mb-1">Quota équipes</label>
                 <input type="number" min={1} required value={creationForm.limite_equipes} onChange={(e) => setCreationForm({ ...creationForm, limite_equipes: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
               </div>
               <div>
-                <label className="block font-semibold text-[#3C4043] mb-1">Admin · Identifiant *</label>
+                <label className="block font-semibold text-[#3C4043] mb-1">Identifiant admin</label>
                 <input required value={creationForm.admin_identifiant} onChange={(e) => setCreationForm({ ...creationForm, admin_identifiant: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
               </div>
               <div>
-                <label className="block font-semibold text-[#3C4043] mb-1">Admin · Nom complet *</label>
+                <label className="block font-semibold text-[#3C4043] mb-1">Nom admin</label>
                 <input required value={creationForm.admin_nom} onChange={(e) => setCreationForm({ ...creationForm, admin_nom: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
               </div>
               <div className="sm:col-span-2">
-                <label className="block font-semibold text-[#3C4043] mb-1.5">Modules activés pour cette organisation *</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="block font-semibold text-[#3C4043] mb-1.5">Modules</label>
+                <div className="grid grid-cols-2 gap-2">
                   {[
-                    { k: 'raccordement', titre: 'Raccordement FTTH', desc: 'Dossiers, Dispatching, FAT, EPI, Stock' },
-                    { k: 'reseau_ftth', titre: 'GFO Maintenance Réseau', desc: 'Carte SIG, SPC/PBO, Poteaux, Câbles, Joints' },
-                    { k: 'rh', titre: 'Ressources Humaines', desc: 'Contrats, Congés, Paie' },
-                    { k: 'comptabilite', titre: 'Comptabilité & Finance', desc: 'Factures, Projets, Impôts, CNSS' },
+                    { k: 'raccordement', titre: 'Raccordement FTTH' },
+                    { k: 'reseau_ftth', titre: 'Maintenance Réseau' },
+                    { k: 'rh', titre: 'Ressources Humaines' },
+                    { k: 'comptabilite', titre: 'Comptabilité' },
                   ].map((m) => {
                     const checked = Boolean(creationForm.modules_actifs?.[m.k]);
                     return (
                       <label
                         key={m.k}
-                        className={`flex items-start gap-2.5 rounded-xl border p-2.5 cursor-pointer transition ${
+                        className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 cursor-pointer transition ${
                           checked ? 'border-[#0284C7] bg-sky-50/70' : 'border-[#DADCE0] bg-white hover:bg-slate-50'
                         }`}
                       >
                         <input
                           type="checkbox"
-                          className="mt-0.5 accent-[#0284C7]"
+                          className="accent-[#0284C7]"
                           checked={checked}
                           onChange={(e) =>
                             setCreationForm({
@@ -1052,18 +1062,15 @@ export default function SuperAdminDashboard() {
                             })
                           }
                         />
-                        <div>
-                          <div className="font-bold text-xs text-[#202124]">{m.titre}</div>
-                          <div className="text-[11px] text-[#5F6368]">{m.desc}</div>
-                        </div>
+                        <span className="font-bold text-xs text-[#202124]">{m.titre}</span>
                       </label>
                     );
                   })}
                 </div>
               </div>
               <div className="sm:col-span-2">
-                <label className="block font-semibold text-[#3C4043] mb-1">Admin · Mot de passe initial *</label>
-                <input type="text" required minLength={4} value={creationForm.admin_password} onChange={(e) => setCreationForm({ ...creationForm, admin_password: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" placeholder="Minimum 4 caractères" />
+                <label className="block font-semibold text-[#3C4043] mb-1">Mot de passe admin</label>
+                <input type="password" required minLength={4} value={creationForm.admin_password} onChange={(e) => setCreationForm({ ...creationForm, admin_password: e.target.value })} className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -1111,25 +1118,25 @@ export default function SuperAdminDashboard() {
                 <label htmlFor="epi_ob" className="font-semibold text-[#3C4043]">EPI matin obligatoire</label>
               </div>
               <div className="sm:col-span-2">
-                <label className="block font-semibold text-[#3C4043] mb-1.5">Modules activés pour cette organisation</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="block font-semibold text-[#3C4043] mb-1.5">Modules</label>
+                <div className="grid grid-cols-2 gap-2">
                   {[
-                    { k: 'raccordement', titre: 'Raccordement FTTH', desc: 'Dossiers, Dispatching, FAT, EPI, Stock' },
-                    { k: 'reseau_ftth', titre: 'GFO Maintenance Réseau', desc: 'Carte SIG, SPC/PBO, Poteaux, Câbles, Joints' },
-                    { k: 'rh', titre: 'Ressources Humaines', desc: 'Contrats, Congés, Paie' },
-                    { k: 'comptabilite', titre: 'Comptabilité & Finance', desc: 'Factures, Projets, Impôts, CNSS' },
+                    { k: 'raccordement', titre: 'Raccordement FTTH' },
+                    { k: 'reseau_ftth', titre: 'Maintenance Réseau' },
+                    { k: 'rh', titre: 'Ressources Humaines' },
+                    { k: 'comptabilite', titre: 'Comptabilité' },
                   ].map((m) => {
                     const checked = Boolean(editEntForm.modules_actifs?.[m.k]);
                     return (
                       <label
                         key={m.k}
-                        className={`flex items-start gap-2.5 rounded-xl border p-2.5 cursor-pointer transition ${
+                        className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 cursor-pointer transition ${
                           checked ? 'border-[#0284C7] bg-sky-50/70' : 'border-[#DADCE0] bg-white hover:bg-slate-50'
                         }`}
                       >
                         <input
                           type="checkbox"
-                          className="mt-0.5 accent-[#0284C7]"
+                          className="accent-[#0284C7]"
                           checked={checked}
                           onChange={(e) =>
                             setEditEntForm({
@@ -1138,18 +1145,15 @@ export default function SuperAdminDashboard() {
                             })
                           }
                         />
-                        <div>
-                          <div className="font-bold text-xs text-[#202124]">{m.titre}</div>
-                          <div className="text-[11px] text-[#5F6368]">{m.desc}</div>
-                        </div>
+                        <span className="font-bold text-xs text-[#202124]">{m.titre}</span>
                       </label>
                     );
                   })}
                 </div>
               </div>
               <div className="sm:col-span-2">
-                <label className="block font-semibold text-[#3C4043] mb-1">Nouveau code / mot de passe Administrateur (optionnel)</label>
-                <input type="text" value={editEntForm.admin_password} onChange={(e) => setEditEntForm({ ...editEntForm, admin_password: e.target.value })} placeholder="Laisser vide pour ne pas modifier" className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
+                <label className="block font-semibold text-[#3C4043] mb-1">Nouveau mot de passe admin</label>
+                <input type="password" value={editEntForm.admin_password} onChange={(e) => setEditEntForm({ ...editEntForm, admin_password: e.target.value })} placeholder="Optionnel" className="w-full rounded-lg border border-[#DADCE0] px-3 py-2 text-sm outline-none focus:border-[#0284C7]" />
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
