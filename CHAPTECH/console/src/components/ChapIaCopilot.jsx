@@ -27,7 +27,7 @@ function enGras(texte) {
   );
 }
 
-/** Rendu propre : déballe un éventuel JSON brut {"reponse": ...} puis formate paragraphes et listes */
+/** Rendu propre : retire tout bloc JSON parasite {"reponse": ...} puis formate paragraphes et listes */
 function TexteIa({ texte, erreur }) {
   let rawText = String(texte || '');
   const trimmed = rawText.trim();
@@ -38,6 +38,20 @@ function TexteIa({ texte, erreur }) {
         rawText = parsed.reponse;
       }
     } catch {}
+  } else if (rawText.includes('"reponse"') && rawText.includes('{')) {
+    const idx = rawText.indexOf('{');
+    const tail = rawText.slice(idx);
+    if (tail.includes('"chiffres_cles"') || tail.includes('"tableau"') || tail.includes('"recommandations"')) {
+      const before = rawText.slice(0, idx).trim();
+      if (before) {
+        rawText = before;
+      } else {
+        try {
+          const parsed = JSON.parse(tail.slice(0, tail.lastIndexOf('}') + 1));
+          if (parsed?.reponse) rawText = parsed.reponse;
+        } catch {}
+      }
+    }
   }
   const brut = rawText
     .replace(/\r/g, '')

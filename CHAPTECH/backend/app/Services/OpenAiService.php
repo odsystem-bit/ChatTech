@@ -592,9 +592,28 @@ PROMPT;
             if (str_starts_with($content, '```')) {
                 $content = preg_replace('/^```(?:json)?\s*|\s*```$/s', '', $content);
             }
-            $decoded = json_decode(trim((string) $content), true);
-            if (is_array($decoded)) {
+            $content = trim((string) $content);
+            $decoded = json_decode($content, true);
+            if (is_array($decoded) && isset($decoded['reponse'])) {
                 return $decoded;
+            }
+
+            // Cas mixte : le modèle a écrit du texte libre PUIS collé un bloc JSON {"reponse": ...} à la fin
+            $jsonPos = strpos($content, '{');
+            if ($jsonPos !== false && str_contains($content, '"reponse"')) {
+                $prefixText = trim(substr($content, 0, $jsonPos));
+                $tail = substr($content, $jsonPos);
+                $lastBrace = strrpos($tail, '}');
+                if ($lastBrace !== false) {
+                    $candidateJson = substr($tail, 0, $lastBrace + 1);
+                    $candidateDecoded = json_decode($candidateJson, true);
+                    if (is_array($candidateDecoded) && isset($candidateDecoded['reponse'])) {
+                        if ($prefixText !== '' && mb_strlen($prefixText) > mb_strlen((string) $candidateDecoded['reponse'])) {
+                            $candidateDecoded['reponse'] = $prefixText;
+                        }
+                        return $candidateDecoded;
+                    }
+                }
             }
 
             return [

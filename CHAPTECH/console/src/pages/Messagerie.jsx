@@ -359,7 +359,27 @@ export default function Messagerie() {
   }
 
   async function inspecterTagDossier(tag) {
-    const match = tag.match(/#DOS-([A-Za-z0-9_-]+)/);
+    const mTkt = tag.match(/#TKT-([A-Za-z0-9_-]+)/i);
+    if (mTkt) {
+      const refCode = mTkt[1].toUpperCase();
+      try {
+        const res = await api.get('/ftth/tickets');
+        const list = res?.data ?? (Array.isArray(res) ? res : []);
+        const tk = (Array.isArray(list) ? list : []).find(
+          (t) => String(t.reference || '').toUpperCase() === refCode || String(t.id) === refCode
+        );
+        if (tk) {
+          setDossierApercu({ ...tk, _estTicketGfo: true });
+          return;
+        }
+        alert(`Ticket ${refCode} introuvable.`);
+      } catch {
+        alert(`Impossible de charger le ticket ${refCode}.`);
+      }
+      return;
+    }
+
+    const match = tag.match(/#DOS-([A-Za-z0-9_-]+)/i);
     if (!match) return;
     const code = match[1];
     try {
@@ -385,17 +405,17 @@ export default function Messagerie() {
 
   function renderContenuAvecTags(txt) {
     if (!txt) return null;
-    const regex = /(#DOS-[A-Za-z0-9_-]+(?:\s*\[[^\]]+\])?)/g;
+    const regex = /(#(?:DOS|TKT)-[A-Za-z0-9_-]+(?:\s*\[[^\]]+\])?)/gi;
     const parts = txt.split(regex);
     return parts.map((part, index) => {
-      if (part && part.startsWith('#DOS-')) {
+      if (part && /^#(?:DOS|TKT)-/i.test(part)) {
         return (
           <button
             key={index}
             type="button"
             onClick={() => inspecterTagDossier(part)}
             className="inline-flex items-center gap-1 mx-1 px-2 py-0.5 rounded-md font-bold text-xs bg-sky-100 text-sky-800 border border-sky-300 hover:bg-sky-200 transition-colors cursor-pointer"
-            title="Cliquer pour afficher la fiche du dossier"
+            title="Cliquer pour ouvrir la fiche"
           >
             {part}
           </button>
@@ -1232,17 +1252,21 @@ export default function Messagerie() {
         </div>
       )}
 
-      {/* Modal Aperçu Rapide Dossier Tagué (#DOSSIER) */}
+      {/* Modal Aperçu Rapide Dossier / Ticket Tagué (#DOS ou #TKT) */}
       {dossierApercu && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <span className="font-mono text-xs font-bold text-sky-700 bg-sky-100 px-2 py-0.5 rounded">
-                  #{String(dossierApercu.id).slice(0, 8).toUpperCase()}
+                  {dossierApercu._estTicketGfo
+                    ? (dossierApercu.reference || `#${dossierApercu.id}`)
+                    : `#${String(dossierApercu.id).slice(0, 8).toUpperCase()}`}
                 </span>
                 <h3 className="text-base font-bold text-slate-900 mt-1">
-                  {(typeof dossierApercu.client_nom === 'object' ? dossierApercu.client_nom?.nom : dossierApercu.client_nom) || dossierApercu.client || 'Dossier'}
+                  {dossierApercu._estTicketGfo
+                    ? (dossierApercu.element_code || dossierApercu.titre || 'Ticket Maintenance')
+                    : ((typeof dossierApercu.client_nom === 'object' ? dossierApercu.client_nom?.nom : dossierApercu.client_nom) || dossierApercu.client || 'Dossier')}
                 </h3>
               </div>
               <button
@@ -1254,46 +1278,90 @@ export default function Messagerie() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Téléphone</span>
-                <span className="font-semibold text-slate-800">{dossierApercu.client_tel || dossierApercu.mobile || 'Non renseigné'}</span>
-              </div>
-              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Statut</span>
-                <span className="font-semibold text-sky-700">{dossierApercu.statut || 'En cours'}</span>
-              </div>
-              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 col-span-2">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Adresse & Ville</span>
-                <span className="font-semibold text-slate-800">{dossierApercu.adresse || 'Non renseignée'} ({dossierApercu.ville?.nom || dossierApercu.ville || 'Non renseignée'})</span>
-              </div>
-              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">FAT / Port</span>
-                <span className="font-semibold text-slate-800">{dossierApercu.fat_ref || 'N/A'} / P{dossierApercu.port ?? 'N/A'}</span>
-              </div>
-              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">SN ONT / MAC</span>
-                <span className="font-semibold text-slate-800">{dossierApercu.ont_sn || dossierApercu.sn || 'Non renseigné'}</span>
-              </div>
-              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 col-span-2">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Équipe terrain</span>
-                <span className="font-semibold text-slate-800">{dossierApercu.equipe?.nom || dossierApercu.nom_equipe || 'Non assignée'}</span>
-              </div>
-            </div>
+            {dossierApercu._estTicketGfo ? (
+              <>
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Statut</span>
+                    <span className="font-semibold text-sky-700">{dossierApercu.statut || '-'}</span>
+                  </div>
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Zone / SRO</span>
+                    <span className="font-semibold text-slate-800">{dossierApercu.ville_zone || '-'} · {dossierApercu.sro_code || '-'}</span>
+                  </div>
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 col-span-2">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Objet</span>
+                    <span className="font-semibold text-slate-800">{dossierApercu.titre || '-'}</span>
+                  </div>
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Prestataire</span>
+                    <span className="font-semibold text-slate-800">{dossierApercu.prestataire?.nom || 'Non assigné'}</span>
+                  </div>
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Brin / Port</span>
+                    <span className="font-semibold text-slate-800">
+                      {dossierApercu.fibre_assignee
+                        ? `T${dossierApercu.tube_assigne || Math.ceil(dossierApercu.fibre_assignee / 12)} / F${dossierApercu.fibre_assignee}`
+                        : (dossierApercu.port_assigne ? `Port P${dossierApercu.port_assigne}` : '-')}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex justify-between items-center pt-2 border-t border-slate-100">
+                  <a
+                    href={`/reseau-ftth?tab=tickets&ticket=${encodeURIComponent(dossierApercu.reference || dossierApercu.id)}`}
+                    className="text-xs font-bold text-sky-600 hover:text-sky-800 hover:underline"
+                  >
+                    Ouvrir la fiche ticket &rarr;
+                  </a>
+                  <Bouton type="button" onClick={() => setDossierApercu(null)}>
+                    Fermer
+                  </Bouton>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Téléphone</span>
+                    <span className="font-semibold text-slate-800">{dossierApercu.client_tel || dossierApercu.mobile || 'Non renseigné'}</span>
+                  </div>
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Statut</span>
+                    <span className="font-semibold text-sky-700">{dossierApercu.statut || 'En cours'}</span>
+                  </div>
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 col-span-2">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Adresse & Ville</span>
+                    <span className="font-semibold text-slate-800">{dossierApercu.adresse || 'Non renseignée'} ({dossierApercu.ville?.nom || dossierApercu.ville || 'Non renseignée'})</span>
+                  </div>
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">FAT / Port</span>
+                    <span className="font-semibold text-slate-800">{dossierApercu.fat_ref || 'N/A'} / P{dossierApercu.port ?? 'N/A'}</span>
+                  </div>
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">SN ONT / MAC</span>
+                    <span className="font-semibold text-slate-800">{dossierApercu.ont_sn || dossierApercu.sn || 'Non renseigné'}</span>
+                  </div>
+                  <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-100 col-span-2">
+                    <span className="text-[10px] uppercase font-bold text-slate-400 block">Équipe terrain</span>
+                    <span className="font-semibold text-slate-800">{dossierApercu.equipe?.nom || dossierApercu.nom_equipe || 'Non assignée'}</span>
+                  </div>
+                </div>
 
-            <div className="flex justify-between items-center pt-2 border-t border-slate-100">
-              <a
-                href={`/interventions?recherche=${dossierApercu.id}`}
-                target="_blank"
-                rel="noreferrer"
-                className="text-xs font-bold text-sky-600 hover:text-sky-800 hover:underline"
-              >
-                Ouvrir fiche complète &rarr;
-              </a>
-              <Bouton type="button" onClick={() => setDossierApercu(null)}>
-                Fermer
-              </Bouton>
-            </div>
+                <div className="flex justify-between items-center pt-2 border-t border-slate-100">
+                  <a
+                    href={`/interventions?recherche=${dossierApercu.id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs font-bold text-sky-600 hover:text-sky-800 hover:underline"
+                  >
+                    Ouvrir fiche complète &rarr;
+                  </a>
+                  <Bouton type="button" onClick={() => setDossierApercu(null)}>
+                    Fermer
+                  </Bouton>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

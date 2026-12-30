@@ -245,9 +245,9 @@ class MessagerieController extends Controller
                 return $url;
             }
             if (str_starts_with($url, '/storage/')) {
-                return 'https://chaptech.fibretrack.mantota.com' . $url;
+                return 'https://chaptech.mantota.com' . $url;
             }
-            return preg_replace('#^https?://[^/]+/storage/#i', 'https://chaptech.fibretrack.mantota.com/storage/', $url);
+            return preg_replace('#^https?://[^/]+/storage/#i', 'https://chaptech.mantota.com/storage/', $url);
         };
 
         return response()->json([
@@ -407,9 +407,9 @@ class MessagerieController extends Controller
                 return $url;
             }
             if (str_starts_with($url, '/storage/')) {
-                return 'https://chaptech.fibretrack.mantota.com' . $url;
+                return 'https://chaptech.mantota.com' . $url;
             }
-            return preg_replace('#^https?://[^/]+/storage/#i', 'https://chaptech.fibretrack.mantota.com/storage/', $url);
+            return preg_replace('#^https?://[^/]+/storage/#i', 'https://chaptech.mantota.com/storage/', $url);
         };
 
         return response()->json([

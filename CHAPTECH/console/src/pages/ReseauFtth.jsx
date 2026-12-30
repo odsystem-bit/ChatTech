@@ -68,12 +68,51 @@ export default function ReseauFtth() {
     setSearchParams({ tab: nextTab }, { replace: true });
   }
 
+  const [ongletTicketsStatut, setOngletTicketsStatut] = useState('actifs');
+  const liveVersionRef = useRef(null);
+
   useEffect(() => {
     const t = searchParams.get('tab');
     if (t && validTabs.includes(t) && t !== onglet) {
       setOngletState(t);
     }
-  }, [searchParams]);
+    const tkParam = searchParams.get('ticket');
+    if (tkParam && tickets.length > 0) {
+      const found = tickets.find(
+        (x) => String(x.reference || '').toUpperCase() === tkParam.toUpperCase() || String(x.id) === tkParam
+      );
+      if (found) {
+        setModalDetailTicket(found);
+      }
+    }
+  }, [searchParams, tickets.length]);
+
+  // Synchronisation Temps Réel Redis (~1ms) : rafraîchit automatiquement dès qu'une photo, un statut ou un stock change
+  useEffect(() => {
+    let monte = true;
+    const pollRedis = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      try {
+        const rv = await api.get('/ftth/live-version');
+        if (!monte || !rv || typeof rv.version !== 'number') return;
+        if (liveVersionRef.current !== null && rv.version !== liveVersionRef.current) {
+          liveVersionRef.current = rv.version;
+          dashCacheRef.current.clear();
+          carteCacheRef.current.clear();
+          chargerTout(undefined, true);
+          if (onglet === 'carte') chargerCarte(true);
+        } else if (liveVersionRef.current === null) {
+          liveVersionRef.current = rv.version;
+        }
+      } catch {}
+    };
+    pollRedis();
+    const timer = setInterval(pollRedis, 5000);
+    return () => {
+      monte = false;
+      clearInterval(timer);
+    };
+  }, [onglet, villeFiltre]);
   const [dash, setDash] = useState(null);
   const [carteData, setCarteData] = useState({ cables: [], equipements: [], poteaux: [], zis: [], joints: [], tickets_actifs: [] });
   const [tickets, setTickets] = useState([]);
@@ -2049,9 +2088,41 @@ export default function ReseauFtth() {
         </div>
       )}
 
-      {/* ONGLET 3 : TICKETS MAINTENANCE & JOINTS */}
-      {onglet === 'tickets' && (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+      {/* ONGLET 3 : TICKETS MAINTENANCE (SÉPARÉS À FAIRE / TERMINÉS) */}
+      {onglet === 'tickets' && (() => {
+        const nbActifs = tickets.filter((t) => t.statut !== 'cloture' && t.statut !== 'rejete').length;
+        const nbTermines = tickets.filter((t) => t.statut === 'cloture' || t.statut === 'rejete').length;
+        const ticketsAffiches = tickets.filter((t) => {
+          const estClos = t.statut === 'cloture' || t.statut === 'rejete';
+          return ongletTicketsStatut === 'termines' ? estClos : !estClos;
+        });
+
+        return (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1">
+              <button
+                type="button"
+                onClick={() => setOngletTicketsStatut('actifs')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                  ongletTicketsStatut === 'actifs' ? 'bg-[#142D4E] text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                En cours ({nbActifs})
+              </button>
+              <button
+                type="button"
+                onClick={() => setOngletTicketsStatut('termines')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${
+                  ongletTicketsStatut === 'termines' ? 'bg-[#142D4E] text-white' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Terminés ({nbTermines})
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs">
               <tr>
@@ -2064,7 +2135,7 @@ export default function ReseauFtth() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {tickets.map((t) => (
+              {ticketsAffiches.map((t) => (
                 <tr key={t.id} className="hover:bg-slate-50">
                   <td className="p-3 font-mono font-semibold text-[#142D4E]">
                     {t.reference}
@@ -2151,6 +2222,18 @@ export default function ReseauFtth() {
                   <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
                     <button
                       onClick={() => {
+                        if (t.element_code) {
+                          setCodeBoite(t.element_code);
+                          ouvrirPlanBoite(t.element_code);
+                          setOnglet('plan');
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded bg-sky-50 text-[#0284C7] border border-sky-200 text-xs font-bold hover:bg-sky-100 cursor-pointer"
+                    >
+                      Vue 3D
+                    </button>
+                    <button
+                      onClick={() => {
                         setModalDetailTicket(t);
                         setFormDetailTicket({
                           diagnostic: t.diagnostic || '',
@@ -2208,13 +2291,15 @@ export default function ReseauFtth() {
                   </td>
                 </tr>
               ))}
-              {tickets.length === 0 && (
-                <tr><td colSpan="6" className="p-8 text-center text-slate-400">Aucun ticket de maintenance réseau pour le moment.</td></tr>
+              {ticketsAffiches.length === 0 && (
+                <tr><td colSpan="6" className="p-8 text-center text-slate-400">Aucun ticket dans cette section.</td></tr>
               )}
             </tbody>
           </table>
+          </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* ONGLET 4 : STOCK TAMPON PRESTATAIRE */}
       {onglet === 'stock' && (

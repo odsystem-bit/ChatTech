@@ -33,6 +33,61 @@ class FtthController extends Controller
         $next = ((int) Cache::get($key, 1)) + 1;
         Cache::forever($key, $next);
     }
+
+    /**
+     * GET /api/v1/ftth/live-version
+     * Endpoint ultra-léger sur Redis (~1 ms) pour synchroniser Console & APK en temps réel sans F5.
+     */
+    public function liveVersion()
+    {
+        $entId = Tenant::entrepriseId() ?: 0;
+        return response()->json([
+            'version' => (int) Cache::get("ftth:ver:ent:{$entId}", 1),
+            'ts' => now()->timestamp,
+        ]);
+    }
+
+    /**
+     * Notifie instantanément l'agent / prestataire lors de l'attribution d'un ticket (ChatTech + Push mobile).
+     */
+    private function notifierAssignationTicket(FtthTicketMaintenance $ticket, ?int $prestataireId, ?int $technicienId): void
+    {
+        $destIds = array_values(array_unique(array_filter([(int) $prestataireId, (int) $technicienId])));
+        if (empty($destIds)) {
+            return;
+        }
+        try {
+            $destComptes = Compte::withoutGlobalScopes()->whereIn('id', $destIds)->where('actif', true)->get();
+            if ($destComptes->isEmpty()) {
+                return;
+            }
+            $noms = $destComptes->pluck('nom')->filter()->implode(' / ');
+            $brinTxt = $ticket->fibre_assignee
+                ? " · Brin T" . ($ticket->tube_assigne ?: (int) ceil($ticket->fibre_assignee / 12)) . "/F{$ticket->fibre_assignee}"
+                : ($ticket->port_assigne ? " · Port P{$ticket->port_assigne}" : '');
+            $elem = $ticket->element_code ?: $ticket->titre;
+            $msgChat = "Nouvelle mission assignée à {$noms} : #TKT-{$ticket->reference} [{$elem}]{$brinTxt} — {$ticket->titre}";
+
+            MessagerieController::publierMessageGeneral((int) $ticket->entreprise_id, $msgChat, Tenant::compte()?->id);
+
+            $tokens = $destComptes->pluck('fcm_token')->filter()->unique()->values()->all();
+            if (!empty($tokens)) {
+                \App\Services\NotificationPushService::envoyerNotification(
+                    $tokens,
+                    "Mission {$ticket->reference} assignée",
+                    "{$elem}{$brinTxt} — {$ticket->titre}",
+                    [
+                        'type' => 'ticket_gfo_assigne',
+                        'ticket_id' => (string) $ticket->id,
+                        'reference' => (string) $ticket->reference,
+                        'element_code' => (string) $elem,
+                    ]
+                );
+            }
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Notification ticket GFO: ' . $e->getMessage());
+        }
+    }
     public const COULEURS_FIBRES = [
         1 => ['nom' => 'Bleu', 'hex' => '#2563EB', 'texte' => '#FFFFFF'],
         2 => ['nom' => 'Orange', 'hex' => '#F97316', 'texte' => '#FFFFFF'],
@@ -927,6 +982,10 @@ class FtthController extends Controller
 
         $this->bumpFtthCache();
 
+        if ($ticket->prestataire_compte_id || $ticket->technicien_compte_id) {
+            $this->notifierAssignationTicket($ticket, $ticket->prestataire_compte_id, $ticket->technicien_compte_id);
+        }
+
         return response()->json($ticket->load(['prestataire:id,nom', 'technicien:id,nom']), 201);
     }
 
@@ -975,6 +1034,8 @@ class FtthController extends Controller
             $data['brin_valide_gfo'] = true;
         }
 
+        $ancienPrestataireId = $ticket->prestataire_compte_id;
+        $ancienTechnicienId = $ticket->technicien_compte_id;
         $ancienStatut = $ticket->statut;
         $nouveauStatut = $data['statut'] ?? $ancienStatut;
 
@@ -1037,6 +1098,17 @@ class FtthController extends Controller
         }
 
         $ticket->update($data);
+
+        // Si un prestataire ou un technicien vient d'être assigné/changé, le notifier immédiatement
+        $nouvPrest = (!empty($ticket->prestataire_compte_id) && (int) $ticket->prestataire_compte_id !== (int) $ancienPrestataireId)
+            ? (int) $ticket->prestataire_compte_id
+            : null;
+        $nouvTech = (!empty($ticket->technicien_compte_id) && (int) $ticket->technicien_compte_id !== (int) $ancienTechnicienId)
+            ? (int) $ticket->technicien_compte_id
+            : null;
+        if ($nouvPrest || $nouvTech) {
+            $this->notifierAssignationTicket($ticket, $nouvPrest, $nouvTech);
+        }
 
         // Si GFO clôture un ticket issu d'une escalade MOONA, résoudre automatiquement le ticket SAV MOONA + suivi abonné
         if ($nouveauStatut === 'cloture' && $ancienStatut !== 'cloture') {
@@ -1192,21 +1264,49 @@ class FtthController extends Controller
         $ticket = FtthTicketMaintenance::findOrFail($id);
         $request->validate([
             'type' => 'required|in:avant,apres,plan_soudure,jarretierage_sro',
-            'photo' => 'required|file|mimes:jpg,jpeg,png,webp|max:12288',
+            'photo' => 'required|file|max:15360',
         ]);
 
         $entrepriseId = Tenant::entrepriseId() ?: $ticket->entreprise_id;
-        $dir = storage_path("app/public/ftth/tickets/{$entrepriseId}/{$ticket->id}");
-        if (!is_dir($dir)) {
-            @mkdir($dir, 0775, true);
+        $file = $request->file('photo');
+        $type = $request->input('type');
+        $baseName = $type . '_' . time() . '_' . rand(100, 999);
+
+        // 1. Optimiser l'image dans le dossier temporaire système (toujours accessible en écriture)
+        $tmpDir = rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'chaptech_ftth_photos';
+        if (!is_dir($tmpDir)) {
+            @mkdir($tmpDir, 0777, true);
+        }
+        $name = \App\Support\ImageOptimizer::saveOptimized($file, $tmpDir, $baseName, 1600, 78);
+        $optimizedPath = $tmpDir . DIRECTORY_SEPARATOR . $name;
+        $mime = str_ends_with(strtolower($name), '.webp') ? 'image/webp' : 'image/jpeg';
+
+        // 2. Priorité CDN Cloudflare R2 (ultra-rapide, zéro souci de droits disque Docker) + fallback stockage local
+        $url = null;
+        if (is_file($optimizedPath)) {
+            $binary = @file_get_contents($optimizedPath);
+            if ($binary !== false && strlen($binary) > 0) {
+                $r2Key = "ftth/tickets/{$entrepriseId}/{$ticket->id}/{$name}";
+                $url = \App\Services\CloudflareR2::upload($r2Key, $binary, $mime);
+            }
         }
 
-        $file = $request->file('photo');
-        $baseName = $request->input('type') . '_' . time() . '_' . rand(100, 999);
-        $name = \App\Support\ImageOptimizer::saveOptimized($file, $dir, $baseName, 1600, 78);
-        $url = "/storage/ftth/tickets/{$entrepriseId}/{$ticket->id}/{$name}";
+        if (!$url) {
+            $dir = storage_path("app/public/ftth/tickets/{$entrepriseId}/{$ticket->id}");
+            if (!is_dir($dir)) {
+                @mkdir($dir, 0777, true);
+            }
+            $destLocal = $dir . DIRECTORY_SEPARATOR . $name;
+            if (is_file($optimizedPath) && @copy($optimizedPath, $destLocal)) {
+                @chmod($destLocal, 0664);
+                $url = "/storage/ftth/tickets/{$entrepriseId}/{$ticket->id}/{$name}";
+            } else {
+                @unlink($optimizedPath);
+                return response()->json(['message' => 'Stockage photo indisponible sur le serveur.'], 500);
+            }
+        }
+        @unlink($optimizedPath);
 
-        $type = $request->input('type');
         if ($type === 'avant') {
             $arr = array_values(array_filter($ticket->photos_avant_json ?? [], fn ($u) => is_string($u) && $u !== ''));
             $arr[] = $url;

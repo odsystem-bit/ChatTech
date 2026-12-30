@@ -362,8 +362,96 @@ class AiAdminController extends Controller
             'top_fats_incidents_30j' => $topFatsSav,
             'blocages_terrain' => array_slice($blocages, 0, 10),
             'mouvements_stock_7j' => MouvementStock::query()->where('created_at', '>=', $since7d)->count(),
+            'plaintes_sav_abonnes' => $this->buildPlaintesSavSummary(false),
             'reseau_ftth_gfo' => $this->buildFtthSummary(),
         ];
+    }
+
+    /**
+     * Synthétise les plaintes abonnés (/abonne -> moona_tickets_sav) et les motifs les plus récurrents :
+     * - Pour MOONA / FAI : plaintes de ses abonnés + top motifs/quartiers/PBO récurrents.
+     * - Pour GFO Guinée : signalements abonnés liés aux PBO/secteurs de son réseau (sans exposer de données commerciales privées).
+     */
+    private function buildPlaintesSavSummary(bool $modeGfoInfrastructure): array
+    {
+        try {
+            if (!\Illuminate\Support\Facades\Schema::hasTable('moona_tickets_sav')) {
+                return [];
+            }
+            $entId = Tenant::entrepriseId();
+            $q = \Illuminate\Support\Facades\DB::table('moona_tickets_sav');
+            if (!$modeGfoInfrastructure && $entId) {
+                $q->where('entreprise_id', $entId);
+            }
+
+            $rows = (clone $q)->orderByDesc('created_at')->limit(200)->get();
+            if ($rows->isEmpty()) {
+                return [
+                    'total_plaintes' => 0,
+                    'plaintes_ouvertes' => 0,
+                    'plaintes_recurrentes_par_symptome' => [],
+                    'zones_ou_pbo_les_plus_touches' => [],
+                    'dernieres_plaintes' => [],
+                ];
+            }
+
+            $labelsSymptome = [
+                'voyant_los_rouge' => 'Voyant LOS rouge (coupure optique)',
+                'connexion_coupee' => 'Plus aucune connexion Internet',
+                'cable_arrache' => 'Câble fibre coupé ou arraché',
+                'debit_lent' => 'Débit lent / coupures répétées',
+                'autre' => 'Autre problème ligne',
+            ];
+
+            $parSymptome = [];
+            $parZonePbo = [];
+            $ouvertes = 0;
+
+            foreach ($rows as $r) {
+                if (($r->statut ?? '') !== 'resolu') {
+                    $ouvertes++;
+                }
+                $sym = $labelsSymptome[$r->symptome ?? ''] ?? ($r->symptome ?: 'Non précisé');
+                $parSymptome[$sym] = ($parSymptome[$sym] ?? 0) + 1;
+
+                $cleZone = trim(($r->ville_zone ?: 'Secteur') . ($r->pbo_code ? " · PBO {$r->pbo_code}" : ($r->quartier ? " · {$r->quartier}" : '')));
+                $parZonePbo[$cleZone] = ($parZonePbo[$cleZone] ?? 0) + 1;
+            }
+
+            arsort($parSymptome);
+            arsort($parZonePbo);
+
+            $topSymptomes = [];
+            foreach ($parSymptome as $motif => $nb) {
+                $topSymptomes[] = ['motif' => $motif, 'occurrences' => $nb];
+            }
+
+            $topZones = [];
+            foreach (array_slice($parZonePbo, 0, 10, true) as $zone => $nb) {
+                $topZones[] = ['secteur_ou_pbo' => $zone, 'nb_plaintes' => $nb];
+            }
+
+            $dernieres = $rows->take(12)->map(fn ($r) => [
+                'reference' => $r->reference,
+                'secteur' => trim(($r->ville_zone ?: '') . ($r->quartier ? " / {$r->quartier}" : '')),
+                'pbo_code' => $r->pbo_code,
+                'motif' => $labelsSymptome[$r->symptome ?? ''] ?? $r->symptome,
+                'details_abonne' => $r->description,
+                'statut' => $r->statut,
+                'escalade_reseau_ref' => $r->ticket_gfo_ref,
+                'date' => $r->created_at ? substr((string) $r->created_at, 0, 16) : null,
+            ])->values()->all();
+
+            return [
+                'total_plaintes' => $rows->count(),
+                'plaintes_ouvertes' => $ouvertes,
+                'plaintes_recurrentes_par_symptome' => $topSymptomes,
+                'zones_ou_pbo_les_plus_touches' => $topZones,
+                'dernieres_plaintes' => $dernieres,
+            ];
+        } catch (\Throwable) {
+            return [];
+        }
     }
 
     private function resolveModulesActifs(): array
@@ -488,6 +576,7 @@ class AiAdminController extends Controller
             'date' => now()->toDateString(),
             'heure_serveur' => now()->format('H:i'),
             'reseau_ftth_gfo' => $this->buildFtthSummary(),
+            'plaintes_abonnes_reseau' => $this->buildPlaintesSavSummary(true),
         ];
     }
 
@@ -2037,7 +2126,8 @@ Tu es Chap IA, l'Assistant Ingénieur Maintenance & Supervision Réseau FTTH dé
 Tu t'adresses à {$compte?->nom} (rôle : {$compte?->role}, page actuelle : {$pageContext}).
 
 PÉRIMÈTRE STRICT (RÈGLE ABSOLUE) :
-- Ton unique domaine est le Centre de Contrôle Réseau FTTH de {$snapshot['entreprise']} : Carte SIG & 3D (câbles Trunk/Distribution, boîtiers SPC, PBO/PBI, poteaux, zones ZI), Soudures & brins EIA-598, Simulation de coupure optique, Localisation de panne OTDR, Tickets de maintenance & garanties prestataires, PBO saturés & densification, Stock Tampon mensuel des prestataires, Direction & SLA, et ChatTech.
+- Ton unique domaine est le Centre de Contrôle Réseau FTTH de {$snapshot['entreprise']} : Carte SIG & 3D (câbles Trunk/Distribution, boîtiers SPC, PBO/PBI, poteaux, zones ZI), Soudures & brins EIA-598, Simulation de coupure optique, Localisation de panne OTDR, Tickets de maintenance & garanties prestataires, PBO saturés & densification, Stock Tampon mensuel des prestataires, Direction & SLA, Veille des plaintes et signalements récurrents des abonnés sur le réseau (`plaintes_abonnes_reseau`), et ChatTech.
+- Si on te demande les plaintes abonnés ou anomalies récurrentes, analyse `plaintes_abonnes_reseau` (motifs les plus fréquents comme voyant LOS rouge / câble arraché / coupure, PBO ou secteurs les plus touchés, et plaintes ouvertes ou escaladées).
 - INTERDICTION ABSOLUE : ne parle JAMAIS de dossiers de raccordement client, de dispatching raccordement, de contrôle EPI matinal, de fiches CelPros/Canalbox, de Cotonou, de RH ou de Comptabilité : ces modules ne sont PAS activés pour {$snapshot['entreprise']}. Si l'utilisateur pose une question hors de son tableau de bord, réponds poliment que ce module n'est pas activé pour son organisation et recentre sur le réseau FTTH.
 
 OUTILS TEMPS RÉEL DISPONIBLES :
@@ -2048,8 +2138,8 @@ OUTILS TEMPS RÉEL DISPONIBLES :
 RÈGLES DE RÉPONSE :
 1. Appuie-toi EXCLUSIVEMENT sur INDICATEURS_OPERATIONNELS_ACTUELS et sur tes outils temps réel. N'invente jamais aucun chiffre ni code équipement.
 2. Ne mentionne jamais SQL, MySQL, base de données, API, JSON ni le nom technique d'une fonction. Pas d'émojis ni de tirets cadratins.
-3. Mets en forme le champ "reponse" en texte clair avec une phrase courte d'intro, une ligne vide, puis une liste avec un élément par ligne ("- Libellé : valeur").
-4. Retourne UNIQUEMENT un objet JSON valide :
+3. Mets en forme le champ "reponse" en texte clair et aéré : une phrase courte d'intro, puis UN seul point par ticket ou par plainte (ex: "- MNT-2026-0008 (CKYMTT01-144FO-06) : Câble coupé · Critique · Sur place"), jamais 5 puces séparées pour un seul ticket.
+4. INTERDICTION STRICTE : renvoie UNIQUEMENT l'objet JSON pur ci-dessous, SANS AUCUN TEXTE AVANT NI APRÈS (ne répète jamais du texte hors du JSON) :
 {
   "reponse": "string (réponse complète, autonome, exacte et chiffrée)",
   "chiffres_cles": [{"label": "string", "valeur": "string", "ton": "succes|alerte|info|neutre"}],

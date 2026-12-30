@@ -240,6 +240,7 @@ Route::prefix('v1')->group(function () {
 
         // Module Maintenance Réseau FTTH (strictement verrouillé par module:reseau_ftth côté serveur)
         Route::prefix('ftth')->middleware(['role:super_admin,admin,gfo,prestataire,logistique,coordonnateur,superviseur,chef,technicien', 'module:reseau_ftth'])->group(function () {
+            Route::get('live-version', [\App\Http\Controllers\Api\V1\FtthController::class, 'liveVersion']);
             Route::get('dashboard', [\App\Http\Controllers\Api\V1\FtthController::class, 'dashboard']);
             Route::get('carte', [\App\Http\Controllers\Api\V1\FtthController::class, 'carte']);
             Route::get('plan-boite/{code}', [\App\Http\Controllers\Api\V1\FtthController::class, 'planBoite']);
