@@ -105,6 +105,23 @@ class FtthController extends Controller
                 ->groupBy('statut')
                 ->get();
 
+            // BOQ automatique par capacité FO (remplace BOQ_ENCO&SONFONIA.xlsx)
+            $boqCables = (clone $cablesQ)
+                ->selectRaw('COALESCE(capacite, 12) as capacite, COALESCE(fonction, "DISTRIBUTION") as fonction, COUNT(*) as nb_cables, ROUND(SUM(COALESCE(longueur_m, 0)), 1) as longueur_m, SUM(CASE WHEN LOWER(COALESCE(statut, "")) LIKE "%install%" OR LOWER(COALESCE(statut, "")) LIKE "%pos%" OR LOWER(COALESCE(statut, "")) LIKE "%tir%" THEN 1 ELSE 0 END) as nb_installes')
+                ->groupBy('capacite', 'fonction')
+                ->orderByDesc('capacite')
+                ->get();
+
+            // Planning & avancement par SRO (remplace PLANNING.xlsx)
+            $planningSros = (clone $cablesQ)
+                ->whereNotNull('sro_code')
+                ->where('sro_code', '!=', '')
+                ->selectRaw('sro_code, COUNT(*) as nb_cables, ROUND(SUM(COALESCE(longueur_m, 0))/1000, 2) as km_total, SUM(COALESCE(nb_joints, 0)) as nb_joints, SUM(COALESCE(nb_pannes, 0)) as nb_pannes')
+                ->groupBy('sro_code')
+                ->orderBy('sro_code')
+                ->limit(40)
+                ->get();
+
             $perfPrestataires = (clone $ticketsQuery)
                 ->whereNotNull('prestataire_compte_id')
                 ->selectRaw("prestataire_compte_id, COUNT(*) as total_tickets, SUM(CASE WHEN statut = 'cloture' THEN 1 ELSE 0 END) as clotures, SUM(CASE WHEN est_sous_garantie = 1 THEN 1 ELSE 0 END) as reprises_garantie")
@@ -171,6 +188,8 @@ class FtthController extends Controller
                 'direction' => [
                     'avancement_cables' => $avancementCables->values()->toArray(),
                     'performance_prestataires' => $perfPrestataires->values()->toArray(),
+                    'boq_cables' => $boqCables->values()->toArray(),
+                    'planning_sros' => $planningSros->values()->toArray(),
                 ],
                 'alertes' => [
                     'multi_joints' => $alertesMultiJoints->values()->toArray(),

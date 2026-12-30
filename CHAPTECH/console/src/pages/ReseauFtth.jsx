@@ -2336,6 +2336,119 @@ export default function ReseauFtth() {
               )}
             </div>
           </div>
+
+          {/* SUIVI BOQ / MÉTRAGE AUTOMATIQUE & PLANNING PAR SRO (remplace BOQ.xlsx & PLANNING.xlsx) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="font-bold text-sm text-[#142D4E]">BOQ Automatique — Métrage Câbles &amp; Équipements</h4>
+                  <p className="text-[11px] text-slate-500">Calculé en temps réel depuis la carte SIG (remplace les fichiers BOQ Excel).</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rows = [
+                      ['Type', 'Capacite / Categorie', 'Quantite', 'Metrage_m', 'Metrage_km'],
+                      ...toArr(dash?.direction?.boq_cables).map((b) => [
+                        b.fonction || 'DISTRIBUTION',
+                        `${b.capacite} FO`,
+                        b.nb_cables,
+                        b.longueur_m || 0,
+                        ((Number(b.longueur_m) || 0) / 1000).toFixed(2),
+                      ]),
+                      ['EQUIPEMENT', 'Boitiers SPC', stats.spc || 0, '-', '-'],
+                      ['EQUIPEMENT', 'Boitiers PBO / PBI', stats.pbo || 0, '-', '-'],
+                      ['EQUIPEMENT', 'Poteaux support', stats.poteaux || 0, '-', '-'],
+                      ['EQUIPEMENT', 'Joints de reparation', stats.joints || 0, '-', '-'],
+                    ];
+                    const csv = rows.map((r) => r.join(';')).join('\n');
+                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `BOQ_GFO_${villeFiltre || 'Global'}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  Exporter BOQ (Excel)
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 border-b text-slate-600">
+                    <tr>
+                      <th className="p-2 text-left">Fonction</th>
+                      <th className="p-2 text-left">Capacité</th>
+                      <th className="p-2 text-right">Tronçons</th>
+                      <th className="p-2 text-right">Linéaire (km)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {toArr(dash?.direction?.boq_cables).map((b, idx) => (
+                      <tr key={idx}>
+                        <td className="p-2 font-semibold text-slate-700">{b.fonction || 'DISTRIBUTION'}</td>
+                        <td className="p-2 font-extrabold text-[#142D4E]">{b.capacite} FO</td>
+                        <td className="p-2 text-right">{b.nb_cables}</td>
+                        <td className="p-2 text-right font-bold text-[#0284C7]">{((Number(b.longueur_m) || 0) / 1000).toFixed(2)} km</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="grid grid-cols-4 gap-2 pt-2 border-t border-slate-100 text-center text-xs">
+                <div className="bg-slate-50 rounded-lg p-2">
+                  <div className="text-[10px] text-slate-500">SPC</div>
+                  <div className="font-extrabold text-[#142D4E]">{stats.spc ?? 0}</div>
+                </div>
+                <div className="bg-slate-50 rounded-lg p-2">
+                  <div className="text-[10px] text-slate-500">PBO / PBI</div>
+                  <div className="font-extrabold text-[#0284C7]">{stats.pbo ?? 0}</div>
+                </div>
+                <div className="bg-slate-50 rounded-lg p-2">
+                  <div className="text-[10px] text-slate-500">Poteaux</div>
+                  <div className="font-extrabold text-slate-700">{stats.poteaux ?? 0}</div>
+                </div>
+                <div className="bg-slate-50 rounded-lg p-2">
+                  <div className="text-[10px] text-slate-500">Joints</div>
+                  <div className="font-extrabold text-orange-600">{stats.joints ?? 0}</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+              <div>
+                <h4 className="font-bold text-sm text-[#142D4E]">Planning &amp; Suivi par SRO</h4>
+                <p className="text-[11px] text-slate-500">Répartition du linéaire optique, des joints et des pannes par zone SRO.</p>
+              </div>
+              <div className="overflow-x-auto max-h-72 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 border-b text-slate-600">
+                    <tr>
+                      <th className="p-2 text-left">SRO</th>
+                      <th className="p-2 text-right">Câbles</th>
+                      <th className="p-2 text-right">Linéaire</th>
+                      <th className="p-2 text-right">Joints</th>
+                      <th className="p-2 text-right">Pannes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {toArr(dash?.direction?.planning_sros).map((s) => (
+                      <tr key={s.sro_code} className="hover:bg-slate-50">
+                        <td className="p-2 font-extrabold text-[#142D4E]">{s.sro_code}</td>
+                        <td className="p-2 text-right">{s.nb_cables}</td>
+                        <td className="p-2 text-right font-bold text-[#0284C7]">{Number(s.km_total || 0).toFixed(2)} km</td>
+                        <td className="p-2 text-right text-orange-600 font-bold">{s.nb_joints || 0}</td>
+                        <td className="p-2 text-right text-rose-600 font-bold">{s.nb_pannes || 0}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -2827,19 +2940,186 @@ export default function ReseauFtth() {
         </div>
       )}
 
-      {/* MODAL DÉTAILS TICKET (DIAGNOSTIC, PHOTOS, MATÉRIEL & RÉQUISITION) */}
+      {/* FICHE D'INTERVENTION COMPLÈTE DU TICKET (RÉCAPITULATIF, CHRONOLOGIE, GALERIE PHOTOS, MATÉRIEL & BRIN) */}
       {modalDetailTicket && (
-        <div className="fixed inset-0 bg-black/50 z-[1200] flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl max-w-xl w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center">
-              <h3 className="text-lg font-bold text-[#142D4E]">Fiche Ticket {modalDetailTicket.reference}</h3>
-              <button onClick={() => setModalDetailTicket(null)} className="text-slate-400 font-bold">x</button>
-            </div>
-            <div className="text-xs text-slate-600">
-              Élément : <b>{modalDetailTicket.element_code || modalDetailTicket.titre}</b> | Mode matériel : <b>{modalDetailTicket.mode_materiel}</b> | Réquisition : <b>{modalDetailTicket.requisition_statut}</b>
+        <div className="fixed inset-0 bg-black/55 z-[1200] flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl">
+            {/* En-tête Fiche d'Intervention */}
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-[#0284C7]">Fiche d&apos;Intervention Réseau</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${STATUT_BADGE[modalDetailTicket.statut] || 'bg-slate-100'}`}>
+                    {modalDetailTicket.statut}
+                  </span>
+                  {modalDetailTicket.est_sous_garantie && (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10.5px] font-extrabold">SOUS GARANTIE</span>
+                  )}
+                </div>
+                <h3 className="text-lg font-extrabold text-[#142D4E] mt-1">
+                  {modalDetailTicket.reference} · {modalDetailTicket.element_code || modalDetailTicket.titre}
+                </h3>
+                {modalDetailTicket.titre && (
+                  <p className="text-xs text-slate-600 mt-0.5">{modalDetailTicket.titre}</p>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Imprimer
+                </button>
+                <button onClick={() => setModalDetailTicket(null)} className="text-slate-400 hover:text-slate-700 text-lg font-bold px-1 cursor-pointer">&times;</button>
+              </div>
             </div>
 
-            {/* Bloc Double Contrôle Brin de Soudure (Consigne GFO + Changement Terrain Prestataire + Validation GFO) */}
+            {/* Bloc 1 : Synthèse & Localisation */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                <div className="text-[10px] text-slate-500 uppercase">Cause &amp; Priorité</div>
+                <div className="font-bold text-slate-800 mt-0.5">{CAUSES.find((c) => c.val === modalDetailTicket.cause)?.label || modalDetailTicket.cause}</div>
+                <div className="text-[11px] font-bold text-amber-700">{modalDetailTicket.priorite}</div>
+              </div>
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                <div className="text-[10px] text-slate-500 uppercase">Zone / SRO</div>
+                <div className="font-bold text-slate-800 mt-0.5">{modalDetailTicket.ville_zone || '-'}</div>
+                <div className="text-[11px] text-slate-600">SRO : {modalDetailTicket.sro_code || '-'}</div>
+              </div>
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                <div className="text-[10px] text-slate-500 uppercase">Prestataire / Tech</div>
+                <div className="font-bold text-slate-800 mt-0.5">{modalDetailTicket.prestataire?.nom || 'Non assigné'}</div>
+                <div className="text-[11px] text-slate-600">{modalDetailTicket.technicien?.nom || '-'}</div>
+              </div>
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
+                <div className="text-[10px] text-slate-500 uppercase">Localisation OTDR</div>
+                <div className="font-bold text-rose-700 mt-0.5">
+                  {modalDetailTicket.distance_otdr_m ? `À ${modalDetailTicket.distance_otdr_m} m` : 'Sur site'}
+                </div>
+                {modalDetailTicket.poteau_proche_code && (
+                  <div className="text-[11px] text-slate-700">Poteau : {modalDetailTicket.poteau_proche_code}</div>
+                )}
+                {modalDetailTicket.latitude && modalDetailTicket.longitude && (
+                  <a
+                    href={`https://www.google.com/maps/dir/?api=1&destination=${modalDetailTicket.latitude},${modalDetailTicket.longitude}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] font-bold text-[#0284C7] underline"
+                  >
+                    Google Maps -&gt;
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {/* Chronologie d'intervention */}
+            <div className="bg-slate-50 rounded-xl border border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+              <span>Créé : <b>{modalDetailTicket.created_at ? new Date(modalDetailTicket.created_at).toLocaleString('fr-FR') : '-'}</b></span>
+              <span>En route : <b>{modalDetailTicket.debut_route_at ? new Date(modalDetailTicket.debut_route_at).toLocaleTimeString('fr-FR') : '-'}</b></span>
+              <span>Sur place : <b>{modalDetailTicket.arrivee_site_at ? new Date(modalDetailTicket.arrivee_site_at).toLocaleTimeString('fr-FR') : '-'}</b></span>
+              <span>Réparé : <b>{modalDetailTicket.repare_at ? new Date(modalDetailTicket.repare_at).toLocaleTimeString('fr-FR') : '-'}</b></span>
+              <span>Clôturé : <b>{modalDetailTicket.cloture_at ? new Date(modalDetailTicket.cloture_at).toLocaleString('fr-FR') : '-'}</b></span>
+            </div>
+
+            {modalDetailTicket.description && (
+              <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 text-xs text-slate-800 whitespace-pre-line">
+                <span className="font-bold text-amber-900 block mb-0.5">Description / Contexte :</span>
+                {modalDetailTicket.description}
+              </div>
+            )}
+
+            {/* Galerie réelle des Photos terrain déjà envoyées */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
+              <div className="text-xs font-extrabold text-[#142D4E]">Photos de l&apos;intervention</div>
+              {(() => {
+                const gal = [
+                  ...(Array.isArray(modalDetailTicket.photos_avant_json) ? modalDetailTicket.photos_avant_json.map((u) => ({ label: 'Avant panne', url: u })) : []),
+                  ...(Array.isArray(modalDetailTicket.photos_apres_json) ? modalDetailTicket.photos_apres_json.map((u) => ({ label: 'Après réparation', url: u })) : []),
+                  ...(modalDetailTicket.photo_plan_soudure ? [{ label: 'Plan de soudure', url: modalDetailTicket.photo_plan_soudure }] : []),
+                  ...(modalDetailTicket.photo_jarretierage_sro ? [{ label: 'Jarretiérage SRO', url: modalDetailTicket.photo_jarretierage_sro }] : []),
+                ];
+                return gal.length === 0 ? (
+                  <div className="text-xs text-slate-400">Aucune photo terrain transmise pour le moment.</div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {gal.map((ph, i) => (
+                      <a key={i} href={ph.url} target="_blank" rel="noreferrer" className="block group rounded-lg overflow-hidden border border-slate-300 bg-white">
+                        <img src={ph.url} alt={ph.label} className="w-full h-24 object-cover group-hover:scale-105 transition" />
+                        <div className="px-2 py-1 text-[10.5px] font-bold text-slate-700 truncate">{ph.label}</div>
+                      </a>
+                    ))}
+                  </div>
+                );
+              })()}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1.5 border-t border-slate-200 text-[11px]">
+                {[
+                  { id: 'avant', lbl: '+ Photo Avant' },
+                  { id: 'apres', lbl: '+ Photo Après' },
+                  { id: 'plan_soudure', lbl: '+ Photo Soudure' },
+                  { id: 'jarretierage_sro', lbl: '+ Photo SRO' },
+                ].map((pt) => (
+                  <label key={pt.id} className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-sky-50 text-center font-bold text-[#142D4E] cursor-pointer">
+                    {pt.lbl}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const fd = new FormData();
+                        fd.append('type', pt.id);
+                        fd.append('photo', f);
+                        try {
+                          const res = await api.post(`/ftth/tickets/${modalDetailTicket.id}/photo`, fd);
+                          setModalDetailTicket(res.ticket);
+                          setMessage(`Photo ${pt.id} enregistrée.`);
+                          chargerTout(undefined, true);
+                        } catch (err) {
+                          setErreur(err.message);
+                        }
+                      }}
+                    />
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Matériel consommé déjà déclaré par le prestataire */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2 text-xs">
+              <div className="font-extrabold text-[#142D4E]">Matériel consommé (Stock Tampon)</div>
+              {Array.isArray(modalDetailTicket.materiel_consomme_json) && modalDetailTicket.materiel_consomme_json.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {modalDetailTicket.materiel_consomme_json.map((m, idx) => (
+                    <span key={idx} className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 font-bold text-slate-800">
+                      {m.nom || m.code || m.article_code} : <span className="text-[#0284C7]">{m.quantite} {m.unite || ''}</span>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-slate-400">Aucun matériel consommé déclaré sur cette fiche.</div>
+              )}
+              <div className="grid grid-cols-3 gap-2 pt-1">
+                <input
+                  placeholder="Ajouter code article (ex. JOINT-144)"
+                  value={formDetailTicket.matCode}
+                  onChange={(e) => setFormDetailTicket({ ...formDetailTicket, matCode: e.target.value })}
+                  className="col-span-2 border bg-white rounded-lg px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  type="number"
+                  min="0.1"
+                  step="0.1"
+                  placeholder="Qté"
+                  value={formDetailTicket.matQte}
+                  onChange={(e) => setFormDetailTicket({ ...formDetailTicket, matQte: Number(e.target.value) })}
+                  className="border bg-white rounded-lg px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+
+            {/* Bloc Double Contrôle Brin de Soudure */}
             <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-3 space-y-2 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-extrabold text-[#142D4E]">Consigne &amp; Suivi du Brin de Soudure</span>
@@ -2855,27 +3135,25 @@ export default function ReseauFtth() {
               {peutGererGfo && (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="text-[10.5px] font-semibold text-slate-600">Modifier Tube assigné (GFO)</label>
+                    <label className="text-[10.5px] font-semibold text-slate-600">Tube assigné (GFO)</label>
                     <input type="number" min="1" max="24" value={formDetailTicket.tube_assigne} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, tube_assigne: e.target.value })} className="w-full border bg-white rounded px-2 py-1 mt-0.5" />
                   </div>
                   <div>
-                    <label className="text-[10.5px] font-semibold text-slate-600">Modifier Brin assigné (GFO)</label>
+                    <label className="text-[10.5px] font-semibold text-slate-600">Brin assigné (GFO)</label>
                     <input type="number" min="1" max="288" value={formDetailTicket.fibre_assignee} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, fibre_assignee: e.target.value })} className="w-full border bg-white rounded px-2 py-1 mt-0.5" />
                   </div>
                 </div>
               )}
 
               <div className="pt-1.5 border-t border-sky-200/80 space-y-1.5">
-                <div className="font-bold text-slate-700">
-                  Changement de brin sur le terrain (si brin occupé ou cassé sur place) :
-                </div>
+                <div className="font-bold text-slate-700">Brin réellement soudé sur le terrain :</div>
                 <div className="grid grid-cols-2 gap-2">
-                  <input type="number" min="1" max="24" placeholder="Tube réellement soudé" value={formDetailTicket.tube_reel} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, tube_reel: e.target.value })} className="border bg-white rounded px-2 py-1" />
-                  <input type="number" min="1" max="288" placeholder="Brin réellement soudé (ex. F16)" value={formDetailTicket.fibre_reelle} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, fibre_reelle: e.target.value })} className="border bg-white rounded px-2 py-1" />
+                  <input type="number" min="1" max="24" placeholder="Tube réel" value={formDetailTicket.tube_reel} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, tube_reel: e.target.value })} className="border bg-white rounded px-2 py-1" />
+                  <input type="number" min="1" max="288" placeholder="Brin réel (ex. 16)" value={formDetailTicket.fibre_reelle} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, fibre_reelle: e.target.value })} className="border bg-white rounded px-2 py-1" />
                 </div>
                 <input
                   type="text"
-                  placeholder="Motif obligatoire du changement (ex. Brin F15 déjà occupé sur place)"
+                  placeholder="Motif du changement terrain..."
                   value={formDetailTicket.motif_changement_brin}
                   onChange={(e) => setFormDetailTicket({ ...formDetailTicket, motif_changement_brin: e.target.value })}
                   className="w-full border bg-white rounded px-2.5 py-1"
@@ -2884,91 +3162,43 @@ export default function ReseauFtth() {
                   <button
                     type="button"
                     onClick={async () => {
-                      const upd = await majTicket(modalDetailTicket.id, { brin_valide_gfo: true });
-                      if (upd) setModalDetailTicket(upd);
+                      await majTicket(modalDetailTicket.id, { brin_valide_gfo: true });
+                      setModalDetailTicket((prev) => (prev ? { ...prev, brin_valide_gfo: true } : prev));
                     }}
                     className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"
                   >
-                    Valider le nouveau brin terrain (mettre à jour le plan de soudure)
+                    Valider le nouveau brin terrain
                   </button>
                 )}
               </div>
             </div>
-            <textarea
-              rows="2"
-              placeholder="Diagnostic terrain..."
-              value={formDetailTicket.diagnostic}
-              onChange={(e) => setFormDetailTicket({ ...formDetailTicket, diagnostic: e.target.value })}
-              className="w-full border rounded-lg px-3 py-2 text-sm"
-            />
-            <textarea
-              rows="2"
-              placeholder="Travaux effectués..."
-              value={formDetailTicket.travaux_effectues}
-              onChange={(e) => setFormDetailTicket({ ...formDetailTicket, travaux_effectues: e.target.value })}
-              className="w-full border rounded-lg px-3 py-2 text-sm"
-            />
-            <div className="grid grid-cols-3 gap-2">
-              <input
-                placeholder="Code article consommé (ex. JOINT-144)"
-                value={formDetailTicket.matCode}
-                onChange={(e) => setFormDetailTicket({ ...formDetailTicket, matCode: e.target.value })}
-                className="col-span-2 border rounded-lg px-3 py-1.5 text-xs"
-              />
-              <input
-                type="number"
-                min="0.1"
-                step="0.1"
-                placeholder="Qté"
-                value={formDetailTicket.matQte}
-                onChange={(e) => setFormDetailTicket({ ...formDetailTicket, matQte: Number(e.target.value) })}
-                className="border rounded-lg px-3 py-1.5 text-xs"
-              />
-            </div>
-            {peutGererGfo && (
-              <div className="flex items-center gap-2 text-xs">
-                <span>Statut réquisition logistique :</span>
-                <select
-                  value={formDetailTicket.requisition_statut}
-                  onChange={(e) => setFormDetailTicket({ ...formDetailTicket, requisition_statut: e.target.value })}
-                  className="border rounded px-2 py-1"
-                >
-                  <option value="aucune">Aucune</option>
-                  <option value="demandee">Demandée</option>
-                  <option value="validee">Validée</option>
-                  <option value="livree">Livrée</option>
-                  <option value="refusee">Refusée</option>
-                </select>
+
+            {/* Diagnostic & Compte-rendu travaux */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Diagnostic terrain</label>
+                <textarea
+                  rows="2"
+                  placeholder="Diagnostic constaté sur site..."
+                  value={formDetailTicket.diagnostic}
+                  onChange={(e) => setFormDetailTicket({ ...formDetailTicket, diagnostic: e.target.value })}
+                  className="w-full border rounded-lg px-3 py-2 text-xs"
+                />
               </div>
-            )}
-            <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-3 rounded-lg border">
-              {['avant', 'apres', 'plan_soudure', 'jarretierage_sro'].map((ptype) => (
-                <label key={ptype} className="block">
-                  <span className="font-semibold block mb-1">Photo {ptype.replace('_', ' ')}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      const fd = new FormData();
-                      fd.append('type', ptype);
-                      fd.append('photo', f);
-                      try {
-                        const res = await api.post(`/ftth/tickets/${modalDetailTicket.id}/photo`, fd);
-                        setModalDetailTicket(res.ticket);
-                        setMessage(`Photo ${ptype} enregistrée.`);
-                        chargerTout();
-                      } catch (err) {
-                        setErreur(err.message);
-                      }
-                    }}
-                  />
-                </label>
-              ))}
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">Travaux effectués</label>
+                <textarea
+                  rows="2"
+                  placeholder="Détails de la réparation effectuée..."
+                  value={formDetailTicket.travaux_effectues}
+                  onChange={(e) => setFormDetailTicket({ ...formDetailTicket, travaux_effectues: e.target.value })}
+                  className="w-full border rounded-lg px-3 py-2 text-xs"
+                />
+              </div>
             </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setModalDetailTicket(null)} className="px-4 py-2 rounded-lg border text-sm">Fermer</button>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button type="button" onClick={() => setModalDetailTicket(null)} className="px-4 py-2 rounded-lg border text-xs font-bold cursor-pointer">Fermer</button>
               <button
                 type="button"
                 onClick={async () => {
@@ -2989,9 +3219,9 @@ export default function ReseauFtth() {
                   });
                   setModalDetailTicket(null);
                 }}
-                className="px-4 py-2 rounded-lg bg-[#142D4E] text-white text-sm font-semibold"
+                className="px-4 py-2 rounded-lg bg-[#142D4E] hover:bg-[#1e3a5f] text-white text-xs font-bold cursor-pointer"
               >
-                Enregistrer fiche
+                Enregistrer la fiche d&apos;intervention
               </button>
             </div>
           </div>
