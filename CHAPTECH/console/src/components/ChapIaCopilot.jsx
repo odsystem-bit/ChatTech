@@ -27,9 +27,19 @@ function enGras(texte) {
   );
 }
 
-/** Rendu propre : paragraphes, listes à puces et listes numérotées, même si l'IA les envoie sur une seule ligne */
+/** Rendu propre : déballe un éventuel JSON brut {"reponse": ...} puis formate paragraphes et listes */
 function TexteIa({ texte, erreur }) {
-  const brut = String(texte || '')
+  let rawText = String(texte || '');
+  const trimmed = rawText.trim();
+  if (trimmed.startsWith('{') && trimmed.includes('"reponse"')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed.reponse === 'string') {
+        rawText = parsed.reponse;
+      }
+    } catch {}
+  }
+  const brut = rawText
     .replace(/\r/g, '')
     .replace(/([.:;!?)])\s+(?=\d{1,2}[.)]\s+\S)/g, '$1\n')
     .replace(/:\s+(?=-\s+\S)/g, ':\n')
@@ -128,7 +138,7 @@ export default function ChapIaCopilot() {
     }
   }, [echangeList, chargement, ouvert]);
 
-  const rolesAutorises = ['super_admin', 'admin', 'gfo', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire'];
+  const rolesAutorises = ['super_admin', 'admin', 'gfo', 'moona', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire'];
   if (!compte || !rolesAutorises.includes(compte.role)) {
     return null;
   }
@@ -303,7 +313,7 @@ export default function ChapIaCopilot() {
     }
   }
 
-  const surZoneBasseOccupee = ['/messagerie', '/cartographie', '/fats'].some((p) =>
+  const surZoneBasseOccupee = ['/messagerie', '/cartographie', '/fats', '/reseau-ftth', '/comptes'].some((p) =>
     location.pathname.startsWith(p)
   );
 
@@ -572,7 +582,13 @@ export default function ChapIaCopilot() {
               type="text"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder={enregistrement ? 'Parlez maintenant, cliquez micro pour envoyer...' : 'Posez une question sur vos équipes, stocks, EPI...'}
+              placeholder={
+                enregistrement
+                  ? 'Parlez maintenant...'
+                  : estModeGfo
+                    ? 'Posez votre question sur le réseau FTTH...'
+                    : 'Posez votre question...'
+              }
               className="flex-1 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 focus:border-sky-500 focus:bg-white focus:outline-none"
             />
 

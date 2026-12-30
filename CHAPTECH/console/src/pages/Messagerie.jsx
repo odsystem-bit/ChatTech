@@ -312,12 +312,29 @@ export default function Messagerie() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
+  const estModeGfo = Boolean(compte?.modules_actifs?.reseau_ftth) && compte?.modules_actifs?.raccordement === false;
+
   async function ouvrirSelecteurDossier() {
     setChargementDossiers(true);
     try {
-      const res = await api.get('/interventions?limit=100');
-      const items = res?.data ?? (Array.isArray(res) ? res : []);
-      setListeDossiers(Array.isArray(items) ? items : []);
+      if (estModeGfo) {
+        const res = await api.get('/ftth/tickets');
+        const items = res?.data ?? (Array.isArray(res) ? res : []);
+        setListeDossiers(
+          (Array.isArray(items) ? items : []).map((t) => ({
+            ...t,
+            _estTicketGfo: true,
+            id: t.reference || String(t.id),
+            client_nom: `${t.element_code || t.titre || 'Ticket'} (${t.statut || ''})`,
+            adresse: t.titre || t.description || '',
+            ville: t.ville_zone || t.sro_code || '',
+          }))
+        );
+      } else {
+        const res = await api.get('/interventions?limit=100');
+        const items = res?.data ?? (Array.isArray(res) ? res : []);
+        setListeDossiers(Array.isArray(items) ? items : []);
+      }
     } catch (err) {
       console.warn('Erreur chargement dossiers', err);
       setListeDossiers([]);
@@ -329,6 +346,12 @@ export default function Messagerie() {
   }
 
   function insererTagDossier(d) {
+    if (d._estTicketGfo) {
+      const tag = `#TKT-${String(d.reference || d.id).toUpperCase()} [${d.element_code || 'GFO'}] `;
+      setTexte((prev) => prev + (prev && !prev.endsWith(' ') ? ' ' : '') + tag);
+      setModalTagDossier(false);
+      return;
+    }
     const nom = (typeof d.client_nom === 'object' ? d.client_nom?.nom : d.client_nom) || d.client || 'Dossier';
     const tag = `#DOS-${String(d.id || '').toUpperCase()} [${nom}] `;
     setTexte((prev) => prev + (prev && !prev.endsWith(' ') ? ' ' : '') + tag);
@@ -1034,18 +1057,18 @@ export default function Messagerie() {
                     type="button"
                     onClick={ouvrirSelecteurDossier}
                     className="rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-2 text-sky-700 hover:bg-sky-100 transition-colors shadow-xs text-xs font-bold flex items-center gap-1"
-                    title="Taguer un dossier dans ce message (#DOSSIER)"
+                    title={estModeGfo ? 'Référencer un ticket maintenance GFO' : 'Référencer un dossier client'}
                     disabled={!convActive}
                   >
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                     </svg>
-                    <span className="hidden sm:inline">#Dossier</span>
+                    <span className="hidden sm:inline">{estModeGfo ? '#Ticket' : '#Dossier'}</span>
                   </button>
 
                   <input
                     type="text"
-                    placeholder="Écrivez votre message… (Entrée pour envoyer)"
+                    placeholder="Votre message…"
                     value={texte}
                     onChange={(e) => setTexte(e.target.value)}
                     className="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 shadow-sm outline-none transition-colors focus:border-sky-500"
@@ -1115,10 +1138,10 @@ export default function Messagerie() {
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                  <span>Taguer un Dossier d'Intervention</span>
+                  <span>{estModeGfo ? 'Référencer un Ticket Maintenance' : 'Référencer un Dossier'}</span>
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Sélectionnez le dossier à référencer dans la discussion. Un badge cliquable sera inséré.
+                  {estModeGfo ? 'Sélectionnez un ticket de votre réseau.' : 'Sélectionnez un dossier de votre entreprise.'}
                 </p>
               </div>
               <button
@@ -1133,7 +1156,7 @@ export default function Messagerie() {
             <div className="relative">
               <input
                 type="text"
-                placeholder="Rechercher par nom de client, ID dossier, ville ou adresse..."
+                placeholder={estModeGfo ? 'Rechercher par référence ou code...' : 'Rechercher un client ou un dossier...'}
                 value={rechercheDossier}
                 onChange={(e) => setRechercheDossier(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 outline-none focus:border-sky-500 focus:bg-white transition-colors"

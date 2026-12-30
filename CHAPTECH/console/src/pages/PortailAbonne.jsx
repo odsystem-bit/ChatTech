@@ -147,6 +147,7 @@ export default function PortailAbonne() {
 
   function changerDeLigne() {
     setProfil(null);
+    setNumeroInput('');
     setMessages([]);
     setConfirmationPanne(null);
     setErreurPanne(null);
@@ -207,7 +208,7 @@ export default function PortailAbonne() {
                   required
                   value={numeroInput}
                   onChange={(e) => setNumeroInput(e.target.value)}
-                  placeholder="Ex. MN-2026-001"
+                  placeholder="Votre numéro de ligne"
                   className="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm font-bold uppercase tracking-wider text-[#142D4E] bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#0284C7]"
                 />
               </div>
@@ -312,23 +313,25 @@ export default function PortailAbonne() {
                   <div ref={chatEndRef} />
                 </div>
 
-                <div className="px-4 pt-2.5 pb-1 bg-white border-t border-slate-100 flex flex-wrap gap-1.5">
-                  {[
-                    'Le voyant LOS de ma box est rouge',
-                    'Je n\'ai plus d\'Internet depuis ce matin',
-                    'Ma connexion est très lente',
-                  ].map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      onClick={() => envoyerMessage(s)}
-                      disabled={chatEnCours}
-                      className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-50 text-[#0284C7] hover:bg-sky-100 border border-sky-200 transition cursor-pointer disabled:opacity-50"
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
+                {messages.length <= 1 && (
+                  <div className="px-4 pt-2.5 pb-1 bg-white border-t border-slate-100 flex flex-wrap gap-1.5">
+                    {[
+                      'Le voyant LOS de ma box est rouge',
+                      'Je n\'ai plus d\'Internet depuis ce matin',
+                      'Ma connexion est très lente',
+                    ].map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => envoyerMessage(s)}
+                        disabled={chatEnCours}
+                        className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-sky-50 text-[#0284C7] hover:bg-sky-100 border border-sky-200 transition cursor-pointer disabled:opacity-50"
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <form
                   onSubmit={(e) => {
@@ -392,12 +395,15 @@ export default function PortailAbonne() {
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">Précisions (optionnel)</label>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        {symptome === 'autre' ? 'Précisions *' : 'Précisions (optionnel)'}
+                      </label>
                       <textarea
                         rows={2}
+                        required={symptome === 'autre'}
                         value={details}
                         onChange={(e) => setDetails(e.target.value)}
-                        placeholder="Ex. coupure depuis 9h, câble intact..."
+                        placeholder="Décrivez brièvement le souci..."
                         className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs sm:text-sm"
                       />
                     </div>

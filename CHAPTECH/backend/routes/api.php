@@ -189,7 +189,7 @@ Route::prefix('v1')->group(function () {
 
         // Suite Chap IA Administration (Copilote SQL/Vocal, Audit Vision EPI & CelPros, Smart Dispatch, Sentinelle Stock, Messagerie & Briefing 18h30)
         Route::prefix('ai-admin')
-            ->middleware('role:super_admin,admin,gfo,coordonnateur,superviseur,conformite,gestionnaire')
+            ->middleware('role:super_admin,admin,gfo,moona,coordonnateur,superviseur,conformite,gestionnaire')
             ->group(function () {
                 Route::post('copilot', [\App\Http\Controllers\Api\V1\AiAdminController::class, 'copilot']);
                 Route::post('executer-action', [\App\Http\Controllers\Api\V1\AiAdminController::class, 'executerAction']);

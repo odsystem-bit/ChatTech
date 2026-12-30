@@ -24,7 +24,12 @@ class InterventionsController extends Controller
     public function index(Request $request)
     {
         $compte = Tenant::compte();
+        $entId = Tenant::entrepriseId() ?: $compte?->entreprise_id;
+        if (!$entId) {
+            return response()->json(['data' => [], 'total' => 0]);
+        }
         $query = Intervention::with(['equipe:id,nom', 'ville:id,nom,code'])
+            ->where('entreprise_id', $entId)
             ->orderByDesc('updated_at')
             ->select('id', 'entreprise_id', 'ville_id', 'equipe_id', 'chef_nom', 'client_nom',
                      'client_tel', 'mobile', 'adresse', 'latitude_fat', 'longitude_fat', 'fat_ref', 'port', 'msan',
@@ -98,9 +103,10 @@ class InterventionsController extends Controller
             }
         ])->find($id);
 
-        // Fallback si l'intervention existe dans la table terrain v1 (FibreTrack)
+        // Fallback si l'intervention existe dans la table terrain v1 (FibreTrack) — strictement cloisonné par entreprise
         if (!$intervention) {
-            $rawV1 = DB::table('interventions')->where('id', $id)->first();
+            $entId = Tenant::entrepriseId() ?: Tenant::compte()?->entreprise_id;
+            $rawV1 = $entId ? DB::table('interventions')->where('id', $id)->where('entreprise_id', $entId)->first() : null;
             if ($rawV1) {
                 $data = (array) $rawV1;
                 $data['points_gps'] = !empty($rawV1->points_gps) ? (is_string($rawV1->points_gps) ? json_decode($rawV1->points_gps, true) : $rawV1->points_gps) : [];

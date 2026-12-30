@@ -7,4 +7,13 @@ html, body {
   -moz-osx-font-smoothing: grayscale;
   background-color: #f8fafc;
   color: #0f172a;
+  line-height: 1.5;
+}
+
+/* Placeholders doux et aérés pour éviter la fatigue visuelle dans les formulaires */
+input::placeholder,
+textarea::placeholder {
+  color: #94a3b8 !important;
+  font-weight: 400 !important;
+  opacity: 0.85;
 }

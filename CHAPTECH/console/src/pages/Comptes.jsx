@@ -4,19 +4,19 @@ import { useAuth } from '../auth.jsx';
 import { Badge, Bouton, Champ, Select, Tableau, useCharge } from '../components/ui.jsx';
 
 const ROLES_OPTIONS = [
-  { value: 'chef', label: "Chef d'équipe" },
-  { value: 'technicien', label: 'Technicien Terrain' },
-  { value: 'superviseur', label: 'Superviseur' },
-  { value: 'coordonnateur', label: 'Coordonnateur' },
-  { value: 'conformite', label: 'Responsable Conformité' },
-  { value: 'gestionnaire', label: 'Gestionnaire de Stock' },
-  { value: 'rh', label: 'Ressources Humaines (RH)' },
-  { value: 'comptable', label: 'Comptable / Finance' },
-  { value: 'gfo', label: 'GFO (Donneur d\'ordre FTTH)' },
-  { value: 'prestataire', label: 'Prestataire Maintenance FTTH' },
-  { value: 'logistique', label: 'Logistique Réseau FTTH' },
-  { value: 'moona', label: 'MOONA (Opérateur PBO / ZI)' },
-  { value: 'admin', label: 'Administrateur' },
+  { value: 'chef', label: "Chef d'équipe", mod: 'raccordement' },
+  { value: 'technicien', label: 'Technicien Terrain', mod: 'all' },
+  { value: 'superviseur', label: 'Superviseur', mod: 'raccordement' },
+  { value: 'coordonnateur', label: 'Coordonnateur', mod: 'raccordement' },
+  { value: 'conformite', label: 'Responsable Conformité', mod: 'raccordement' },
+  { value: 'gestionnaire', label: 'Gestionnaire de Stock', mod: 'raccordement' },
+  { value: 'rh', label: 'Ressources Humaines (RH)', mod: 'rh' },
+  { value: 'comptable', label: 'Comptable / Finance', mod: 'comptabilite' },
+  { value: 'gfo', label: 'Direction / Ingénieur Réseau FTTH', mod: 'reseau_ftth' },
+  { value: 'prestataire', label: 'Prestataire Maintenance FTTH', mod: 'reseau_ftth' },
+  { value: 'logistique', label: 'Logistique Réseau FTTH', mod: 'reseau_ftth' },
+  { value: 'moona', label: 'Opérateur SAV Abonné', mod: 'raccordement' },
+  { value: 'admin', label: 'Administrateur', mod: 'all' },
 ];
 
 function genererCodeAcces() {
@@ -84,22 +84,37 @@ export default function Comptes() {
   const listeVilles = Array.isArray(villes.data) ? villes.data : (villes.data?.data ?? []);
   const listeEquipes = Array.isArray(equipes.data) ? equipes.data : (equipes.data?.data ?? []);
 
+  const modsActifs = moi?.modules_actifs || moi?.entreprise?.modules_actifs || {};
+  const estModeGfoSeul = Boolean(modsActifs.reseau_ftth) && modsActifs.raccordement === false;
+  const rolesAutorisesForm = useMemo(() => {
+    return ROLES_OPTIONS.filter((r) => {
+      if (r.mod === 'all') return true;
+      if (moi?.role === 'super_admin') return true;
+      if (r.mod === 'raccordement') return modsActifs.raccordement !== false;
+      return Boolean(modsActifs[r.mod]);
+    });
+  }, [moi?.role, modsActifs.raccordement, modsActifs.reseau_ftth, modsActifs.rh, modsActifs.comptabilite]);
+
   const statsRoles = useMemo(() => {
     const chefs = lignesBrutes.filter((c) => c.role === 'chef' || c.role === 'chef_equipe').length;
     const techs = lignesBrutes.filter((c) => c.role === 'technicien').length;
+    const prestataires = lignesBrutes.filter((c) => c.role === 'prestataire').length;
+    const gestion = lignesBrutes.filter((c) => ['rh', 'comptable'].includes(c.role)).length;
     const encadrement = lignesBrutes.filter((c) =>
-      ['admin', 'super_admin', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire'].includes(c.role)
+      ['admin', 'super_admin', 'gfo', 'logistique', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire'].includes(c.role)
     ).length;
-    return { total: lignesBrutes.length, chefs, techs, encadrement };
+    return { total: lignesBrutes.length, chefs, techs, prestataires, gestion, encadrement };
   }, [lignesBrutes]);
 
   const lignesFiltrees = useMemo(() => {
     return lignesBrutes.filter((c) => {
       if (filtreRole === 'chef' && c.role !== 'chef' && c.role !== 'chef_equipe') return false;
       if (filtreRole === 'technicien' && c.role !== 'technicien') return false;
+      if (filtreRole === 'prestataire' && c.role !== 'prestataire') return false;
+      if (filtreRole === 'gestion' && !['rh', 'comptable'].includes(c.role)) return false;
       if (
         filtreRole === 'encadrement' &&
-        !['admin', 'super_admin', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire'].includes(c.role)
+        !['admin', 'super_admin', 'gfo', 'logistique', 'coordonnateur', 'superviseur', 'conformite', 'gestionnaire'].includes(c.role)
       ) {
         return false;
       }
@@ -205,9 +220,9 @@ export default function Comptes() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Comptes d'accès & Rôles</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Comptes d'accès</h1>
           <p className="text-xs text-slate-500">
-            Création, changement de code d'accès, modification des noms, équipes et rôles (Chefs d'équipe, Techniciens, Encadrement)
+            Gestion des utilisateurs et des accès de votre organisation.
           </p>
         </div>
 
@@ -215,8 +230,10 @@ export default function Comptes() {
         <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
           {[
             { id: 'tous', label: `Tous (${statsRoles.total})` },
-            { id: 'chef', label: `Chefs d'équipe (${statsRoles.chefs})` },
+            ...(!estModeGfoSeul ? [{ id: 'chef', label: `Chefs (${statsRoles.chefs})` }] : []),
+            ...(modsActifs.reseau_ftth ? [{ id: 'prestataire', label: `Prestataires (${statsRoles.prestataires})` }] : []),
             { id: 'technicien', label: `Techniciens (${statsRoles.techs})` },
+            ...((modsActifs.rh || modsActifs.comptabilite) ? [{ id: 'gestion', label: `RH / Compta (${statsRoles.gestion})` }] : []),
             { id: 'encadrement', label: `Encadrement (${statsRoles.encadrement})` },
           ].map((tab) => (
             <button
@@ -254,20 +271,20 @@ export default function Comptes() {
         <Champ
           label="Identifiant *"
           required
-          placeholder="ex: chef.cotonou"
+          placeholder="Identifiant"
           value={form.identifiant}
           onChange={(e) => setForm({ ...form, identifiant: e.target.value })}
         />
         <Champ
           label="Nom complet *"
           required
-          placeholder="ex: Rodolfo Houngbedji"
+          placeholder="Nom et prénom"
           value={form.nom}
           onChange={(e) => setForm({ ...form, nom: e.target.value })}
         />
         <div>
           <div className="mb-1 flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">Code / Mot de passe *</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-600">Mot de passe *</span>
             <button
               type="button"
               onClick={() => {
@@ -276,7 +293,7 @@ export default function Comptes() {
               }}
               className="text-[10px] font-bold text-sky-700 hover:underline"
             >
-              Générer code
+              Générer
             </button>
           </div>
           <div className="relative">
@@ -284,7 +301,7 @@ export default function Comptes() {
               type={afficherCodeCreation ? 'text' : 'password'}
               required
               minLength={4}
-              placeholder="Min. 4 caractères"
+              placeholder="Mot de passe"
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
               className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 pr-14 text-sm text-slate-900 shadow-sm outline-none focus:border-sky-500"
@@ -303,7 +320,7 @@ export default function Comptes() {
           value={form.role}
           onChange={(e) => setForm({ ...form, role: e.target.value })}
         >
-          {ROLES_OPTIONS.map((r) => (
+          {rolesAutorisesForm.map((r) => (
             <option key={r.value} value={r.value}>
               {r.label}
             </option>

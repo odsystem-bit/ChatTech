@@ -50,8 +50,17 @@ class FtthController extends Controller
 
     private function getParametres(): FtthParametre
     {
+        $entId = Tenant::entrepriseId();
+        if (!$entId) {
+            return new FtthParametre([
+                'seuil_alerte_joints' => 3,
+                'seuil_alerte_pannes' => 5,
+                'garantie_jours_defaut' => 60,
+                'mode_materiel_defaut' => 'stock_tampon',
+            ]);
+        }
         return FtthParametre::firstOrCreate(
-            ['entreprise_id' => Tenant::entrepriseId()],
+            ['entreprise_id' => $entId],
             [
                 'seuil_alerte_joints' => 3,
                 'seuil_alerte_pannes' => 5,

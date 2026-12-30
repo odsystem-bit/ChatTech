@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../auth.jsx';
+import { telechargerFicheInterventionPdf, telechargerRapportDirectionPdf } from '../lib/ficheInterventionPdf.js';
 import InspecteurElementReseau from '../components/InspecteurElementReseau.jsx';
 
 const COULEURS_FIBRES = {
@@ -1731,7 +1732,7 @@ export default function ReseauFtth() {
                 </div>
                 {(simulationCoupure.fibres_secours || []).length > 0 && (
                   <div className="text-[11px] text-amber-300">
-                    Brins de secours libres repérés : {simulationCoupure.fibres_secours.slice(0, 3).join(' | ')}
+                    Brins de secours libres repérés : {simulationCoupure.fibres_secours.slice(0, 3).map((s) => String(s).replace(/^None\s*:\s*/i, '')).join(' | ')}
                   </div>
                 )}
               </div>
@@ -2278,10 +2279,10 @@ export default function ReseauFtth() {
             </div>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="px-4 py-2 rounded-lg bg-[#142D4E] text-white text-xs font-bold"
+              onClick={() => telechargerRapportDirectionPdf(dash, villeFiltre, compte?.entreprise?.nom || 'GFO Guinée')}
+              className="px-4 py-2 rounded-lg bg-[#142D4E] hover:bg-[#1e3f6e] text-white text-xs font-bold cursor-pointer"
             >
-              Imprimer Rapport Direction (PDF)
+              Télécharger Rapport Direction (PDF)
             </button>
           </div>
 
@@ -2289,8 +2290,8 @@ export default function ReseauFtth() {
             <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
               <h4 className="font-bold text-sm text-[#142D4E]">Avancement des câbles par statut</h4>
               {toArr(dash?.direction?.avancement_cables).map((row) => {
-                const totalC = Math.max(1, Number(stats.cables) || 1);
-                const pct = Math.round((Number(row.total) / totalC) * 100);
+                const totalKm = Math.max(0.01, Number(stats.lineaire_km) || 0.01);
+                const pct = Math.min(100, Math.round((Number(row.km || 0) / totalKm) * 100));
                 return (
                   <div key={row.statut || 'inconnu'} className="space-y-1">
                     <div className="flex justify-between text-xs font-semibold">
@@ -2898,18 +2899,18 @@ export default function ReseauFtth() {
                 <input type="number" min="1" max="24" placeholder="Ex. 2 (Orange)" value={formTicket.tube_assigne} onChange={(e) => setFormTicket({ ...formTicket, tube_assigne: e.target.value })} className="w-full border bg-white rounded-lg px-2.5 py-1.5 text-sm mt-0.5" />
               </div>
               <div>
-                <label className="text-[11px] font-bold text-slate-600">Brin / Fibre assigné (GFO)</label>
-                <input type="number" min="1" max="288" placeholder="Ex. 15" value={formTicket.fibre_assignee} onChange={(e) => setFormTicket({ ...formTicket, fibre_assignee: e.target.value })} className="w-full border bg-white rounded-lg px-2.5 py-1.5 text-sm mt-0.5" />
+                <label className="text-[11px] font-bold text-slate-600">Brin / Fibre assigné</label>
+                <input type="number" min="1" max="288" placeholder="N° fibre" value={formTicket.fibre_assignee} onChange={(e) => setFormTicket({ ...formTicket, fibre_assignee: e.target.value })} className="w-full border bg-white rounded-lg px-2.5 py-1.5 text-sm mt-0.5" />
               </div>
             </div>
             <input required placeholder="Titre de l'intervention" value={formTicket.titre} onChange={(e) => setFormTicket({ ...formTicket, titre: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" />
-            <textarea rows="2" placeholder="Description / détails terrain" value={formTicket.description} onChange={(e) => setFormTicket({ ...formTicket, description: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" />
+            <textarea rows="2" placeholder="Description" value={formTicket.description} onChange={(e) => setFormTicket({ ...formTicket, description: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" />
             <div className="grid grid-cols-2 gap-3">
               <select value={formTicket.prestataire_compte_id} onChange={(e) => setFormTicket({ ...formTicket, prestataire_compte_id: e.target.value })} className="border rounded-lg px-3 py-2 text-sm">
                 <option value="">Assigner un prestataire...</option>
                 {toArr(dash?.prestataires).map((p) => <option key={p.id} value={p.id}>{p.nom}</option>)}
               </select>
-              <input placeholder="SRO (ex. CKYMTT01)" value={formTicket.sro_code} onChange={(e) => setFormTicket({ ...formTicket, sro_code: e.target.value })} className="border rounded-lg px-3 py-2 text-sm" />
+              <input placeholder="Code SRO" value={formTicket.sro_code} onChange={(e) => setFormTicket({ ...formTicket, sro_code: e.target.value })} className="border rounded-lg px-3 py-2 text-sm" />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setModalTicket(false)} className="px-4 py-2 rounded-lg border text-sm">Annuler</button>
@@ -2924,7 +2925,7 @@ export default function ReseauFtth() {
         <div className="fixed inset-0 bg-black/50 z-[1200] flex items-center justify-center p-4">
           <form onSubmit={enregistrerJoint} className="bg-white rounded-xl max-w-md w-full p-5 space-y-3">
             <h3 className="text-lg font-bold text-[#142D4E]">Déclarer un Joint de réparation ({modalJoint.reference})</h3>
-            <input required placeholder="ID Câble (ex. CKYMTT01-144FO-02)" value={formJoint.code_cable} onChange={(e) => setFormJoint({ ...formJoint, code_cable: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" />
+            <input required placeholder="Code câble" value={formJoint.code_cable} onChange={(e) => setFormJoint({ ...formJoint, code_cable: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-sm" />
             <div className="grid grid-cols-2 gap-2">
               <input placeholder="Latitude GPS" value={formJoint.latitude} onChange={(e) => setFormJoint({ ...formJoint, latitude: e.target.value })} className="border rounded-lg px-3 py-2 text-sm" />
               <input placeholder="Longitude GPS" value={formJoint.longitude} onChange={(e) => setFormJoint({ ...formJoint, longitude: e.target.value })} className="border rounded-lg px-3 py-2 text-sm" />
@@ -2966,10 +2967,10 @@ export default function ReseauFtth() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => window.print()}
-                  className="px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  onClick={() => telechargerFicheInterventionPdf(modalDetailTicket, compte?.entreprise?.nom || 'GFO Guinée')}
+                  className="px-3 py-1.5 rounded-lg bg-[#142D4E] hover:bg-[#1e3f6e] text-xs font-bold text-white cursor-pointer"
                 >
-                  Imprimer
+                  Télécharger PDF
                 </button>
                 <button onClick={() => setModalDetailTicket(null)} className="text-slate-400 hover:text-slate-700 text-lg font-bold px-1 cursor-pointer">&times;</button>
               </div>
@@ -3100,12 +3101,12 @@ export default function ReseauFtth() {
               ) : (
                 <div className="text-slate-400">Aucun matériel consommé déclaré sur cette fiche.</div>
               )}
-              <div className="grid grid-cols-3 gap-2 pt-1">
+              <div className="grid grid-cols-12 gap-2 pt-1">
                 <input
-                  placeholder="Ajouter code article (ex. JOINT-144)"
+                  placeholder="Article ou code matériel"
                   value={formDetailTicket.matCode}
                   onChange={(e) => setFormDetailTicket({ ...formDetailTicket, matCode: e.target.value })}
-                  className="col-span-2 border bg-white rounded-lg px-2.5 py-1.5 text-xs"
+                  className="col-span-7 border bg-white rounded-lg px-2.5 py-1.5 text-xs"
                 />
                 <input
                   type="number"
@@ -3114,8 +3115,22 @@ export default function ReseauFtth() {
                   placeholder="Qté"
                   value={formDetailTicket.matQte}
                   onChange={(e) => setFormDetailTicket({ ...formDetailTicket, matQte: Number(e.target.value) })}
-                  className="border bg-white rounded-lg px-2.5 py-1.5 text-xs"
+                  className="col-span-2 border bg-white rounded-lg px-2 py-1.5 text-xs"
                 />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!formDetailTicket.matCode.trim()) return;
+                    const mats = Array.isArray(modalDetailTicket.materiel_consomme_json) ? [...modalDetailTicket.materiel_consomme_json] : [];
+                    mats.push({ article: formDetailTicket.matCode.trim(), code: formDetailTicket.matCode.trim(), quantite: formDetailTicket.matQte || 1, unite: 'u' });
+                    await majTicket(modalDetailTicket.id, { materiel_consomme_json: mats });
+                    setModalDetailTicket((prev) => (prev ? { ...prev, materiel_consomme_json: mats } : prev));
+                    setFormDetailTicket((prev) => ({ ...prev, matCode: '', matQte: 1 }));
+                  }}
+                  className="col-span-3 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-bold text-xs cursor-pointer"
+                >
+                  + Ajouter
+                </button>
               </div>
             </div>
 
@@ -3148,8 +3163,8 @@ export default function ReseauFtth() {
               <div className="pt-1.5 border-t border-sky-200/80 space-y-1.5">
                 <div className="font-bold text-slate-700">Brin réellement soudé sur le terrain :</div>
                 <div className="grid grid-cols-2 gap-2">
-                  <input type="number" min="1" max="24" placeholder="Tube réel" value={formDetailTicket.tube_reel} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, tube_reel: e.target.value })} className="border bg-white rounded px-2 py-1" />
-                  <input type="number" min="1" max="288" placeholder="Brin réel (ex. 16)" value={formDetailTicket.fibre_reelle} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, fibre_reelle: e.target.value })} className="border bg-white rounded px-2 py-1" />
+                  <input type="number" min="1" max="24" placeholder="Tube" value={formDetailTicket.tube_reel} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, tube_reel: e.target.value })} className="border bg-white rounded px-2 py-1" />
+                  <input type="number" min="1" max="288" placeholder="Brin" value={formDetailTicket.fibre_reelle} onChange={(e) => setFormDetailTicket({ ...formDetailTicket, fibre_reelle: e.target.value })} className="border bg-white rounded px-2 py-1" />
                 </div>
                 <input
                   type="text"

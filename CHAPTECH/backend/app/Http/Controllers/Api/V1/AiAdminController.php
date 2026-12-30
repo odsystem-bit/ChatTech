@@ -432,11 +432,27 @@ class AiAdminController extends Controller
                     'alerte_bas' => $s->quantite_restante <= $s->seuil_alerte,
                 ])->values()->all();
 
+            $eqParVille = \App\Models\FtthEquipement::whereNotNull('ville_zone')
+                ->selectRaw("ville_zone, SUM(CASE WHEN type = 'spc' THEN 1 ELSE 0 END) as nb_spc, SUM(CASE WHEN type IN ('pbo','pbi') THEN 1 ELSE 0 END) as nb_pbo, SUM(CASE WHEN type = 'poteau' THEN 1 ELSE 0 END) as nb_poteaux")
+                ->groupBy('ville_zone')
+                ->get()
+                ->keyBy('ville_zone');
+
             $villesZones = \App\Models\FtthCable::whereNotNull('ville_zone')
                 ->selectRaw('ville_zone, COUNT(*) as nb_cables, ROUND(SUM(COALESCE(longueur_m, 0))/1000, 2) as km')
                 ->groupBy('ville_zone')
                 ->get()
-                ->map(fn ($r) => ['ville' => $r->ville_zone, 'nb_cables' => (int) $r->nb_cables, 'km' => (float) $r->km])
+                ->map(function ($r) use ($eqParVille) {
+                    $eq = $eqParVille->get($r->ville_zone);
+                    return [
+                        'ville' => $r->ville_zone,
+                        'nb_cables' => (int) $r->nb_cables,
+                        'km' => (float) $r->km,
+                        'nb_spc' => (int) ($eq?->nb_spc ?? 0),
+                        'nb_pbo' => (int) ($eq?->nb_pbo ?? 0),
+                        'nb_poteaux' => (int) ($eq?->nb_poteaux ?? 0),
+                    ];
+                })
                 ->values()->all();
 
             return [

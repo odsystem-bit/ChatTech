@@ -151,6 +151,8 @@ export default function Layout() {
 
   useEffect(() => {
     if (!compte || !compte.role) return;
+    // Le Super Admin sur sa console plateforme ne doit jamais poller les endpoints tenant (évite les 401/403)
+    if (compte.role === 'super_admin' && !enInspectionSuperAdmin) return;
     let actif = true;
     const aRaccordement = compte.modules_actifs?.raccordement !== false && !location.pathname.startsWith('/reseau-ftth');
     const estSupervision = aRaccordement && ['admin', 'coordonnateur', 'superviseur', 'super_admin'].includes(compte.role);
